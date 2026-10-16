@@ -1,78 +1,142 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush,
-    DEFAULT_CHARSET, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint,
-    FW_SEMIBOLD, FillRect, GetMonitorInfoW, HBRUSH, HFONT, InvalidateRect,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
+    CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_LEFT, DT_NOPREFIX,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD,
+    FillRect, GetDC, GetMonitorInfoW, HBRUSH, HDC, HFONT, InvalidateRect, ReleaseDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::NMHDR;
+use windows::Win32::UI::Controls::RichEdit::EN_SELCHANGE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, SetFocus, UnregisterHotKey, VK_N,
+    GetFocus, GetKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VIRTUAL_KEY, VK_ESCAPE, VK_F3, VK_N,
+    VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetCursorPos, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
-    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IsWindowVisible, LoadCursorW,
-    MB_ICONERROR, MB_ICONWARNING, MB_OK, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE,
-    WM_ACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_HOTKEY, WM_LBUTTONUP, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT,
-    WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL,
+    GetClientRect, GetCursorPos, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HTBOTTOM,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    IDC_ARROW, IDYES, IsChild, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONWARNING,
+    MB_OK, MB_YESNO, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_NOTIFY, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
+    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, w};
 
-use crate::{editor, tray};
+use crate::editor::{self, Editor};
+use crate::{autoformat, grid};
+use crate::tabs::{self, Geometry, Hit, STRIP_H};
+use crate::tray;
 
 pub const CLASS_NAME: PCWSTR = w!("NoteMaster.Main");
 pub const WM_SHOW_REQUEST: u32 = WM_APP + 2;
 const WM_TRAY: u32 = WM_APP + 1;
 const HOTKEY_TOGGLE: i32 = 1;
+const TIMER_FORMAT: usize = 1;
+const FORMAT_DELAY_MS: u32 = 30;
+/// HIWORD of WM_COMMAND's wParam when an edit control's text changes.
+const EN_CHANGE: usize = 0x0300;
+const EM_SETSEL: u32 = 0x00B1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 // COLORREF is 0x00BBGGRR.
 pub const BG: COLORREF = COLORREF(0x0022_1F1E);
 pub const TEXT: COLORREF = COLORREF(0x00DE_DDDC);
-const MUTED: COLORREF = COLORREF(0x0085_7E7A);
+pub const MUTED: COLORREF = COLORREF(0x0085_7E7A);
 const BORDER: COLORREF = COLORREF(0x0042_3D3A);
+const FIELD_BG: COLORREF = COLORREF(0x0031_2D2B);
 
 // Sizes in pixels at 96 DPI.
 const DEFAULT_W: i32 = 760;
 const DEFAULT_H: i32 = 540;
 const MIN_W: i32 = 320;
 const MIN_H: i32 = 200;
-const STRIP_H: i32 = 36;
 const PAD: i32 = 14;
 const GRIP: i32 = 6;
-const TITLE_PT: i32 = 9;
+const BAR_H: i32 = 36;
+const FIELD_W: i32 = 280;
+const FIELD_H: i32 = 26;
+const FIELD_INSET: i32 = 8;
+const UI_PT: i32 = 9;
+const FIELD_PT: i32 = 10;
+/// Table cells match the editor's 11 pt body text.
+const CELL_PT: i32 = 11;
+const DRAG_THRESHOLD: i32 = 4;
 
-struct State {
+/// Win32 handles shared by the window procedure. Plain cells, so reading
+/// them never conflicts with the tab state below.
+struct Handles {
     hwnd: Cell<HWND>,
-    edit: Cell<HWND>,
+    find_edit: Cell<HWND>,
     bg_brush: Cell<HBRUSH>,
-    title_font: Cell<HFONT>,
+    field_brush: Cell<HBRUSH>,
+    ui_font: Cell<HFONT>,
+    field_font: Cell<HFONT>,
+    cell_font: Cell<HFONT>,
+    header_font: Cell<HFONT>,
+    last_focus: Cell<HWND>,
     placed: Cell<bool>,
     taskbar_created: Cell<u32>,
 }
 
+#[derive(Clone, Copy)]
+enum Press {
+    Tab { index: usize, x: i32, dragging: bool },
+    Close(usize),
+}
+
+struct App {
+    tabs: Vec<Editor>,
+    active: usize,
+    hover: Hit,
+    press: Option<Press>,
+    find_open: bool,
+    find_status: String,
+}
+
 thread_local! {
-    static STATE: State = State {
+    static H: Handles = Handles {
         hwnd: Cell::new(HWND::default()),
-        edit: Cell::new(HWND::default()),
+        find_edit: Cell::new(HWND::default()),
         bg_brush: Cell::new(HBRUSH::default()),
-        title_font: Cell::new(HFONT::default()),
+        field_brush: Cell::new(HBRUSH::default()),
+        ui_font: Cell::new(HFONT::default()),
+        field_font: Cell::new(HFONT::default()),
+        cell_font: Cell::new(HFONT::default()),
+        header_font: Cell::new(HFONT::default()),
+        last_focus: Cell::new(HWND::default()),
         placed: Cell::new(false),
         taskbar_created: Cell::new(0),
     };
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
-fn scale(px: i32, dpi: u32) -> i32 {
+/// Runs `f` on the tab state. Returns None when the state is already borrowed,
+/// which happens when a Win32 call made inside `f` sends a message back here.
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+}
+
+fn main_hwnd() -> HWND {
+    H.with(|h| h.hwnd.get())
+}
+
+pub fn scale(px: i32, dpi: u32) -> i32 {
     px * dpi as i32 / 96
 }
 
@@ -81,6 +145,10 @@ fn dpi_of(hwnd: HWND) -> u32 {
         0 => 96,
         d => d,
     }
+}
+
+fn lparam_point(lparam: LPARAM) -> (i32, i32) {
+    ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32)
 }
 
 pub fn fatal(text: &str) {
@@ -106,9 +174,10 @@ pub fn create() -> Option<HWND> {
             return None;
         }
 
-        STATE.with(|s| {
-            s.bg_brush.set(CreateSolidBrush(BG));
-            s.taskbar_created.set(RegisterWindowMessageW(w!("TaskbarCreated")));
+        H.with(|h| {
+            h.bg_brush.set(CreateSolidBrush(BG));
+            h.field_brush.set(CreateSolidBrush(FIELD_BG));
+            h.taskbar_created.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         });
 
         // WS_THICKFRAME keeps the DWM shadow and edge resizing. WM_NCCALCSIZE
@@ -117,7 +186,7 @@ pub fn create() -> Option<HWND> {
             WS_EX_TOOLWINDOW,
             CLASS_NAME,
             w!("Note Master"),
-            WS_POPUP | WS_THICKFRAME,
+            WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
             0,
             0,
             DEFAULT_W,
@@ -128,7 +197,7 @@ pub fn create() -> Option<HWND> {
             None,
         )
         .ok()?;
-        STATE.with(|s| s.hwnd.set(hwnd));
+        H.with(|h| h.hwnd.set(hwnd));
 
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
@@ -144,9 +213,38 @@ pub fn create() -> Option<HWND> {
             size_of::<COLORREF>() as u32,
         );
 
-        let edit = editor::create(hwnd)?;
-        STATE.with(|s| s.edit.set(edit));
-        update_font(hwnd);
+        let find_edit = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("EDIT"),
+            None,
+            WS_CHILD | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            0,
+            0,
+            0,
+            0,
+            Some(hwnd),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        let _ = SetWindowSubclass(find_edit, Some(find_proc), 1, 0);
+        H.with(|h| h.find_edit.set(find_edit));
+
+        let first = Editor::new(hwnd)?;
+        let _ = ShowWindow(first.hwnd, SW_SHOW);
+        APP.with(|a| {
+            *a.borrow_mut() = Some(App {
+                tabs: vec![first],
+                active: 0,
+                hover: Hit::None,
+                press: None,
+                find_open: false,
+                find_status: String::new(),
+            })
+        });
+
+        update_fonts(hwnd);
         layout(hwnd);
 
         tray::add(hwnd, WM_TRAY);
@@ -164,15 +262,14 @@ pub fn create() -> Option<HWND> {
     }
 }
 
-fn update_font(hwnd: HWND) {
-    let dpi = dpi_of(hwnd);
+fn make_font(pt: i32, dpi: u32, weight: u32) -> HFONT {
     unsafe {
-        let font = CreateFontW(
-            -(TITLE_PT * dpi as i32 / 72),
+        CreateFontW(
+            -(pt * dpi as i32 / 72),
             0,
             0,
             0,
-            FW_SEMIBOLD.0 as i32,
+            weight as i32,
             0,
             0,
             0,
@@ -182,30 +279,96 @@ fn update_font(hwnd: HWND) {
             CLEARTYPE_QUALITY,
             0,
             w!("Segoe UI"),
-        );
-        let old = STATE.with(|s| s.title_font.replace(font));
-        if !old.is_invalid() {
-            let _ = DeleteObject(old.into());
+        )
+    }
+}
+
+fn update_fonts(hwnd: HWND) {
+    let dpi = dpi_of(hwnd);
+    let ui = make_font(UI_PT, dpi, FW_NORMAL.0);
+    let field = make_font(FIELD_PT, dpi, FW_NORMAL.0);
+    let cell = make_font(CELL_PT, dpi, FW_NORMAL.0);
+    let header = make_font(CELL_PT, dpi, FW_SEMIBOLD.0);
+    H.with(|h| unsafe {
+        for old in [
+            h.ui_font.replace(ui),
+            h.field_font.replace(field),
+            h.cell_font.replace(cell),
+            h.header_font.replace(header),
+        ] {
+            if !old.is_invalid() {
+                let _ = DeleteObject(old.into());
+            }
         }
+        SendMessageW(h.find_edit.get(), WM_SETFONT, Some(WPARAM(field.0 as usize)), Some(LPARAM(1)));
+    });
+}
+
+fn client_rect(hwnd: HWND) -> RECT {
+    let mut rc = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut rc);
+    }
+    rc
+}
+
+fn geometry(hwnd: HWND, count: usize) -> Geometry {
+    let dpi = dpi_of(hwnd);
+    let rc = client_rect(hwnd);
+    Geometry {
+        dpi,
+        left: scale(PAD, dpi),
+        width: rc.right - scale(PAD, dpi) * 2,
+        count,
+    }
+}
+
+/// The find bar's text field, in client coordinates.
+fn field_rect(hwnd: HWND) -> RECT {
+    let dpi = dpi_of(hwnd);
+    let rc = client_rect(hwnd);
+    let pad = scale(PAD, dpi);
+    let bar_top = rc.bottom - pad - scale(BAR_H, dpi);
+    let h = scale(FIELD_H, dpi);
+    let top = bar_top + (scale(BAR_H, dpi) - h) / 2;
+    RECT {
+        left: pad,
+        top,
+        right: pad + scale(FIELD_W, dpi).min(rc.right - pad * 2),
+        bottom: top + h,
     }
 }
 
 fn layout(hwnd: HWND) {
     let dpi = dpi_of(hwnd);
-    let mut rc = RECT::default();
+    let rc = client_rect(hwnd);
+    let pad = scale(PAD, dpi);
+    let top = scale(STRIP_H, dpi);
+    let find_open = with_app(|app| app.find_open).unwrap_or(false);
+    let bottom = rc.bottom - pad - if find_open { scale(BAR_H, dpi) } else { 0 };
+
+    with_app(|app| {
+        for ed in &app.tabs {
+            unsafe {
+                let _ = MoveWindow(ed.hwnd, pad, top, (rc.right - pad * 2).max(0), (bottom - top).max(0), true);
+            }
+        }
+    });
+
+    let field = field_rect(hwnd);
+    let inset = scale(FIELD_INSET, dpi);
+    // An EDIT control has no vertical centering, so size it to one line of text.
+    let line = scale(FIELD_PT * 96 / 72 + 6, dpi);
     unsafe {
-        let _ = GetClientRect(hwnd, &mut rc);
-        let edit = STATE.with(|s| s.edit.get());
-        let pad = scale(PAD, dpi);
-        let top = scale(STRIP_H, dpi);
         let _ = MoveWindow(
-            edit,
-            pad,
-            top,
-            (rc.right - pad * 2).max(0),
-            (rc.bottom - top - pad).max(0),
+            H.with(|h| h.find_edit.get()),
+            field.left + inset,
+            field.top + (field.bottom - field.top - line) / 2,
+            field.right - field.left - inset * 2,
+            line,
             true,
         );
+        let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }
 
@@ -234,23 +397,41 @@ fn place(hwnd: HWND) {
     }
 }
 
+fn active_editor_hwnd() -> Option<HWND> {
+    with_app(|app| app.tabs[app.active].hwnd)
+}
+
+/// Puts focus back where it was when the window last lost it, or on the editor.
+fn restore_focus() {
+    let hwnd = main_hwnd();
+    let last = H.with(|h| h.last_focus.get());
+    let find_open = with_app(|app| app.find_open).unwrap_or(false);
+    let last_ok = !last.is_invalid()
+        && unsafe { IsChild(hwnd, last) }.as_bool()
+        && unsafe { IsWindowVisible(last) }.as_bool()
+        && (last != H.with(|h| h.find_edit.get()) || find_open);
+    let target = if last_ok { Some(last) } else { active_editor_hwnd() };
+    unsafe {
+        let _ = SetFocus(target);
+    }
+}
+
 pub fn show(hwnd: HWND) {
-    STATE.with(|s| {
-        if !s.placed.replace(true) {
+    H.with(|h| {
+        if !h.placed.replace(true) {
             place(hwnd);
         }
     });
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
-        let _ = SetFocus(Some(STATE.with(|s| s.edit.get())));
     }
+    restore_focus();
 }
 
 pub fn hide() {
-    let hwnd = STATE.with(|s| s.hwnd.get());
     unsafe {
-        let _ = ShowWindow(hwnd, SW_HIDE);
+        let _ = ShowWindow(main_hwnd(), SW_HIDE);
     }
 }
 
@@ -262,14 +443,454 @@ fn toggle(hwnd: HWND) {
     }
 }
 
+fn invalidate() {
+    unsafe {
+        let _ = InvalidateRect(Some(main_hwnd()), None, false);
+    }
+}
+
+fn schedule_format() {
+    unsafe {
+        SetTimer(Some(main_hwnd()), TIMER_FORMAT, FORMAT_DELAY_MS, None);
+    }
+}
+
+// ---- Tabs ----
+
+fn activate(app: &mut App, index: usize) {
+    let index = index.min(app.tabs.len() - 1);
+    unsafe {
+        if index != app.active {
+            let _ = ShowWindow(app.tabs[app.active].hwnd, SW_HIDE);
+        }
+        app.active = index;
+        let ed = &mut app.tabs[index];
+        if ed.dirty {
+            ed.format();
+        }
+        let _ = ShowWindow(ed.hwnd, SW_SHOW);
+        let _ = SetFocus(Some(ed.hwnd));
+    }
+    app.find_status.clear();
+    invalidate();
+}
+
+fn new_tab() {
+    let hwnd = main_hwnd();
+    let Some(ed) = Editor::new(hwnd) else {
+        return;
+    };
+    with_app(|app| {
+        let at = app.active + 1;
+        app.tabs.insert(at, ed);
+        activate(app, at);
+    });
+    layout(hwnd);
+}
+
+fn close_tab(index: usize) {
+    let hwnd = main_hwnd();
+    let Some(empty) = with_app(|app| app.tabs.get(index).map(Editor::is_empty)).flatten() else {
+        return;
+    };
+    if !empty {
+        let answer = unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!("Delete this note? This can't be undone."),
+                w!("Note Master"),
+                MB_YESNO | MB_ICONWARNING,
+            )
+        };
+        if answer != IDYES {
+            return;
+        }
+    }
+    let replacement = with_app(|app| app.tabs.len() == 1).unwrap_or(false).then(|| Editor::new(hwnd)).flatten();
+    with_app(|app| {
+        if index >= app.tabs.len() {
+            return;
+        }
+        let was_active = index == app.active;
+        app.tabs.remove(index).destroy();
+        if let Some(ed) = replacement {
+            app.tabs.push(ed);
+        }
+        if app.tabs.is_empty() {
+            return;
+        }
+        if !was_active && index < app.active {
+            app.active -= 1;
+        }
+        let target = if was_active { index.min(app.tabs.len() - 1) } else { app.active };
+        // Every other tab is already hidden, so point `active` at the target
+        // first and activate won't try to hide anything.
+        app.active = target;
+        activate(app, target);
+    });
+    layout(hwnd);
+}
+
+fn cycle(delta: isize) {
+    with_app(|app| {
+        let n = app.tabs.len() as isize;
+        let next = ((app.active as isize + delta) % n + n) % n;
+        activate(app, next as usize);
+    });
+}
+
+/// Opens one tab per sample note. Debug builds only, for checking the rendering.
+#[cfg(debug_assertions)]
+pub fn load_samples(samples: &[&str]) {
+    for (i, text) in samples.iter().enumerate() {
+        if i > 0 {
+            new_tab();
+        }
+        with_app(|app| app.tabs[app.active].set_text(text));
+    }
+    with_app(|app| {
+        activate(app, 0);
+        // Park the caret on the first blank line so the top of the note renders.
+        if let Some(blank) = samples[0].find("\r\r") {
+            app.tabs[0].select_and_reveal(blank as u32 + 1, blank as u32 + 1);
+            unsafe {
+                // WM_VSCROLL with SB_TOP.
+                SendMessageW(app.tabs[0].hwnd, 0x0115, Some(WPARAM(6)), Some(LPARAM(0)));
+            }
+        }
+    });
+    invalidate();
+    // A background launch can't take the foreground, so float above other
+    // windows to stay visible for screenshots.
+    unsafe {
+        let _ = SetWindowPos(
+            main_hwnd(),
+            Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+// ---- Find bar ----
+
+fn find_text() -> Vec<u16> {
+    let edit = H.with(|h| h.find_edit.get());
+    unsafe {
+        let len = GetWindowTextLengthW(edit);
+        let mut buf = vec![0u16; len as usize + 1];
+        let n = GetWindowTextW(edit, &mut buf);
+        buf.truncate(n.max(0) as usize);
+        buf
+    }
+}
+
+fn open_find() {
+    let hwnd = main_hwnd();
+    let edit = H.with(|h| h.find_edit.get());
+    with_app(|app| app.find_open = true);
+    layout(hwnd);
+    unsafe {
+        let _ = ShowWindow(edit, SW_SHOW);
+        let _ = SetFocus(Some(edit));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+    }
+    find_step(FindMode::FromSelectionStart);
+}
+
+fn close_find() {
+    let hwnd = main_hwnd();
+    with_app(|app| {
+        app.find_open = false;
+        app.find_status.clear();
+    });
+    unsafe {
+        let _ = ShowWindow(H.with(|h| h.find_edit.get()), SW_HIDE);
+    }
+    layout(hwnd);
+    unsafe {
+        let _ = SetFocus(active_editor_hwnd());
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FindMode {
+    FromSelectionStart,
+    Next,
+    Previous,
+}
+
+fn find_step(mode: FindMode) {
+    let needle = find_text();
+    with_app(|app| {
+        if needle.is_empty() {
+            app.find_status.clear();
+            return;
+        }
+        let ed = &mut app.tabs[app.active];
+        let (start, end) = ed.selection();
+        let (from, forward) = match mode {
+            FindMode::FromSelectionStart => (start, true),
+            FindMode::Next => (end, true),
+            FindMode::Previous => (start, false),
+        };
+        app.find_status = match ed.find(&needle, from, forward) {
+            Some((a, b)) => {
+                ed.select_and_reveal(a, b);
+                let (total, index) = ed.count_matches(&needle, a);
+                format!("{index} of {total}")
+            }
+            None => "No matches".into(),
+        };
+    });
+    invalidate();
+}
+
+unsafe extern "system" fn find_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    match msg {
+        WM_KEYDOWN => {
+            let vk = VIRTUAL_KEY(wparam.0 as u16);
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            match vk {
+                VK_RETURN | VK_F3 => {
+                    find_step(if shift { FindMode::Previous } else { FindMode::Next });
+                    return LRESULT(0);
+                }
+                VK_ESCAPE => {
+                    close_find();
+                    return LRESULT(0);
+                }
+                _ => {}
+            }
+        }
+        // Enter and Esc would beep in a single-line EDIT.
+        WM_CHAR if wparam.0 == 0x0D || wparam.0 == 0x1B => return LRESULT(0),
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+// ---- Called from the editor's subclass procedure ----
+
+/// Runs an autoformat rule on the active note. Returns false when the rule
+/// declined, so the key keeps its normal behavior.
+fn run_autoformat(rule: impl FnOnce(&[u16], (u32, u32)) -> Option<autoformat::Edit>) -> bool {
+    let changed = with_app(|app| {
+        let ed = &mut app.tabs[app.active];
+        let text = ed.read_text();
+        let edit = rule(&text, ed.selection())?;
+        ed.apply_edit(&edit);
+        Some(edit.changes_text())
+    })
+    .flatten();
+    match changed {
+        Some(changed) => {
+            if changed {
+                schedule_format();
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn on_paste(edit: HWND) -> bool {
+    match editor::clipboard_text(edit) {
+        Some(clip) if autoformat::is_url(&clip) => run_autoformat(|t, s| autoformat::paste_link(t, s, &clip)),
+        _ => false,
+    }
+}
+
+/// Keys that write markdown. Returns None for keys this doesn't cover.
+fn autoformat_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> Option<bool> {
+    let wrap = |marker: &'static str| run_autoformat(move |t, s| Some(autoformat::wrap(t, s, marker)));
+    let key = |c: u8| vk.0 == u16::from(c);
+    Some(match (ctrl, shift) {
+        (false, _) if vk == VK_RETURN => run_autoformat(|t, s| autoformat::on_enter(t, s, shift)),
+        (false, _) if vk == VK_TAB => run_autoformat(|t, s| autoformat::on_tab(t, s, shift)),
+        (true, false) if key(b'B') => wrap("**"),
+        (true, false) if key(b'I') => wrap("_"),
+        (true, false) if key(b'E') => wrap("`"),
+        (true, true) if key(b'X') => wrap("~~"),
+        (true, false) if key(b'K') => run_autoformat(|t, s| Some(autoformat::link(t, s))),
+        (true, false) if (b'0'..=b'6').any(key) => {
+            let level = (vk.0 - u16::from(b'0')) as usize;
+            run_autoformat(|t, s| Some(autoformat::heading(t, s, level)))
+        }
+        _ => return None,
+    })
+}
+
+pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
+    if let Some(handled) = autoformat_key(vk, ctrl, shift) {
+        return handled;
+    }
+    let letter = |c: u8| ctrl && vk.0 == u16::from(c);
+    if vk == VK_ESCAPE {
+        if with_app(|app| app.find_open).unwrap_or(false) {
+            close_find();
+        } else {
+            hide();
+        }
+    } else if letter(b'T') {
+        new_tab();
+    } else if letter(b'W') {
+        if let Some(i) = with_app(|app| app.active) {
+            close_tab(i);
+        }
+    } else if letter(b'F') {
+        open_find();
+    } else if ctrl && vk == VK_TAB {
+        cycle(if shift { -1 } else { 1 });
+    } else if ctrl && vk == VK_NEXT {
+        cycle(1);
+    } else if ctrl && vk == VK_PRIOR {
+        cycle(-1);
+    } else if vk == VK_F3 {
+        find_step(if shift { FindMode::Previous } else { FindMode::Next });
+    } else if ctrl && vk == VK_RETURN {
+        if with_app(|app| app.tabs[app.active].toggle_task_on_caret_line()).unwrap_or(false) {
+            schedule_format();
+        }
+    } else {
+        return false;
+    }
+    true
+}
+
+fn open_url(url: &str) {
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
+        return;
+    }
+    let wide: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL);
+    }
+}
+
+fn grid_fonts() -> grid::Fonts {
+    H.with(|h| grid::Fonts {
+        body: h.cell_font.get(),
+        header: h.header_font.get(),
+    })
+}
+
+/// Draws every rendered table in `edit`. Runs right after RichEdit paints.
+pub fn paint_tables(edit: HWND) {
+    let fonts = grid_fonts();
+    let dpi = dpi_of(edit);
+    with_app(|app| {
+        let Some(ed) = app.tabs.iter().find(|e| e.hwnd == edit) else {
+            return;
+        };
+        let mut tables = ed.rendered_tables().peekable();
+        if tables.peek().is_none() {
+            return;
+        }
+        unsafe {
+            let hdc = GetDC(Some(edit));
+            for table in tables {
+                let layout = grid::layout(hdc, ed, table, &fonts, dpi);
+                grid::paint(hdc, table, &layout, &fonts, dpi);
+            }
+            ReleaseDC(Some(edit), hdc);
+        }
+    });
+}
+
+/// If `(x, y)` is on a drawn table, moves the caret to that cell's source text.
+fn click_table(ed: &mut Editor, x: i32, y: i32) -> bool {
+    let fonts = grid_fonts();
+    let dpi = dpi_of(ed.hwnd);
+    let target = unsafe {
+        let hdc = GetDC(Some(ed.hwnd));
+        let found = ed.rendered_tables().find_map(|table| {
+            let (row, col) = grid::layout(hdc, ed, table, &fonts, dpi).hit(x, y)?;
+            let row = &table.rows[row];
+            Some(row.cells.get(col).map_or(row.start, |c| c.0))
+        });
+        ReleaseDC(Some(ed.hwnd), hdc);
+        found
+    };
+    let Some(pos) = target else {
+        return false;
+    };
+    ed.select_and_reveal(pos, pos);
+    unsafe {
+        let _ = SetFocus(Some(ed.hwnd));
+    }
+    true
+}
+
+pub fn on_editor_click(edit: HWND, x: i32, y: i32, ctrl: bool) -> bool {
+    enum Action {
+        Open(String),
+        Toggled,
+        Handled,
+        None,
+    }
+    let action = with_app(|app| {
+        let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == edit) else {
+            return Action::None;
+        };
+        if !ctrl && click_table(ed, x, y) {
+            return Action::Handled;
+        }
+        let pos = ed.char_at_point(x, y);
+        if ctrl && let Some(url) = ed.link_at(pos) {
+            return Action::Open(url);
+        }
+        if !ctrl && ed.toggle_task_at(pos) {
+            return Action::Toggled;
+        }
+        Action::None
+    });
+    match action {
+        Some(Action::Open(url)) => {
+            open_url(&url);
+            true
+        }
+        Some(Action::Toggled) => {
+            schedule_format();
+            true
+        }
+        Some(Action::Handled) => true,
+        _ => false,
+    }
+}
+
+pub fn wants_hand_cursor(edit: HWND, x: i32, y: i32, ctrl: bool) -> bool {
+    with_app(|app| {
+        let Some(ed) = app.tabs.iter().find(|e| e.hwnd == edit) else {
+            return false;
+        };
+        let pos = ed.char_at_point(x, y);
+        (ctrl && ed.link_at(pos).is_some()) || ed.has_task_at(pos)
+    })
+    .unwrap_or(false)
+}
+
+// ---- Window procedure ----
+
 fn hit_test(hwnd: HWND, lparam: LPARAM) -> LRESULT {
-    let x = (lparam.0 & 0xFFFF) as i16 as i32;
-    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+    let (x, y) = lparam_point(lparam);
     let mut rc = RECT::default();
     unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc);
+        let _ = GetWindowRect(hwnd, &mut rc);
     }
-    let grip = scale(GRIP, dpi_of(hwnd));
+    let dpi = dpi_of(hwnd);
+    let grip = scale(GRIP, dpi);
     let left = x < rc.left + grip;
     let right = x >= rc.right - grip;
     let top = y < rc.top + grip;
@@ -283,7 +904,11 @@ fn hit_test(hwnd: HWND, lparam: LPARAM) -> LRESULT {
         (_, true, ..) => HTRIGHT,
         (_, _, true, _) => HTTOP,
         (.., true) => HTBOTTOM,
-        _ if y < rc.top + scale(STRIP_H, dpi_of(hwnd)) => HTCAPTION,
+        _ if y < rc.top + scale(STRIP_H, dpi) => {
+            let count = with_app(|app| app.tabs.len()).unwrap_or(0);
+            let over_tab = geometry(hwnd, count).hit(x - rc.left, y - rc.top) != Hit::None;
+            if over_tab { HTCLIENT } else { HTCAPTION }
+        }
         _ => HTCLIENT,
     };
     LRESULT(code as isize)
@@ -293,35 +918,156 @@ fn paint(hwnd: HWND) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
-        let mut rc = RECT::default();
-        let _ = GetClientRect(hwnd, &mut rc);
-        let (brush, font) = STATE.with(|s| (s.bg_brush.get(), s.title_font.get()));
-        FillRect(hdc, &rc, brush);
-
-        let dpi = dpi_of(hwnd);
-        let mut strip = RECT {
-            left: scale(PAD, dpi),
-            top: 0,
-            right: rc.right - scale(PAD, dpi),
-            bottom: scale(STRIP_H, dpi),
-        };
-        let old = SelectObject(hdc, font.into());
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, MUTED);
-        let mut title: Vec<u16> = "Note Master".encode_utf16().collect();
-        DrawTextW(hdc, &mut title, &mut strip, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(hdc, old);
+        let rc = client_rect(hwnd);
+        // Draw off-screen and copy once, so tabs don't flicker while dragging.
+        let mem = CreateCompatibleDC(Some(hdc));
+        let bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+        let old_bmp = SelectObject(mem, bmp.into());
+        paint_into(hwnd, mem, rc);
+        let _ = BitBlt(hdc, 0, 0, rc.right, rc.bottom, Some(mem), 0, 0, SRCCOPY);
+        SelectObject(mem, old_bmp);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
         let _ = EndPaint(hwnd, &ps);
     }
+}
+
+fn paint_into(hwnd: HWND, hdc: HDC, rc: RECT) {
+    let (bg, field_brush, ui_font) = H.with(|h| (h.bg_brush.get(), h.field_brush.get(), h.ui_font.get()));
+    unsafe {
+        FillRect(hdc, &rc, bg);
+    }
+    // If the state is busy, the background alone is still a valid paint.
+    with_app(|app| {
+        let titles: Vec<String> = app.tabs.iter().map(|e| e.title.clone()).collect();
+        let geo = geometry(hwnd, titles.len());
+        tabs::paint(hdc, &geo, &titles, app.active, app.hover, ui_font);
+
+        if app.find_open {
+            let dpi = dpi_of(hwnd);
+            let field = field_rect(hwnd);
+            unsafe {
+                FillRect(hdc, &field, field_brush);
+                let old = SelectObject(hdc, ui_font.into());
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, MUTED);
+                let mut status: Vec<u16> = app.find_status.encode_utf16().collect();
+                let mut r = RECT {
+                    left: field.right + scale(12, dpi),
+                    right: rc.right - scale(PAD, dpi),
+                    ..field
+                };
+                DrawTextW(hdc, &mut status, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(hdc, old);
+            }
+        }
+    });
+}
+
+fn on_mouse_move(hwnd: HWND, x: i32, y: i32) {
+    unsafe {
+        let mut tme = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        };
+        let _ = TrackMouseEvent(&mut tme);
+    }
+    let changed = with_app(|app| {
+        let geo = geometry(hwnd, app.tabs.len());
+        let hit = geo.hit(x, y);
+        let mut changed = hit != app.hover;
+        app.hover = hit;
+
+        if let Some(Press::Tab { index, x: x0, dragging }) = app.press {
+            let dragging = dragging || (x - x0).abs() > scale(DRAG_THRESHOLD, geo.dpi);
+            let mut index = index;
+            if dragging {
+                let target = geo.slot_at(x);
+                if target != index {
+                    let tab = app.tabs.remove(index);
+                    app.tabs.insert(target, tab);
+                    app.active = target;
+                    index = target;
+                    changed = true;
+                }
+            }
+            app.press = Some(Press::Tab { index, x: x0, dragging });
+        }
+        changed
+    });
+    if changed == Some(true) {
+        invalidate();
+    }
+}
+
+fn on_left_down(hwnd: HWND, x: i32, y: i32) {
+    let hit = with_app(|app| geometry(hwnd, app.tabs.len()).hit(x, y)).unwrap_or(Hit::None);
+    match hit {
+        Hit::Tab(i) => {
+            with_app(|app| {
+                activate(app, i);
+                app.press = Some(Press::Tab {
+                    index: i,
+                    x,
+                    dragging: false,
+                });
+            });
+            unsafe {
+                SetCapture(hwnd);
+            }
+        }
+        Hit::Close(i) => {
+            with_app(|app| app.press = Some(Press::Close(i)));
+            unsafe {
+                SetCapture(hwnd);
+            }
+        }
+        Hit::Plus => new_tab(),
+        Hit::None => {}
+    }
+}
+
+fn on_left_up(hwnd: HWND, x: i32, y: i32) {
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    let close = with_app(|app| {
+        let press = app.press.take();
+        let hit = geometry(hwnd, app.tabs.len()).hit(x, y);
+        match press {
+            Some(Press::Close(i)) if hit == Hit::Close(i) => Some(i),
+            _ => None,
+        }
+    })
+    .flatten();
+    if let Some(i) = close {
+        close_tab(i);
+    }
+    invalidate();
 }
 
 fn shutdown(hwnd: HWND) {
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE);
         tray::remove(hwnd);
-        STATE.with(|s| {
-            let _ = DeleteObject(s.bg_brush.get().into());
-            let _ = DeleteObject(s.title_font.get().into());
+        if let Some(Some(app)) = APP.with(|a| a.try_borrow_mut().ok().map(|mut g| g.take())) {
+            for ed in app.tabs {
+                ed.destroy();
+            }
+        }
+        H.with(|h| {
+            for obj in [
+                h.bg_brush.get().0,
+                h.field_brush.get().0,
+                h.ui_font.get().0,
+                h.field_font.get().0,
+                h.cell_font.get().0,
+                h.header_font.get().0,
+            ] {
+                let _ = DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(obj));
+            }
         });
         PostQuitMessage(0);
     }
@@ -331,6 +1077,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
         WM_NCHITTEST => return hit_test(hwnd, lparam),
+        // Double-clicking the drag area would otherwise try to maximize.
+        WM_NCLBUTTONDBLCLK => return LRESULT(0),
+        // An lParam of -1 stops Windows from painting the hidden frame on activation.
+        WM_NCACTIVATE => return unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(-1)) },
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             paint(hwnd);
@@ -351,7 +1101,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DPICHANGED => {
             let suggested = unsafe { &*(lparam.0 as *const RECT) };
-            update_font(hwnd);
+            update_fonts(hwnd);
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,
@@ -362,18 +1112,101 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     suggested.bottom - suggested.top,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
-                let _ = InvalidateRect(Some(hwnd), None, true);
+            }
+            layout(hwnd);
+            return LRESULT(0);
+        }
+        WM_ACTIVATE => {
+            if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                H.with(|h| h.last_focus.set(unsafe { GetFocus() }));
+            } else {
+                restore_focus();
             }
             return LRESULT(0);
         }
-        WM_ACTIVATE | WM_SETFOCUS => {
-            let active = msg == WM_SETFOCUS || (wparam.0 & 0xFFFF) as u32 != WA_INACTIVE;
-            if active {
-                unsafe {
-                    let _ = SetFocus(Some(STATE.with(|s| s.edit.get())));
-                }
+        WM_SETFOCUS => {
+            restore_focus();
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = lparam_point(lparam);
+            on_mouse_move(hwnd, x, y);
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            if with_app(|app| std::mem::replace(&mut app.hover, Hit::None) != Hit::None) == Some(true) {
+                invalidate();
             }
             return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = lparam_point(lparam);
+            on_left_down(hwnd, x, y);
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = lparam_point(lparam);
+            on_left_up(hwnd, x, y);
+            return LRESULT(0);
+        }
+        WM_MBUTTONUP => {
+            let (x, y) = lparam_point(lparam);
+            let hit = with_app(|app| geometry(hwnd, app.tabs.len()).hit(x, y));
+            if let Some(Hit::Tab(i) | Hit::Close(i)) = hit {
+                close_tab(i);
+            }
+            return LRESULT(0);
+        }
+        WM_COMMAND if (wparam.0 >> 16) & 0xFFFF == EN_CHANGE => {
+            let source = HWND(lparam.0 as _);
+            if source == H.with(|h| h.find_edit.get()) {
+                find_step(FindMode::FromSelectionStart);
+            } else {
+                with_app(|app| {
+                    if let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == source) {
+                        ed.dirty = true;
+                    }
+                });
+                schedule_format();
+            }
+            return LRESULT(0);
+        }
+        WM_NOTIFY => {
+            let header = unsafe { &*(lparam.0 as *const NMHDR) };
+            if header.code == EN_SELCHANGE {
+                with_app(|app| {
+                    if let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == header.hwndFrom) {
+                        ed.on_selection_change();
+                    }
+                });
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER if wparam.0 == TIMER_FORMAT => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_FORMAT);
+            }
+            let retitled = with_app(|app| {
+                let ed = &mut app.tabs[app.active];
+                let before = std::mem::take(&mut ed.title);
+                ed.format();
+                ed.title != before
+            });
+            match retitled {
+                Some(true) => invalidate(),
+                Some(false) => {}
+                // The state was busy. Try again shortly.
+                None => schedule_format(),
+            }
+            return LRESULT(0);
+        }
+        WM_CTLCOLOREDIT if HWND(lparam.0 as _) == H.with(|h| h.find_edit.get()) => {
+            let hdc = HDC(wparam.0 as _);
+            unsafe {
+                SetTextColor(hdc, TEXT);
+                SetBkColor(hdc, FIELD_BG);
+            }
+            return LRESULT(H.with(|h| h.field_brush.get()).0 as isize);
         }
         WM_HOTKEY if wparam.0 as i32 == HOTKEY_TOGGLE => {
             toggle(hwnd);
@@ -407,7 +1240,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         _ => {
-            let taskbar_created = STATE.with(|s| s.taskbar_created.get());
+            let taskbar_created = H.with(|h| h.taskbar_created.get());
             if msg == taskbar_created && msg != 0 {
                 // Explorer restarted and dropped every tray icon.
                 tray::add(hwnd, WM_TRAY);

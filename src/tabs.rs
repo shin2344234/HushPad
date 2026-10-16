@@ -1,0 +1,212 @@
+//! Tab strip geometry and drawing. Sizes are pixels at 96 DPI, scaled on use.
+
+use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER,
+    DeleteObject, DrawTextW, GetStockObject, HDC, HFONT, NULL_PEN, RoundRect, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
+};
+
+use crate::window::{MUTED, TEXT, scale};
+
+pub const STRIP_H: i32 = 36;
+const TAB_TOP: i32 = 5;
+const TAB_H: i32 = 28;
+const TAB_MIN_W: i32 = 90;
+const TAB_MAX_W: i32 = 200;
+const GAP: i32 = 4;
+const CLOSE: i32 = 18;
+const TEXT_INSET: i32 = 10;
+const RADIUS: i32 = 8;
+/// Strip width kept free on the right so the window can always be dragged.
+const DRAG_ROOM: i32 = 60;
+
+const TAB_ACTIVE: COLORREF = COLORREF(0x0031_2D2B);
+const TAB_HOVER: COLORREF = COLORREF(0x002B_2725);
+const CLOSE_HOVER: COLORREF = COLORREF(0x0042_3D3A);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    None,
+    Tab(usize),
+    Close(usize),
+    Plus,
+}
+
+pub struct Geometry {
+    pub dpi: u32,
+    pub left: i32,
+    pub width: i32,
+    pub count: usize,
+}
+
+impl Geometry {
+    fn px(&self, v: i32) -> i32 {
+        scale(v, self.dpi)
+    }
+
+    fn tab_w(&self) -> i32 {
+        let n = self.count.max(1) as i32;
+        let avail = self.width - self.px(TAB_H + GAP) - self.px(DRAG_ROOM) - self.px(GAP) * (n - 1);
+        (avail / n).clamp(self.px(TAB_MIN_W), self.px(TAB_MAX_W))
+    }
+
+    pub fn tab_rect(&self, i: usize) -> RECT {
+        let w = self.tab_w();
+        let left = self.left + (w + self.px(GAP)) * i as i32;
+        RECT {
+            left,
+            top: self.px(TAB_TOP),
+            right: left + w,
+            bottom: self.px(TAB_TOP + TAB_H),
+        }
+    }
+
+    pub fn close_rect(&self, i: usize) -> RECT {
+        let tab = self.tab_rect(i);
+        let size = self.px(CLOSE);
+        let right = tab.right - self.px(5);
+        let top = tab.top + (tab.bottom - tab.top - size) / 2;
+        RECT {
+            left: right - size,
+            top,
+            right,
+            bottom: top + size,
+        }
+    }
+
+    pub fn plus_rect(&self) -> RECT {
+        let left = if self.count == 0 { self.left } else { self.tab_rect(self.count - 1).right + self.px(GAP) };
+        RECT {
+            left,
+            top: self.px(TAB_TOP),
+            right: left + self.px(TAB_H),
+            bottom: self.px(TAB_TOP + TAB_H),
+        }
+    }
+
+    pub fn hit(&self, x: i32, y: i32) -> Hit {
+        let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        for i in 0..self.count {
+            if inside(self.close_rect(i)) {
+                return Hit::Close(i);
+            }
+            if inside(self.tab_rect(i)) {
+                return Hit::Tab(i);
+            }
+        }
+        if inside(self.plus_rect()) { Hit::Plus } else { Hit::None }
+    }
+
+    /// The tab slot under `x`, for drag reordering.
+    pub fn slot_at(&self, x: i32) -> usize {
+        let step = self.tab_w() + self.px(GAP);
+        (((x - self.left) / step.max(1)).max(0) as usize).min(self.count.saturating_sub(1))
+    }
+}
+
+unsafe fn fill_round(hdc: HDC, r: RECT, color: COLORREF, radius: i32) {
+    unsafe {
+        let brush = CreateSolidBrush(color);
+        let old_brush = SelectObject(hdc, brush.into());
+        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+        // A null pen leaves the right and bottom edge unpainted, hence the +1.
+        let _ = RoundRect(hdc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
+        let _ = DeleteObject(brush.into());
+    }
+}
+
+unsafe fn draw_text(hdc: HDC, text: &str, mut r: RECT, color: COLORREF, center: bool) {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    let align = if center { DT_CENTER } else { DT_LEFT };
+    unsafe {
+        SetTextColor(hdc, color);
+        DrawTextW(hdc, &mut wide, &mut r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+}
+
+pub fn paint(hdc: HDC, geo: &Geometry, titles: &[String], active: usize, hover: Hit, font: HFONT) {
+    unsafe {
+        let old_font = SelectObject(hdc, font.into());
+        SetBkMode(hdc, TRANSPARENT);
+        let radius = geo.px(RADIUS);
+
+        for (i, title) in titles.iter().enumerate() {
+            let tab = geo.tab_rect(i);
+            let hovered = matches!(hover, Hit::Tab(h) | Hit::Close(h) if h == i);
+            if i == active {
+                fill_round(hdc, tab, TAB_ACTIVE, radius);
+            } else if hovered {
+                fill_round(hdc, tab, TAB_HOVER, radius);
+            }
+
+            let show_close = i == active || hovered;
+            let close = geo.close_rect(i);
+            let text_rect = RECT {
+                left: tab.left + geo.px(TEXT_INSET),
+                right: if show_close { close.left - geo.px(2) } else { tab.right - geo.px(TEXT_INSET) },
+                ..tab
+            };
+            draw_text(hdc, title, text_rect, if i == active { TEXT } else { MUTED }, false);
+
+            if show_close {
+                if hover == Hit::Close(i) {
+                    fill_round(hdc, close, CLOSE_HOVER, radius / 2);
+                }
+                draw_text(hdc, "\u{00D7}", close, if hover == Hit::Close(i) { TEXT } else { MUTED }, true);
+            }
+        }
+
+        let plus = geo.plus_rect();
+        if hover == Hit::Plus {
+            fill_round(hdc, plus, TAB_HOVER, radius);
+        }
+        draw_text(hdc, "+", plus, if hover == Hit::Plus { TEXT } else { MUTED }, true);
+        SelectObject(hdc, old_font);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn geo(count: usize) -> Geometry {
+        Geometry {
+            dpi: 96,
+            left: 14,
+            width: 732,
+            count,
+        }
+    }
+
+    #[test]
+    fn tabs_shrink_to_fit_and_stop_at_minimum() {
+        assert_eq!(geo(1).tab_w(), TAB_MAX_W);
+        let five = geo(5).tab_w();
+        assert!(five < TAB_MAX_W && five > TAB_MIN_W, "{five}");
+        assert_eq!(geo(20).tab_w(), TAB_MIN_W);
+    }
+
+    #[test]
+    fn hits() {
+        let g = geo(2);
+        let t1 = g.tab_rect(1);
+        assert_eq!(g.hit(t1.left + 3, t1.top + 3), Hit::Tab(1));
+        let c0 = g.close_rect(0);
+        assert_eq!(g.hit(c0.left + 2, c0.top + 2), Hit::Close(0));
+        let p = g.plus_rect();
+        assert_eq!(g.hit(p.left + 2, p.top + 2), Hit::Plus);
+        assert_eq!(g.hit(p.right + 50, p.top + 2), Hit::None);
+        assert_eq!(g.hit(t1.left + 3, 1), Hit::None);
+    }
+
+    #[test]
+    fn drag_slots() {
+        let g = geo(3);
+        assert_eq!(g.slot_at(0), 0);
+        assert_eq!(g.slot_at(g.tab_rect(1).left + 1), 1);
+        assert_eq!(g.slot_at(5000), 2);
+    }
+}
