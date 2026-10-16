@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_LEFT, DT_NOPREFIX,
     DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD,
     FillRect, GetDC, GetMonitorInfoW, HBRUSH, HDC, HFONT, InvalidateRect, ReleaseDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    GetTextFaceW, MonitorFromPoint, MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
+    GetTextFaceW, ClientToScreen, MonitorFromPoint, MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,7 +22,7 @@ use windows::Win32::UI::Controls::{
     TTM_ADDTOOLW, TTM_NEWTOOLRECTW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
 };
 use windows::Win32::UI::Controls::RichEdit::{EN_DROPFILES, EN_SELCHANGE, ENDROPFILES};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, HOT_KEY_MODIFIERS, VK_F11, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_OEM_COMMA, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus,
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F3,
@@ -43,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCLBUTTONDBLCLK, WM_EXITSIZEMOVE, WM_NOTIFY, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME, AppendMenuW, CreatePopupMenu, DestroyMenu, ES_PASSWORD, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, MF_CHECKED, SetWindowDisplayAffinity,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SYSKEYDOWN, WM_SYSCOMMAND, SC_MOVE, SWP_FRAMECHANGED, WS_EX_TOPMOST, WindowFromPoint,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SYSKEYDOWN, IsZoomed, NCCALCSIZE_PARAMS, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE, WS_CAPTION, WS_MAXIMIZEBOX, WS_SYSMENU, WS_EX_TOPMOST, WindowFromPoint,
     ES_MULTILINE, ES_AUTOVSCROLL, PBT_APMSUSPEND, WM_POWERBROADCAST, WM_QUERYENDSESSION,
     WM_WTSSESSION_CHANGE,
 };
@@ -144,7 +144,8 @@ struct Handles {
     /// Hover text for the strip buttons.
     tooltips: Cell<HWND>,
     /// Where the window was before maximizing, while it's maximized.
-    windowed: Cell<Option<RECT>>,
+    /// Maximized as of the last WM_SIZE, to spot a change.
+    zoomed: Cell<bool>,
     last_focus: Cell<HWND>,
     placed: Cell<bool>,
     taskbar_created: Cell<u32>,
@@ -201,7 +202,7 @@ thread_local! {
         icon_font: Cell::new(HFONT::default()),
         clip_seq: Cell::new(0),
         tooltips: Cell::new(HWND::default()),
-        windowed: Cell::new(None),
+        zoomed: Cell::new(false),
         last_focus: Cell::new(HWND::default()),
         placed: Cell::new(false),
         taskbar_created: Cell::new(0),
@@ -267,12 +268,14 @@ pub fn create() -> Option<HWND> {
         });
 
         // WS_THICKFRAME keeps the DWM shadow and edge resizing. WM_NCCALCSIZE
-        // then removes the visible frame so the window is borderless.
+        // then removes the visible frame so the window is borderless. The
+        // caption styles are never drawn, but they make maximize a real one
+        // and keep other apps from mistaking the window for a fullscreen game.
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             CLASS_NAME,
             w!("Hushpad"),
-            WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN,
             0,
             0,
             DEFAULT_W,
@@ -465,42 +468,29 @@ fn place_tooltips(hwnd: HWND) {
 }
 
 fn is_maximized() -> bool {
-    H.with(|h| h.windowed.get()).is_some()
+    unsafe { IsZoomed(main_hwnd()) }.as_bool()
 }
 
-/// Fills the monitor's work area, leaving the taskbar visible, or goes back
-/// to the window's old place. Maximized drops the rounded corners and the border.
+/// Maximizes or restores through Windows' own maximized state, which fits
+/// the window to the work area and leaves the taskbar visible. Apps that
+/// watch for fullscreen games treat a captionless window resized to fill
+/// the screen as one, and a real maximized window as an ordinary app.
 fn toggle_maximized(hwnd: HWND) {
-    let (rect, corner, border) = match H.with(|h| h.windowed.take()) {
-        Some(windowed) => (windowed, DWMWCP_ROUND, BORDER),
-        None => unsafe {
-            let mut current = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut current);
-            let mut info = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
-                return;
-            }
-            H.with(|h| h.windowed.set(Some(current)));
-            // DWMWA_COLOR_NONE hides the border.
-            (info.rcWork, DWMWCP_DONOTROUND, COLORREF(0xFFFF_FFFE))
-        },
-    };
+    unsafe {
+        let _ = ShowWindow(hwnd, if is_maximized() { SW_RESTORE } else { SW_MAXIMIZE });
+    }
+}
+
+/// Matches the frame and the button's tooltip to a maximize or restore,
+/// however it happened: the button, F11, Win+Up, or a drag to the top edge.
+/// Maximized drops the rounded corners and the border.
+fn on_maximize_changed(hwnd: HWND, maximized: bool) {
+    // DWMWA_COLOR_NONE hides the border.
+    let (corner, border) = if maximized { (DWMWCP_DONOTROUND, COLORREF(0xFFFF_FFFE)) } else { (DWMWCP_ROUND, BORDER) };
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, size_of_val(&corner) as u32);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, size_of::<COLORREF>() as u32);
-        let _ = SetWindowPos(
-            hwnd,
-            None,
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-            SWP_NOZORDER | SWP_FRAMECHANGED,
-        );
-        let tip = if is_maximized() { w!("Restore (F11)") } else { w!("Maximize (F11)") };
+        let tip = if maximized { w!("Restore (F11)") } else { w!("Maximize (F11)") };
         let info = TTTOOLINFOW {
             cbSize: size_of::<TTTOOLINFOW>() as u32,
             hwnd,
@@ -510,7 +500,6 @@ fn toggle_maximized(hwnd: HWND) {
         };
         SendMessageW(H.with(|h| h.tooltips.get()), TTM_UPDATETIPTEXTW, None, Some(LPARAM(&info as *const _ as isize)));
     }
-    layout(hwnd);
     placement::save(hwnd);
 }
 
@@ -1481,10 +1470,17 @@ pub fn wants_hand_cursor(edit: HWND, x: i32, y: i32, ctrl: bool) -> bool {
 
 fn hit_test(hwnd: HWND, lparam: LPARAM) -> LRESULT {
     let (x, y) = lparam_point(lparam);
-    let mut rc = RECT::default();
+    // The client area on screen. It matches the window except while
+    // maximized, when the hidden frame hangs off the screen edges.
+    let mut rc = client_rect(hwnd);
+    let mut origin = POINT::default();
     unsafe {
-        let _ = GetWindowRect(hwnd, &mut rc);
+        let _ = ClientToScreen(hwnd, &mut origin);
     }
+    rc.left += origin.x;
+    rc.right += origin.x;
+    rc.top += origin.y;
+    rc.bottom += origin.y;
     let dpi = dpi_of(hwnd);
     // A maximized window has no edges to resize.
     let grip = if is_maximized() { 0 } else { scale(GRIP, dpi) };
@@ -1726,7 +1722,23 @@ fn shutdown(hwnd: HWND) {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
-        WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
+        WM_NCCALCSIZE if wparam.0 != 0 => {
+            // A maximized window hangs its resize border off the screen
+            // edges. Trimming that much keeps the content on screen.
+            if unsafe { IsZoomed(hwnd) }.as_bool() {
+                let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+                let dpi = dpi_of(hwnd);
+                let pad = unsafe { GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) };
+                let x = unsafe { GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) } + pad;
+                let y = unsafe { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) } + pad;
+                let r = &mut params.rgrc[0];
+                r.left += x;
+                r.right -= x;
+                r.top += y;
+                r.bottom -= y;
+            }
+            return LRESULT(0);
+        }
         WM_NCHITTEST => return hit_test(hwnd, lparam),
         // A drag or resize just ended.
         WM_EXITSIZEMOVE => {
@@ -1741,8 +1753,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             return LRESULT(0);
         }
-        // A maximized window stays put.
-        WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_MOVE as usize && is_maximized() => return LRESULT(0),
         // An lParam of -1 stops Windows from painting the hidden frame on activation.
         WM_NCACTIVATE => return unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(-1)) },
         WM_ERASEBKGND => return LRESULT(1),
@@ -1751,6 +1761,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         WM_SIZE => {
+            let kind = wparam.0 as u32;
+            if kind == SIZE_MAXIMIZED || kind == SIZE_RESTORED {
+                let maximized = kind == SIZE_MAXIMIZED;
+                if H.with(|h| h.zoomed.replace(maximized)) != maximized {
+                    on_maximize_changed(hwnd, maximized);
+                }
+            }
             layout(hwnd);
             return LRESULT(0);
         }
@@ -1761,6 +1778,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 x: scale(MIN_W, dpi),
                 y: scale(MIN_H, dpi),
             };
+            // Maximized fills the work area of the window's monitor, so the
+            // taskbar stays visible, with the hidden frame just past its edges.
+            // The position is relative to that monitor's top-left corner.
+            unsafe {
+                let mut mon = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mon).as_bool() {
+                    let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
+                    let fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
+                    let (work, whole) = (mon.rcWork, mon.rcMonitor);
+                    info.ptMaxPosition = POINT {
+                        x: work.left - whole.left - fx,
+                        y: work.top - whole.top - fy,
+                    };
+                    info.ptMaxSize = POINT {
+                        x: work.right - work.left + 2 * fx,
+                        y: work.bottom - work.top + 2 * fy,
+                    };
+                }
+            }
             return LRESULT(0);
         }
         WM_DPICHANGED => {

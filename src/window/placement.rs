@@ -5,6 +5,7 @@
 
 use windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONULL;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
 
 use super::*;
 
@@ -43,13 +44,21 @@ pub(super) fn save(hwnd: HWND) {
     if !H.with(|h| h.placed.get()) {
         return;
     }
-    let rect = H.with(|h| h.windowed.get()).unwrap_or_else(|| {
-        let mut r = RECT::default();
-        unsafe {
-            let _ = GetWindowRect(hwnd, &mut r);
+    let mut rect = RECT::default();
+    unsafe {
+        if is_maximized() {
+            // A tool window's normal position is in screen coordinates.
+            let mut wp = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(hwnd, &mut wp).is_ok() {
+                rect = wp.rcNormalPosition;
+            }
+        } else {
+            let _ = GetWindowRect(hwnd, &mut rect);
         }
-        r
-    });
+    }
     if rect.right <= rect.left || rect.bottom <= rect.top {
         return;
     }
