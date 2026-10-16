@@ -4,9 +4,15 @@ Hushpad is a small Windows 11 notes app. A global shortcut shows and hides it. N
 
 It's one native executable of about 920 KB with no webview. A release build sitting in the tray uses about 3.5 MB of private memory.
 
+## Installing
+
+Run `hushpad-setup-<version>.exe`. It installs for your Windows account only, into `%LOCALAPPDATA%\Programs\Hushpad`, so it needs no admin rights. It adds a Start menu shortcut and, unless you untick it, starts Hushpad hidden in the tray when you sign in. If Hushpad is running, setup waits for you to exit it from the tray.
+
+Uninstall from Settings, under Apps. The uninstaller removes the sign-in entry and the saved window position, then asks whether to delete your notes too, with No as the default. A silent uninstall always keeps them. Windows keeps the Hello key, so a later reinstall that finds the old notes unlocks them with Hello as before.
+
 ## Using it
 
-Press Ctrl+Alt+N to show or hide the window. The tray icon does the same with a left click, and its right-click menu holds the lock timer, Lock now, Settings and Exit. If the window is in view, the shortcut hides it. If other windows cover it, the shortcut brings it forward.
+Press Ctrl+Alt+N to show or hide the window. It reopens where you last left it, on the same monitor and at the same size, maximized if it was. The tray icon does the same with a left click, and its right-click menu holds the lock timer, Lock now, Settings and Exit. If the window is in view, the shortcut hides it. If other windows cover it, the shortcut brings it forward.
 
 The first run shows a 24-word recovery key once, then asks Windows Hello to confirm it's you. After that, each unlock asks Windows Hello. The recovery key is the fallback when Hello can't help, for example after a Windows reinstall, on a new PC, or when the PIN was reset. Lose both and the notes are gone. Nobody can recover them.
 
@@ -79,7 +85,7 @@ Hushpad needs Rust 1.98 or later with the MSVC toolchain on Windows 10 or 11.
 cargo build --release
 ```
 
-The executable lands in `target\release\hushpad.exe`. `cargo test` runs the unit tests, which cover the vault crypto, the markdown parser, the editing rules, search, tables, images and export.
+The executable lands in `target\release\hushpad.exe`. `tools\build-installer.ps1` builds it and then the installer, which lands in `installer\Output`. That script needs Inno Setup 6, from `winget install JRSoftware.InnoSetup`. `cargo test` runs the unit tests, which cover the vault crypto, the markdown parser, the editing rules, search, tables, images and export.
 
 Debug builds run beside an installed release copy without handing off to it. They keep their own vault in `%APPDATA%\Hushpad.Debug` and their own Windows Hello key, so testing never touches real notes. They also take a few extra switches:
 

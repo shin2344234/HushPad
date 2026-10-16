@@ -65,3 +65,13 @@ Only a real recovery key from some other vault counts as a wrong try. A phrase w
 1. Turn on starting at sign-in, sign out, and sign back in. Hushpad should be in the tray, hidden and locked.
 2. Change the show-or-hide shortcut in settings and check the new one works with a single press and the old one doesn't.
 3. Hover the gear and the maximize button. Each should show its tooltip.
+
+## Installer
+
+A scripted silent install and uninstall already covers the files, the shortcut, the sign-in entry and the uninstall entry. These are the interactive parts.
+
+1. Start Hushpad, then run the installer. It should ask you to exit Hushpad before it continues.
+2. Exit Hushpad and finish the install with the sign-in box ticked. Hushpad should start from the last page and unlock your existing notes with Windows Hello.
+3. Uninstall from Settings, under Apps, and answer No when it asks about your notes. `%APPDATA%\Hushpad` should still be there.
+4. Install again. Hushpad should open the same notes with Windows Hello, without the recovery key.
+5. On a throwaway account or after a backup, uninstall and answer Yes. `%APPDATA%\Hushpad` should be gone.
