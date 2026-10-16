@@ -1,9 +1,11 @@
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{LIM_LARGE, LIM_SMALL, LoadIconMetric};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, IDI_APPLICATION, LoadIconW, MENU_ITEM_FLAGS,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HICON, HMENU, IDI_APPLICATION, LoadIconW, MENU_ITEM_FLAGS,
     MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW, SetForegroundWindow, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
@@ -34,6 +36,20 @@ pub fn lock_step(cmd: i32) -> Option<usize> {
     (0..LOCK_STEPS.len() as i32).contains(&i).then_some(i as usize)
 }
 
+/// The Hushpad icon from the executable's resources, at the system's small
+/// or large icon size for the current DPI. Falls back to the generic icon.
+pub fn app_icon(small: bool) -> HICON {
+    // Resource id 1, from hushpad.rc.
+    let id = PCWSTR(std::ptr::without_provenance(1));
+    let metric = if small { LIM_SMALL } else { LIM_LARGE };
+    unsafe {
+        let instance = GetModuleHandleW(None).ok();
+        LoadIconMetric(instance.map(Into::into), id, metric)
+            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+            .unwrap_or_default()
+    }
+}
+
 fn base_data(hwnd: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -47,7 +63,7 @@ pub fn add(hwnd: HWND, callback_msg: u32) {
     let mut nid = base_data(hwnd);
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = callback_msg;
-    nid.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default();
+    nid.hIcon = app_icon(true);
     let tip: Vec<u16> = "Hushpad".encode_utf16().collect();
     nid.szTip[..tip.len()].copy_from_slice(&tip);
     unsafe {

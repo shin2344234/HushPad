@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_NOTIFY, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
+    WM_NCLBUTTONDBLCLK, WM_EXITSIZEMOVE, WM_NOTIFY, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME, AppendMenuW, CreatePopupMenu, DestroyMenu, ES_PASSWORD, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, MF_CHECKED, SetWindowDisplayAffinity,
     WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SYSKEYDOWN, WM_SYSCOMMAND, SC_MOVE, SWP_FRAMECHANGED, WS_EX_TOPMOST, WindowFromPoint,
@@ -58,6 +58,7 @@ use crate::{autoformat, clipboard, grid, images, tray};
 mod export;
 mod find_all;
 mod note_lock;
+mod placement;
 mod session;
 mod settings;
 
@@ -250,6 +251,8 @@ pub fn create() -> Option<HWND> {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hIcon: tray::app_icon(false),
+            hIconSm: tray::app_icon(true),
             lpszClassName: CLASS_NAME,
             ..Default::default()
         };
@@ -508,6 +511,7 @@ fn toggle_maximized(hwnd: HWND) {
         SendMessageW(H.with(|h| h.tooltips.get()), TTM_UPDATETIPTEXTW, None, Some(LPARAM(&info as *const _ as isize)));
     }
     layout(hwnd);
+    placement::save(hwnd);
 }
 
 /// Registers the show-or-hide shortcut in place of the current one.
@@ -692,8 +696,12 @@ fn layout(hwnd: HWND) {
     invalidate();
 }
 
-/// Centers the window on the monitor under the mouse, sized for that monitor's DPI.
+/// Puts the window where it was last run, or else centers it on the monitor
+/// under the mouse, sized for that monitor's DPI.
 fn place(hwnd: HWND) {
+    if placement::restore(hwnd) {
+        return;
+    }
     unsafe {
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
@@ -788,6 +796,7 @@ pub fn is_foreground() -> bool {
 }
 
 pub fn hide() {
+    placement::save(main_hwnd());
     unsafe {
         let _ = ShowWindow(main_hwnd(), SW_HIDE);
     }
@@ -1686,6 +1695,7 @@ fn on_left_up(hwnd: HWND, x: i32, y: i32) {
 }
 
 fn shutdown(hwnd: HWND) {
+    placement::save(hwnd);
     session::save_all();
     clear_clipboard();
     session::unregister(hwnd);
@@ -1718,6 +1728,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
         WM_NCHITTEST => return hit_test(hwnd, lparam),
+        // A drag or resize just ended.
+        WM_EXITSIZEMOVE => {
+            placement::save(hwnd);
+            return LRESULT(0);
+        }
         // Double-clicking the drag area would otherwise try to maximize.
         // Double-clicking the drag area maximizes or restores, as on a framed window.
         WM_NCLBUTTONDBLCLK => {
@@ -1929,6 +1944,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(1);
         }
         WM_QUERYENDSESSION => {
+            placement::save(hwnd);
             session::save_all();
             return LRESULT(1);
         }

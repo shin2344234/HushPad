@@ -92,3 +92,7 @@ Two scripts in `tools` drive a debug build with the sample vault. `memscan.ps1` 
 If Hushpad ever panics, it writes the message and source location to `hushpad-crash.txt` in the temp folder.
 
 Start Hushpad from a normal terminal or Explorer. Programs launched from inside an MSIX-packaged app, such as some editor and assistant terminals, can see a redirected copy of `%APPDATA%` and end up with a second, separate vault.
+
+## Icon
+
+The icon is the Locked with pen emoji from Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji), used under the MIT license in [assets/fluent-emoji/LICENSE](assets/fluent-emoji/LICENSE), on a dark rounded square. `assets/hushpad.svg` is the full-size logo, and `assets/hushpad-small.svg` gives the padlock more room for sizes up to 24 pixels. After changing either, rebuild `assets/hushpad.ico` with `python tools/make-icon.py`, which needs `cargo install resvg`.
