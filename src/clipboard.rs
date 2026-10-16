@@ -42,7 +42,9 @@ const PRIVATE_FORMATS: [PCWSTR; 3] = [
 /// Puts `text` on the clipboard. Returns the clipboard's sequence number
 /// afterwards, to tell later whether it still holds this copy.
 pub fn copy_private(owner: HWND, text: &str) -> Option<u32> {
-    let bytes = Zeroizing::new(text.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+    // Sized up front, since growing would free unwiped copies.
+    let mut bytes = Zeroizing::new(Vec::with_capacity(text.len() * 2 + 2));
+    bytes.extend(text.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes));
     unsafe {
         OpenClipboard(Some(owner)).ok()?;
         let _ = EmptyClipboard();

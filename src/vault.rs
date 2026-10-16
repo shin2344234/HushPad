@@ -488,9 +488,11 @@ fn read_sealed(path: &Path, key: &[u8; 32], aad: &[u8], name: &str) -> Result<Ze
     open(key, &bytes[4..4 + NONCE_LEN], aad, &bytes[4 + NONCE_LEN..]).ok_or_else(|| Error::Corrupt(name.into()))
 }
 
+/// Debug builds keep their own vault and Windows Hello key, so running one
+/// never touches the notes or the Hello key of the installed copy.
 pub fn default_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("NoteMaster")
+    base.join(if cfg!(debug_assertions) { "NoteMaster.Debug" } else { "NoteMaster" })
 }
 
 fn header_path(dir: &Path) -> PathBuf {

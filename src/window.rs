@@ -79,6 +79,9 @@ pub const WM_SHOW_REQUEST: u32 = WM_APP + 2;
 const WM_TRAY: u32 = WM_APP + 1;
 /// A background job (Argon2, Windows Hello) finished.
 const WM_WORK_DONE: u32 = WM_APP + 3;
+/// Debug builds: lock now, for scripts that check what locking leaves behind.
+#[cfg(debug_assertions)]
+const WM_DEBUG_LOCK: u32 = WM_APP + 9;
 const HOTKEY_TOGGLE: i32 = 1;
 const TIMER_FORMAT: usize = 1;
 const TIMER_SAVE: usize = 2;
@@ -1139,7 +1142,7 @@ pub fn on_copy(edit: HWND, cut: bool) {
     let Some((text, start, end)) = picked else {
         return;
     };
-    let text = zeroize::Zeroizing::new(text.replace('\r', "\r\n"));
+    let text = crate::secret::replace(&text, "\r", "\r\n");
     let Some(sequence) = clipboard::copy_private(main_hwnd(), &text) else {
         return;
     };
@@ -1535,7 +1538,7 @@ fn paint_into(hwnd: HWND, hdc: HDC, rc: RECT) {
             session::paint_screen(hwnd, hdc, rc, screen, app.screen_hover);
             return;
         }
-        let titles: Vec<String> = app.tabs.iter().map(|e| e.title.clone()).collect();
+        let titles: Vec<&str> = app.tabs.iter().map(|e| e.title.as_str()).collect();
         // A closed padlock on locked notes, an open one on protected notes that are open.
         let icons: Vec<Option<char>> = app
             .tabs
@@ -1861,9 +1864,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     schedule_save();
                 }
                 let ed = app.tabs.get_mut(app.active)?;
-                let before = std::mem::take(&mut ed.title);
+                let before = zeroize::Zeroizing::new(std::mem::take(&mut ed.title));
                 ed.format();
-                Some(ed.title != before)
+                Some(ed.title.as_str() != before.as_str())
             });
             match retitled {
                 Some(Some(true)) => invalidate(),
@@ -1946,6 +1949,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_SHOW_REQUEST => {
             show(hwnd);
+            return LRESULT(0);
+        }
+        #[cfg(debug_assertions)]
+        WM_DEBUG_LOCK => {
+            session::lock();
             return LRESULT(0);
         }
         WM_TRAY => {

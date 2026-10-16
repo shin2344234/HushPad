@@ -69,7 +69,7 @@ fn is_fence(line: &str) -> bool {
 }
 
 fn fences_in(text: &[u16]) -> usize {
-    String::from_utf16_lossy(text).split('\r').filter(|l| is_fence(l)).count()
+    crate::secret::from_utf16(text).split('\r').filter(|l| is_fence(l)).count()
 }
 
 struct ListPrefix {

@@ -246,8 +246,12 @@ pub fn start_sample(samples: &[&str]) {
         return;
     };
     let ids: Vec<String> = samples.iter().map(|_| vault::new_note_id()).collect();
-    for (i, (id, text)) in ids.iter().zip(samples).enumerate() {
-        let mut text = text.replace('\r', "\n");
+    for (i, (id, raw)) in ids.iter().zip(samples).enumerate() {
+        // Wiped like real note text, so memory checks see only what the app
+        // leaves. The room for an image line keeps it from growing, which
+        // would free an unwiped copy.
+        let mut text = Zeroizing::new(String::with_capacity(raw.len() + 128));
+        text.extend(raw.chars().map(|c| if c == '\r' { '\n' } else { c }));
         // The first note gets an image under its first line.
         if i == 0
             && let Ok(image) = v.save_image(id, &crate::images::sample_png())
@@ -271,7 +275,7 @@ pub fn start_sample(samples: &[&str]) {
     // The second note has a password, "sample".
     if let (Some(id), Some(escrow)) = (ids.get(1), v.escrow_public()) {
         let (key, lock) = vault::sample_note_lock(&escrow, id, "sample");
-        let _ = v.protect_note(id, key, lock, &samples[1].replace('\r', "\n"));
+        let _ = v.protect_note(id, key, lock, &Zeroizing::new(samples[1].replace('\r', "\n")));
         v.close_note(id);
     }
     unlock(v);

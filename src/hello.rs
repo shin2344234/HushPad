@@ -34,7 +34,13 @@ use windows::core::{Array, GUID, HRESULT, HSTRING, IInspectable, Interface, s, w
 
 use crate::vault::{self, Key32};
 
+/// Creating the key replaces any key of the same name, so debug builds use
+/// their own. Otherwise a test vault would take over the real vault's key.
+/// Their vault folder differs too, in `vault::default_dir`.
+#[cfg(not(debug_assertions))]
 const KEY_NAME: &str = "NoteMaster.Vault";
+#[cfg(debug_assertions)]
+const KEY_NAME: &str = "NoteMaster.Debug.Vault";
 
 #[derive(Debug)]
 pub enum HelloError {

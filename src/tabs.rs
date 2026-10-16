@@ -148,7 +148,8 @@ unsafe fn fill_round(hdc: HDC, r: RECT, color: COLORREF, radius: i32) {
 }
 
 unsafe fn draw_text(hdc: HDC, text: &str, mut r: RECT, color: COLORREF, center: bool) {
-    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    // Tab titles are note text.
+    let mut wide = crate::secret::to_utf16(text);
     let align = if center { DT_CENTER } else { DT_LEFT };
     // An empty slice reaches Windows as a dangling pointer, which DrawTextW reads.
     if wide.is_empty() {
@@ -166,7 +167,7 @@ unsafe fn draw_text(hdc: HDC, text: &str, mut r: RECT, color: COLORREF, center: 
 pub fn paint(
     hdc: HDC,
     geo: &Geometry,
-    titles: &[String],
+    titles: &[&str],
     icons: &[Option<char>],
     active: usize,
     hover: Hit,

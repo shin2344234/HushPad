@@ -5,6 +5,7 @@
 //! unchanged and this module treats `\r` as a line break.
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use zeroize::Zeroize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -90,6 +91,19 @@ pub struct Doc {
     pub tasks: Vec<Task>,
     pub tables: Vec<Table>,
     pub images: Vec<Image>,
+}
+
+/// Table cells and link targets are copies of note text, so they're wiped
+/// when the parse is replaced or the editor goes away.
+impl Drop for Doc {
+    fn drop(&mut self) {
+        for link in &mut self.links {
+            link.url.zeroize();
+        }
+        for cell in self.tables.iter_mut().flat_map(|t| &mut t.rows).flat_map(|r| &mut r.cells) {
+            cell.1.zeroize();
+        }
+    }
 }
 
 impl Doc {
@@ -193,7 +207,17 @@ fn split_cells(line: &str) -> Vec<(usize, &str)> {
 
 /// Cell text without escapes or inline markdown syntax.
 fn cell_text(raw: &str) -> String {
-    raw.replace("\\|", "|").chars().filter(|c| !matches!(c, '*' | '_' | '~' | '`')).collect()
+    // Built at full size, since growing would free unwiped copies.
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {}
+            '*' | '_' | '~' | '`' => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn parse_table(src: &str, map: &[u32], start: usize, end: usize) -> Table {
@@ -231,7 +255,7 @@ fn parse_table(src: &str, map: &[u32], start: usize, end: usize) -> Table {
 pub fn parse(text: &str) -> Doc {
     // CommonMark accepts a lone \r as a line ending, but normalizing keeps
     // every scan below to one character.
-    let src = text.replace('\r', "\n");
+    let src = crate::secret::replace(text, "\r", "\n");
     let map = utf16_map(&src);
     let mut doc = Doc::default();
     let push = |doc: &mut Doc, start: usize, end: usize, style: Style| {
@@ -451,14 +475,20 @@ pub fn title(text: &str) -> String {
             break;
         }
     }
-    let cleaned: String = rest.chars().filter(|c| !matches!(c, '*' | '_' | '~' | '`')).collect();
+    // Built at full size, since growing would free unwiped copies.
+    let mut cleaned = zeroize::Zeroizing::new(String::with_capacity(rest.len()));
+    cleaned.extend(rest.chars().filter(|c| !matches!(c, '*' | '_' | '~' | '`')));
     let cleaned = cleaned.trim();
     if cleaned.is_empty() {
         return "Untitled".into();
     }
     if cleaned.chars().count() > MAX {
-        let cut: String = cleaned.chars().take(MAX - 1).collect();
-        format!("{}…", cut.trim_end())
+        let end = cleaned.char_indices().nth(MAX - 1).map_or(cleaned.len(), |(i, _)| i);
+        let cut = cleaned[..end].trim_end();
+        let mut title = String::with_capacity(cut.len() + 3);
+        title.push_str(cut);
+        title.push('…');
+        title
     } else {
         cleaned.to_string()
     }

@@ -1,6 +1,7 @@
 //! Draws markdown tables as grids over their invisible source text.
 
 use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
+use zeroize::Zeroizing;
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
     DT_VCENTER, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, HDC, HFONT, SelectObject,
@@ -47,7 +48,8 @@ impl Layout {
 }
 
 fn text_width(hdc: HDC, text: &str) -> i32 {
-    let wide: Vec<u16> = text.encode_utf16().collect();
+    // Cell text is note text, so the copy is wiped once Windows has it.
+    let wide = Zeroizing::new(text.encode_utf16().collect::<Vec<u16>>());
     // An empty slice reaches Windows as a dangling pointer.
     if wide.is_empty() {
         return 0;
@@ -128,7 +130,7 @@ pub fn paint(hdc: HDC, table: &Table, layout: &Layout, fonts: &Fonts, dpi: u32) 
                     Some(Align::Right) => DT_RIGHT,
                     _ => DT_LEFT,
                 };
-                let mut wide: Vec<u16> = text.encode_utf16().collect();
+                let mut wide = Zeroizing::new(text.encode_utf16().collect::<Vec<u16>>());
                 if wide.is_empty() {
                     continue;
                 }

@@ -3,6 +3,10 @@
 //! Text here is RichEdit's: UTF-16 with `\r` between paragraphs. Folding
 //! case one code unit at a time keeps every offset valid in the original.
 
+use zeroize::Zeroize;
+
+use crate::secret;
+
 const CR: u16 = b'\r' as u16;
 
 /// Lowercases one UTF-16 code unit when its lowercase form is a single unit.
@@ -66,18 +70,32 @@ pub fn snippet(text: &[u16], (start, end): (u32, u32), max: usize) -> Snippet {
     }
     let to = if is_low(to) { to + 1 } else { to };
 
-    let mut before = String::from_utf16_lossy(&text[from..start]).trim_start().to_string();
+    // Sized up front with room for an ellipsis, so nothing reallocates.
+    let lead = secret::from_utf16(&text[from..start]);
+    let mut before = String::with_capacity(lead.len() + 3);
     if from > line_start {
-        before.insert(0, '\u{2026}');
+        before.push('\u{2026}');
     }
-    let mut after = String::from_utf16_lossy(&text[end..to]);
+    before.push_str(lead.trim_start());
+    let tail = secret::from_utf16(&text[end..to]);
+    let mut after = String::with_capacity(tail.len() + 3);
+    after.push_str(&tail);
     if to < line_end {
         after.push('\u{2026}');
     }
     Snippet {
         before,
-        hit: String::from_utf16_lossy(&text[start..end]),
+        hit: secret::from_utf16(&text[start..end]).as_str().to_owned(),
         after,
+    }
+}
+
+/// Snippets are note text.
+impl Drop for Snippet {
+    fn drop(&mut self) {
+        self.before.zeroize();
+        self.hit.zeroize();
+        self.after.zeroize();
     }
 }
 

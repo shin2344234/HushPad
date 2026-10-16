@@ -27,6 +27,12 @@ struct Hit {
     snippet: search::Snippet,
 }
 
+impl Drop for Hit {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.title);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FindAll {
     hits: Vec<Hit>,

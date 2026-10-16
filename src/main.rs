@@ -9,6 +9,7 @@ mod images;
 mod markdown;
 mod screens;
 mod search;
+mod secret;
 mod tabs;
 mod tray;
 mod vault;

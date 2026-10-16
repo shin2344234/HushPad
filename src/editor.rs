@@ -32,6 +32,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::autoformat::Edit;
 use crate::images::{self, Picture};
 use crate::markdown::{self, Style};
+use crate::secret;
 use crate::vault::ImageSource;
 use crate::window;
 
@@ -233,7 +234,7 @@ pub struct Editor {
     doc: ITextDocument,
     styles: Styles,
     /// Text as of the last format pass, `\r` between paragraphs.
-    text: Vec<u16>,
+    text: Zeroizing<Vec<u16>>,
     parsed: markdown::Doc,
     /// Paragraph range, `[start, end]` with `end` on its `\r`, shown as raw markdown.
     active: (u32, u32),
@@ -312,7 +313,7 @@ impl Editor {
                 hwnd,
                 doc,
                 styles,
-                text: Vec::new(),
+                text: Zeroizing::new(Vec::new()),
                 parsed: markdown::Doc::default(),
                 active: (0, 0),
                 dirty: false,
@@ -365,9 +366,7 @@ impl Editor {
         if text.last() == Some(&(b'\r' as u16)) {
             text.pop();
         }
-        let s = Zeroizing::new(String::from_utf16_lossy(&text).replace('\r', "\n"));
-        text.zeroize();
-        s
+        secret::replace(&secret::from_utf16(&text), "\r", "\n")
     }
 
     /// Replaces a range and sets the selection, as one undoable step.
@@ -387,24 +386,23 @@ impl Editor {
     }
 
     /// The selected text, `\r` between paragraphs.
-    pub fn selected_text(&self) -> zeroize::Zeroizing<String> {
+    pub fn selected_text(&self) -> Zeroizing<String> {
         let (start, end) = self.selection();
-        let text = unsafe {
+        unsafe {
             self.doc
                 .Range(start as i32, end as i32)
                 .and_then(|r| r.GetText())
-                .map(|b| String::from_utf16_lossy(&b))
+                .map(|b| secret::from_utf16(&b))
                 .unwrap_or_default()
-        };
-        zeroize::Zeroizing::new(text)
+        }
     }
 
-    pub fn read_text(&self) -> Vec<u16> {
+    pub fn read_text(&self) -> Zeroizing<Vec<u16>> {
         unsafe {
             self.doc
                 .Range(0, i32::MAX)
                 .and_then(|r| r.GetText())
-                .map(|b| b.to_vec())
+                .map(|b| Zeroizing::new(b.to_vec()))
                 .unwrap_or_default()
         }
     }
@@ -412,7 +410,8 @@ impl Editor {
     /// Loads a note's text, with `\n` or `\r` line breaks, outside the undo
     /// history so Ctrl+Z can't empty a freshly opened note.
     pub fn set_text(&mut self, text: &str) {
-        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+        let crlf = secret::replace(text, "\r\n", "\r");
+        let text = secret::replace(&crlf, "\n", "\r");
         unsafe {
             let mask = SendMessageW(self.hwnd, EM_SETEVENTMASK, Some(WPARAM(0)), Some(LPARAM(0)));
             let _ = self.doc.Undo(tomSuspend.0);
@@ -501,8 +500,9 @@ impl Editor {
             return;
         }
         self.text = self.read_text();
-        let source = String::from_utf16_lossy(&self.text);
+        let source = secret::from_utf16(&self.text);
         self.parsed = markdown::parse(&source);
+        self.title.zeroize();
         self.title = markdown::title(&source);
         self.load_pictures();
         self.active = self.paragraphs_of(self.selection());

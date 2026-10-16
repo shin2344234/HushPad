@@ -1,0 +1,67 @@
+# Manual checks
+
+These need a person at the keyboard. Run them on the release build after `cargo build --release`, and start it from a normal terminal or Explorer. The checks that put a vault at risk use a debug build, which keeps its own vault in `%APPDATA%\NoteMaster.Debug` and its own Windows Hello key, so your real notes stay out of it.
+
+## Screen capture
+
+1. With hiding on in settings, show Note Master over a window with something recognizable in it.
+2. Share the whole screen in Teams and watch from a phone or a second account. The viewer should see the window behind Note Master, or a black box, and never note text.
+3. Repeat with a Discord screen share.
+4. Press Win+Shift+S and take a full-screen snip. Note Master shouldn't appear in it.
+5. Turn hiding off in settings and snip again. Note Master should appear now. Turn it back on.
+
+## Lock timer
+
+The timer counts from your last key press or click in Note Master. Using other apps doesn't reset it.
+
+1. Set the timer to 30 seconds, stop using Note Master, and time it. The lock screen should come up between 30 and 31 seconds.
+2. Repeat with 1 minute.
+3. Set Never, wait two minutes, and check that nothing locked.
+4. For the longer steps, spot-check 5 minutes. The rest share the same code.
+5. Type in a note just before the timer runs out. Typing should restart the countdown.
+
+## Windows lock and sleep
+
+1. With "Lock when Windows locks or sleeps" on, press Win+L, sign back in, and show Note Master. It should be locked.
+2. Turn the setting off, set the timer to Never, and press Win+L again. Note Master should still be unlocked after you sign in.
+3. With the setting on, put the PC to sleep from the Start menu and wake it. Note Master should be locked.
+4. Unlock with Windows Hello each time and check the prompt opens on the same monitor as Note Master and in front of it.
+
+## Clipboard
+
+1. Copy a line from a note and paste it into Notepad. It should paste normally.
+2. Press Win+V. The copied line shouldn't be in clipboard history.
+3. Wait 30 seconds and paste again. Nothing should paste.
+4. Copy something in another app within those 30 seconds. Note Master shouldn't clear it.
+
+## Note passwords
+
+1. Right-click a tab, pick Set password, and give it one.
+2. Lock with Ctrl+L and unlock with Windows Hello. That tab should show a padlock and stay locked.
+3. Open it with the password, then lock it again from the tab menu.
+4. Open it with the recovery key instead of the password.
+5. Remove the password from the tab menu, lock, and unlock. The note should open with the rest.
+
+## Export
+
+1. Right-click a tab with an image in it and pick Export. The dialog should warn that the file isn't encrypted before anything is written.
+2. Open the exported markdown in another editor and check the image shows from the folder beside it.
+
+## Recovery key delay and erase
+
+Use a debug build for these, since a wrong key here can erase the vault. Start with `target\debug\note-master.exe` and set up a vault with a few notes you don't need. Keep the recovery key it shows.
+
+Only a real recovery key from some other vault counts as a wrong try. A phrase with a typo fails its checksum and gets turned away before it counts. The 24-word phrase of 23 times "abandon" followed by "art" is a valid key that opens nothing, so use it as the wrong key.
+
+1. In settings, set erase after 5 wrong keys.
+2. Lock, choose the recovery key option, and enter the wrong key three times. The waits should run 1, 2 and 4 seconds.
+3. Exit from the tray menu, start the debug build again, and enter a fourth wrong key. The wait should be 8 seconds, which shows the count survived the restart.
+4. Enter the right key. The count should reset, and the next wrong key should wait 1 second again.
+5. Keep entering the wrong key. The fifth one since the reset should erase the vault, and Note Master should start over with setup.
+6. Check that `%APPDATA%\NoteMaster.Debug` holds no notes and `%APPDATA%\NoteMaster` is untouched.
+
+## Start at sign-in and shortcut
+
+1. Turn on starting at sign-in, sign out, and sign back in. Note Master should be in the tray, hidden and locked.
+2. Change the show-or-hide shortcut in settings and check the new one works with a single press and the old one doesn't.
+3. Hover the gear and the maximize button. Each should show its tooltip.
