@@ -367,11 +367,10 @@ fn table_tab(text: &[u16], line_range: (usize, usize), line: &str, pos: usize, s
         if !is_table_row(&t) {
             break;
         }
-        if !is_delimiter_row(&t) {
-            if let Some(&seg) = cell_segments(&t).last() {
+        if !is_delimiter_row(&t)
+            && let Some(&seg) = cell_segments(&t).last() {
                 return select_cell(r, &t, seg);
             }
-        }
         above = prev_line(text, r);
     }
     Edit::caret_only(pos, pos)

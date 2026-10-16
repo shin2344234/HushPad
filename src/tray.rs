@@ -15,6 +15,7 @@ pub const CMD_TOGGLE: i32 = 1;
 pub const CMD_EXIT: i32 = 2;
 pub const CMD_LOCK: i32 = 3;
 pub const CMD_LOCK_ON_SLEEP: i32 = 4;
+pub const CMD_SETTINGS: i32 = 5;
 const CMD_LOCK_STEP_BASE: i32 = 100;
 
 const TRAY_ID: u32 = 1;
@@ -23,6 +24,8 @@ pub struct MenuState {
     pub unlocked: bool,
     pub lock_after: usize,
     pub lock_on_sleep: bool,
+    /// The show-or-hide shortcut as text, such as "Ctrl+Alt+N".
+    pub hotkey: String,
 }
 
 /// The `LOCK_STEPS` index a "Lock after" menu command picks.
@@ -84,9 +87,10 @@ pub fn menu(hwnd: HWND, state: &MenuState) -> i32 {
             append(steps, MF_STRING | checked(i == state.lock_after), CMD_LOCK_STEP_BASE as usize + i, label);
         }
 
-        let _ = AppendMenuW(menu, MF_STRING, CMD_TOGGLE as usize, w!("Show or hide\tCtrl+Alt+N"));
+        append(menu, MF_STRING, CMD_TOGGLE as usize, &format!("Show or hide\t{}", state.hotkey));
         let lock_flags = if state.unlocked { MF_STRING } else { MF_STRING | MF_GRAYED };
         let _ = AppendMenuW(menu, lock_flags, CMD_LOCK as usize, w!("Lock now\tCtrl+L"));
+        let _ = AppendMenuW(menu, lock_flags, CMD_SETTINGS as usize, w!("Settings\u{2026}\tCtrl+,"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let current = LOCK_STEPS.get(state.lock_after).map_or("", |s| s.1);
         append(menu, MF_STRING | MF_POPUP, steps.0 as usize, &format!("Lock after: {current}"));

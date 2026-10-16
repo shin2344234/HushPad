@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod autoformat;
+mod clipboard;
 mod editor;
 mod grid;
 mod hello;

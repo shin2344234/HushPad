@@ -1,5 +1,5 @@
-//! The first-run recovery key screen, the lock screen, and the panels a
-//! password-protected note shows in place of its text.
+//! The first-run recovery key screen, the lock screen, the settings page,
+//! and the panels a password-protected note shows in place of its text.
 //!
 //! Layout and painting live here. The window owns the state and the text
 //! field, and asks this module where things go and what a click hit.
@@ -139,6 +139,25 @@ pub enum Action {
     UnlockNote,
     SetPassword,
     CancelPassword,
+    LockMenu,
+    ToggleLockOnSleep,
+    ToggleCapture,
+    ToggleStartup,
+    ChangeHotkey,
+    WipeMenu,
+    CloseSettings,
+}
+
+/// What the settings page shows, already turned into text.
+pub struct SettingsView {
+    pub lock_after: String,
+    /// Shown only when the timer is set to never.
+    pub lock_on_sleep: Option<bool>,
+    pub hide_from_capture: bool,
+    pub start_at_login: bool,
+    pub hotkey: String,
+    pub wipe_after: String,
+    pub status: Status,
 }
 
 enum Kind {
@@ -149,7 +168,7 @@ enum Kind {
 
 pub struct Button {
     rect: RECT,
-    label: &'static str,
+    label: String,
     kind: Kind,
     enabled: bool,
     action: Action,
@@ -158,6 +177,8 @@ pub struct Button {
 enum Item {
     Title(String),
     Body(String),
+    /// A settings row's name: one line, full brightness.
+    Label(String),
     Word(usize, String),
     Status(Status),
 }
@@ -319,7 +340,7 @@ impl Builder<'_> {
         };
         self.out.buttons.push(Button {
             rect,
-            label,
+            label: label.into(),
             kind: Kind::Check(checked),
             enabled,
             action,
@@ -337,7 +358,7 @@ impl Builder<'_> {
         };
         self.out.buttons.push(Button {
             rect,
-            label: primary.0,
+            label: primary.0.into(),
             kind: Kind::Filled,
             enabled: primary.1,
             action: primary.2,
@@ -351,12 +372,29 @@ impl Builder<'_> {
                     right: left + lw,
                     ..rect
                 },
-                label,
+                label: label.into(),
                 kind: Kind::Link,
                 enabled: link_enabled,
                 action,
             });
         }
+        self.y += h;
+    }
+
+    /// A settings row: its name on the left, its current value on the right
+    /// as a link that changes it.
+    fn choice(&mut self, label: &str, value: &str, action: Action) {
+        let h = self.px(BUTTON_H - 8);
+        let row = self.row(h);
+        let w = text_width(self.hdc, self.fonts.body, value) + self.px(8);
+        self.out.items.push((RECT { right: row.right - w - self.px(GAP_M), ..row }, Item::Label(label.into())));
+        self.out.buttons.push(Button {
+            rect: RECT { left: row.right - w, ..row },
+            label: value.into(),
+            kind: Kind::Link,
+            enabled: true,
+            action,
+        });
         self.y += h;
     }
 
@@ -428,6 +466,34 @@ pub fn panel_layout(panel: &Panel, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts
             b.status(status);
         }
     }
+    b.finish(area)
+}
+
+pub fn settings_layout(view: &SettingsView, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) -> Layout {
+    let mut b = builder(hdc, area, dpi, fonts);
+    b.title("Settings");
+    b.gap(GAP_L);
+    b.choice("Lock after inactivity", &format!("{} \u{25BE}", view.lock_after), Action::LockMenu);
+    if let Some(on) = view.lock_on_sleep {
+        b.gap(GAP_S);
+        b.check("Lock when Windows locks or sleeps", on, true, Action::ToggleLockOnSleep);
+    }
+    b.gap(GAP_S);
+    b.check("Hide from screenshots and screen sharing", view.hide_from_capture, true, Action::ToggleCapture);
+    b.gap(GAP_S);
+    b.check("Start Note Master when I sign in", view.start_at_login, true, Action::ToggleStartup);
+    b.gap(GAP_S);
+    b.choice("Show or hide shortcut", &view.hotkey, Action::ChangeHotkey);
+    b.gap(GAP_S);
+    b.choice("Erase the vault after wrong recovery keys", &format!("{} \u{25BE}", view.wipe_after), Action::WipeMenu);
+    b.gap(GAP_S);
+    b.body(
+        "Erasing stops guessing inside Note Master. Someone who copied the vault files beforehand \
+         can keep guessing on their own PC.",
+    );
+    b.gap(GAP_L);
+    b.buttons(("Done", true, Action::CloseSettings), None, false);
+    b.status(&view.status);
     b.finish(area)
 }
 
@@ -535,6 +601,7 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
             match item {
                 Item::Title(t) => draw(hdc, fonts.title, t, *r, TEXT, DT_WORDBREAK),
                 Item::Body(t) => draw(hdc, fonts.body, t, *r, MUTED, DT_WORDBREAK),
+                Item::Label(t) => draw(hdc, fonts.body, t, *r, TEXT, DT_SINGLELINE | DT_VCENTER | DT_LEFT),
                 Item::Status(s) => draw(hdc, fonts.body, &s.text, *r, if s.error { ERROR } else { MUTED }, DT_WORDBREAK),
                 Item::Word(n, word) => {
                     let num = RECT {
@@ -566,7 +633,7 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
                     };
                     fill_round(hdc, b.rect, bg, px(RADIUS));
                     let fg = if b.enabled { BG } else { MUTED };
-                    draw(hdc, fonts.body, b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | windows::Win32::Graphics::Gdi::DT_CENTER);
+                    draw(hdc, fonts.body, &b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | windows::Win32::Graphics::Gdi::DT_CENTER);
                 }
                 Kind::Link => {
                     let fg = match (b.enabled, hovered) {
@@ -574,7 +641,7 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
                         (true, true) => TEXT,
                         (true, false) => ACCENT,
                     };
-                    draw(hdc, fonts.body, b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                    draw(hdc, fonts.body, &b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
                 }
                 Kind::Check(checked) => {
                     let size = px(CHECK);
@@ -610,7 +677,7 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
                         ..b.rect
                     };
                     let fg = if b.enabled { TEXT } else { MUTED };
-                    draw(hdc, fonts.body, b.label, label, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                    draw(hdc, fonts.body, &b.label, label, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
                 }
             }
         }

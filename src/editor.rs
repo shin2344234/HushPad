@@ -18,12 +18,12 @@ use windows::Win32::UI::Controls::RichEdit::{
     tomUndefined,
 };
 use windows::Win32::UI::Controls::{EM_CHARFROMPOS, EM_POSFROMCHAR, EM_SCROLLCARET, SetWindowTheme};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_INSERT, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_INSERT, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, DragAcceptFiles, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, ES_AUTOVSCROLL, GetClientRect, ES_MULTILINE, ES_NOHIDESEL, ES_WANTRETURN,
     GetCursorPos, IDC_HAND, LoadCursorW, SendMessageW, SetCursor, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_PAINT, WM_PASTE, WM_SETCURSOR, WS_CHILD, WS_VSCROLL,
+    WM_CHAR, WM_COPY, WM_CUT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_PAINT, WM_PASTE, WM_SETCURSOR, WS_CHILD, WS_VSCROLL,
 };
 use windows::core::{BSTR, Interface, PCWSTR, w};
 
@@ -384,6 +384,19 @@ impl Editor {
         self.dirty = true;
         self.unsaved = true;
         self.select(edit.select.0, edit.select.1);
+    }
+
+    /// The selected text, `\r` between paragraphs.
+    pub fn selected_text(&self) -> zeroize::Zeroizing<String> {
+        let (start, end) = self.selection();
+        let text = unsafe {
+            self.doc
+                .Range(start as i32, end as i32)
+                .and_then(|r| r.GetText())
+                .map(|b| String::from_utf16_lossy(&b))
+                .unwrap_or_default()
+        };
+        zeroize::Zeroizing::new(text)
     }
 
     pub fn read_text(&self) -> Vec<u16> {
@@ -830,7 +843,7 @@ impl Editor {
         let found = unsafe {
             SendMessageW(self.hwnd, EM_FINDTEXTEXW, Some(WPARAM(flags)), Some(LPARAM(&mut ft as *mut _ as isize)))
         };
-        (found.0 >= 0).then(|| (ft.chrgText.cpMin as u32, ft.chrgText.cpMax as u32))
+        (found.0 >= 0).then_some((ft.chrgText.cpMin as u32, ft.chrgText.cpMax as u32))
     }
 
     /// Counts matches and reports which one starts at `at`, 1-based.
@@ -913,6 +926,13 @@ unsafe extern "system" fn edit_proc(
                 paste(hwnd);
                 return LRESULT(0);
             }
+            let copy = (ctrl && vk.0 == u16::from(b'C')) || (ctrl && vk == VK_INSERT);
+            let cut = (ctrl && vk.0 == u16::from(b'X')) || (shift && vk == VK_DELETE);
+            if copy || cut {
+                window::on_copy(hwnd, cut);
+                SKIP_CHAR.set(true);
+                return LRESULT(0);
+            }
             if window::on_editor_key(vk, ctrl, shift) {
                 SKIP_CHAR.set(true);
                 return LRESULT(0);
@@ -932,6 +952,11 @@ unsafe extern "system" fn edit_proc(
         }
         WM_PASTE => {
             paste(hwnd);
+            return LRESULT(0);
+        }
+        // Copies go through the window, as plain text kept out of history.
+        WM_COPY | WM_CUT => {
+            window::on_copy(hwnd, msg == WM_CUT);
             return LRESULT(0);
         }
         WM_PAINT => {

@@ -195,6 +195,7 @@ pub fn start(hidden: bool) {
         match vault::read_header(&dir) {
             Ok(header) => {
                 with_app(|app| app.settings = header.settings.clone());
+                apply_window_settings();
                 locked_screen(header.hello_challenge().is_some(), Status::default())
             }
             Err(e) => locked_screen(false, Status::error(format!("Note Master can't read its vault: {e}."))),
@@ -262,6 +263,8 @@ pub fn start_sample(samples: &[&str]) {
         }
         let _ = v.save_note(id, &text);
     }
+    // Sample notes hold nothing private, and screenshots of them are the point.
+    v.header.settings.hide_from_capture = false;
     // NM_SAMPLE_TAB picks which sample opens, for screenshots of the others.
     let active = std::env::var("NM_SAMPLE_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
     let _ = v.save_index(&ids, active);
@@ -286,6 +289,9 @@ pub fn start_sample(samples: &[&str]) {
         }
     });
     float_on_top();
+    if std::env::var_os("NM_SAMPLE_SETTINGS").is_some() {
+        super::settings::open();
+    }
     // NM_SAMPLE_FIND opens Ctrl+Shift+F searching for its value.
     if let Ok(needle) = std::env::var("NM_SAMPLE_FIND") {
         super::find_all::open();
@@ -559,6 +565,7 @@ fn unlock(mut v: Vault) {
         app.active = target;
         activate(app, target);
     });
+    apply_window_settings();
     clear_recovery_edit();
     note_input();
     layout(hwnd);
@@ -591,6 +598,7 @@ pub fn lock() {
         app.hover = Hit::None;
         app.press = None;
         app.note_panel = None;
+        app.settings_page = None;
         app.screen = Some(locked_screen(hello, Status::default()));
         (tabs, vault)
     });
@@ -602,6 +610,7 @@ pub fn lock() {
     }
     // Dropping the vault zeroes its key and every opened note's key.
     drop(vault);
+    clear_clipboard();
     note_lock::clear_fields();
     layout(main_hwnd());
     restore_focus();
@@ -686,7 +695,7 @@ pub fn save_all() {
 
 // ---- Settings ----
 
-fn update_settings(change: impl FnOnce(&mut Settings)) {
+pub(super) fn update_settings(change: impl FnOnce(&mut Settings)) {
     let dir = dir();
     let result = with_app(|app| {
         change(&mut app.settings);
@@ -802,6 +811,8 @@ fn on_action(action: Action) {
         Action::Back => set_recovery_mode(false),
         Action::SubmitRecovery => submit_recovery(),
         Action::UnlockNote | Action::SetPassword | Action::CancelPassword => note_lock::on_action(action),
+        // The settings page handles its own actions.
+        _ => {}
     }
     invalidate();
 }

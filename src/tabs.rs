@@ -19,6 +19,17 @@ const CLOSE: i32 = 18;
 const TEXT_INSET: i32 = 10;
 const RADIUS: i32 = 8;
 const ICON_W: i32 = 18;
+const BUTTON_W: i32 = 30;
+
+/// Buttons right of the tabs, left to right.
+pub const SETTINGS_BUTTON: usize = 0;
+pub const MAXIMIZE_BUTTON: usize = 1;
+const BUTTONS: usize = 2;
+
+/// Strip width the buttons take, for sizing the tab area beside them.
+pub fn buttons_width(dpi: u32) -> i32 {
+    scale((BUTTON_W + GAP) * BUTTONS as i32, dpi)
+}
 /// Strip width kept free on the right so the window can always be dragged.
 const DRAG_ROOM: i32 = 60;
 
@@ -32,6 +43,8 @@ pub enum Hit {
     Tab(usize),
     Close(usize),
     Plus,
+    /// One of the buttons right of the tabs.
+    Button(usize),
 }
 
 pub struct Geometry {
@@ -86,8 +99,23 @@ impl Geometry {
         }
     }
 
+    /// Button `i` right of the tab area, which `width` doesn't include.
+    pub fn button_rect(&self, i: usize) -> RECT {
+        let w = self.px(BUTTON_W);
+        let left = self.left + self.width + self.px(GAP) + (w + self.px(GAP)) * i as i32;
+        RECT {
+            left,
+            top: self.px(TAB_TOP),
+            right: left + w,
+            bottom: self.px(TAB_TOP + TAB_H),
+        }
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Hit {
         let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        if let Some(i) = (0..BUTTONS).find(|&i| inside(self.button_rect(i))) {
+            return Hit::Button(i);
+        }
         for i in 0..self.count {
             if inside(self.close_rect(i)) {
                 return Hit::Close(i);
@@ -144,6 +172,7 @@ pub fn paint(
     hover: Hit,
     font: HFONT,
     icon_font: HFONT,
+    maximized: bool,
 ) {
     unsafe {
         let old_font = SelectObject(hdc, font.into());
@@ -192,6 +221,18 @@ pub fn paint(
             fill_round(hdc, plus, TAB_HOVER, radius);
         }
         draw_text(hdc, "+", plus, if hover == Hit::Plus { TEXT } else { MUTED }, true);
+
+        // Segoe Fluent Icons: Settings, and Maximize or Restore.
+        SelectObject(hdc, icon_font.into());
+        let glyphs = ['\u{E713}', if maximized { '\u{E923}' } else { '\u{E922}' }];
+        for (i, glyph) in glyphs.into_iter().enumerate() {
+            let r = geo.button_rect(i);
+            let hovered = hover == Hit::Button(i);
+            if hovered {
+                fill_round(hdc, r, TAB_HOVER, radius);
+            }
+            draw_text(hdc, &glyph.to_string(), r, if hovered { TEXT } else { MUTED }, true);
+        }
         SelectObject(hdc, old_font);
     }
 }
@@ -199,6 +240,17 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buttons_sit_right_of_the_tab_area() {
+        let g = geo(1);
+        let b = g.button_rect(SETTINGS_BUTTON);
+        assert!(b.left > g.left + g.width);
+        assert_eq!(g.hit(b.left + 2, b.top + 2), Hit::Button(SETTINGS_BUTTON));
+        let f = g.button_rect(MAXIMIZE_BUTTON);
+        assert!(f.left >= b.right);
+        assert_eq!(g.hit(f.left + 2, f.top + 2), Hit::Button(MAXIMIZE_BUTTON));
+    }
 
     fn geo(count: usize) -> Geometry {
         Geometry {

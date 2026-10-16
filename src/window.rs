@@ -1,29 +1,32 @@
 use std::cell::{Cell, RefCell};
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_LEFT, DT_NOPREFIX,
     DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD,
     FillRect, GetDC, GetMonitorInfoW, HBRUSH, HDC, HFONT, InvalidateRect, ReleaseDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    GetTextFaceW, MonitorFromPoint, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
+    GetTextFaceW, MonitorFromPoint, MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
 };
-use windows::Win32::UI::Controls::NMHDR;
+use windows::Win32::UI::Controls::{
+    ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, NMHDR, TOOLTIPS_CLASSW, TTF_SUBCLASS,
+    TTM_ADDTOOLW, TTM_NEWTOOLRECTW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
+};
 use windows::Win32::UI::Controls::RichEdit::{EN_DROPFILES, EN_SELCHANGE, ENDROPFILES};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus,
+    GetFocus, GetKeyState, HOT_KEY_MODIFIERS, VK_F11, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_OEM_COMMA, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus,
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F3,
-    VK_N, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
+    VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, DragQueryFileW, HDROP, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -39,22 +42,24 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
     WM_NCLBUTTONDBLCLK, WM_NOTIFY, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME, AppendMenuW, CreatePopupMenu, DestroyMenu, ES_PASSWORD, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, MF_CHECKED, SetWindowDisplayAffinity,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SYSKEYDOWN, WM_SYSCOMMAND, SC_MOVE, SWP_FRAMECHANGED, WS_EX_TOPMOST, WindowFromPoint,
     ES_MULTILINE, ES_AUTOVSCROLL, PBT_APMSUSPEND, WM_POWERBROADCAST, WM_QUERYENDSESSION,
     WM_WTSSESSION_CHANGE,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::editor::{self, Editor};
 use crate::screens::{self, Screen};
 use crate::tabs::{self, Geometry, Hit, STRIP_H};
-use crate::vault::{Settings, Vault};
-use crate::{autoformat, grid, images, tray};
+use crate::vault::{Hotkey, Settings, Vault};
+use crate::{autoformat, clipboard, grid, images, tray};
 
 mod export;
 mod find_all;
 mod note_lock;
 mod session;
+mod settings;
 
 pub use session::{note_input, start};
 #[cfg(debug_assertions)]
@@ -78,6 +83,7 @@ const HOTKEY_TOGGLE: i32 = 1;
 const TIMER_FORMAT: usize = 1;
 const TIMER_SAVE: usize = 2;
 const TIMER_LOCK: usize = 3;
+const TIMER_CLIPBOARD: usize = 4;
 const FORMAT_DELAY_MS: u32 = 30;
 const SAVE_DELAY_MS: u32 = 500;
 /// HIWORD of WM_COMMAND's wParam when an edit control's text changes.
@@ -129,6 +135,12 @@ struct Handles {
     pw_confirm: Cell<HWND>,
     /// Segoe Fluent Icons, for the lock on protected tabs.
     icon_font: Cell<HFONT>,
+    /// The clipboard's sequence number after Note Master's last copy.
+    clip_seq: Cell<u32>,
+    /// Hover text for the strip buttons.
+    tooltips: Cell<HWND>,
+    /// Where the window was before maximizing, while it's maximized.
+    windowed: Cell<Option<RECT>>,
     last_focus: Cell<HWND>,
     placed: Cell<bool>,
     taskbar_created: Cell<u32>,
@@ -154,6 +166,8 @@ struct App {
     find_all: Option<find_all::FindAll>,
     /// A note's password panel state: its id and what the panel shows.
     note_panel: Option<(String, screens::Panel)>,
+    /// Set while the settings page shows.
+    settings_page: Option<settings::Page>,
     /// The unlocked vault. Exactly one of `vault` and `screen` is set once
     /// `start` has run.
     vault: Option<Vault>,
@@ -181,6 +195,9 @@ thread_local! {
         pw_edit: Cell::new(HWND::default()),
         pw_confirm: Cell::new(HWND::default()),
         icon_font: Cell::new(HFONT::default()),
+        clip_seq: Cell::new(0),
+        tooltips: Cell::new(HWND::default()),
+        windowed: Cell::new(None),
         last_focus: Cell::new(HWND::default()),
         placed: Cell::new(false),
         taskbar_created: Cell::new(0),
@@ -343,6 +360,7 @@ pub fn create() -> Option<HWND> {
                 find_status: String::new(),
                 find_all: None,
                 note_panel: None,
+                settings_page: None,
                 vault: None,
                 screen: None,
                 screen_hover: None,
@@ -356,12 +374,15 @@ pub fn create() -> Option<HWND> {
         layout(hwnd);
         session::register(hwnd);
 
+        create_tooltips(hwnd, instance.into());
+
+        // Out of screenshots and screen sharing from the first frame. The
+        // vault's settings can turn this off once they're read.
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+
         tray::add(hwnd, WM_TRAY);
         // A debug build next to a running release copy finds the hotkey taken.
-        if RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_N.0 as u32)
-            .is_err()
-            && !cfg!(debug_assertions)
-        {
+        if !register_hotkey(hwnd, Hotkey::default()) && !cfg!(debug_assertions) {
             MessageBoxW(
                 Some(hwnd),
                 w!("Ctrl+Alt+N is already taken by another app. Use the tray icon to open Note Master."),
@@ -370,6 +391,146 @@ pub fn create() -> Option<HWND> {
             );
         }
         Some(hwnd)
+    }
+}
+
+const TIP_SETTINGS: usize = 1;
+const TIP_MAXIMIZE: usize = 2;
+
+/// Hover text naming each strip button and its shortcut.
+unsafe fn create_tooltips(hwnd: HWND, instance: HINSTANCE) {
+    unsafe {
+        let icc = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_WIN95_CLASSES,
+        };
+        let _ = InitCommonControlsEx(&icc);
+        let Ok(tips) = CreateWindowExW(
+            WS_EX_TOPMOST,
+            TOOLTIPS_CLASSW,
+            None,
+            WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX),
+            0,
+            0,
+            0,
+            0,
+            Some(hwnd),
+            None,
+            Some(instance),
+            None,
+        ) else {
+            return;
+        };
+        H.with(|h| h.tooltips.set(tips));
+        for (id, text) in [(TIP_SETTINGS, w!("Settings (Ctrl+,)")), (TIP_MAXIMIZE, w!("Maximize (F11)"))] {
+            let info = TTTOOLINFOW {
+                cbSize: size_of::<TTTOOLINFOW>() as u32,
+                uFlags: TTF_SUBCLASS,
+                hwnd,
+                uId: id,
+                lpszText: PWSTR(text.as_ptr() as *mut u16),
+                ..Default::default()
+            };
+            SendMessageW(tips, TTM_ADDTOOLW, None, Some(LPARAM(&info as *const _ as isize)));
+        }
+    }
+}
+
+/// Points each tooltip at its button, or at nothing while the strip is hidden.
+fn place_tooltips(hwnd: HWND) {
+    let tips = H.with(|h| h.tooltips.get());
+    if tips.is_invalid() {
+        return;
+    }
+    let unlocked = with_app(|app| app.screen.is_none()).unwrap_or(false);
+    let geo = geometry(hwnd, with_app(|app| app.tabs.len()).unwrap_or(0));
+    for (id, button) in [(TIP_SETTINGS, tabs::SETTINGS_BUTTON), (TIP_MAXIMIZE, tabs::MAXIMIZE_BUTTON)] {
+        let info = TTTOOLINFOW {
+            cbSize: size_of::<TTTOOLINFOW>() as u32,
+            hwnd,
+            uId: id,
+            rect: if unlocked { geo.button_rect(button) } else { RECT::default() },
+            ..Default::default()
+        };
+        unsafe {
+            SendMessageW(tips, TTM_NEWTOOLRECTW, None, Some(LPARAM(&info as *const _ as isize)));
+        }
+    }
+}
+
+fn is_maximized() -> bool {
+    H.with(|h| h.windowed.get()).is_some()
+}
+
+/// Fills the monitor's work area, leaving the taskbar visible, or goes back
+/// to the window's old place. Maximized drops the rounded corners and the border.
+fn toggle_maximized(hwnd: HWND) {
+    let (rect, corner, border) = match H.with(|h| h.windowed.take()) {
+        Some(windowed) => (windowed, DWMWCP_ROUND, BORDER),
+        None => unsafe {
+            let mut current = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut current);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                return;
+            }
+            H.with(|h| h.windowed.set(Some(current)));
+            // DWMWA_COLOR_NONE hides the border.
+            (info.rcWork, DWMWCP_DONOTROUND, COLORREF(0xFFFF_FFFE))
+        },
+    };
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, size_of_val(&corner) as u32);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, size_of::<COLORREF>() as u32);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOZORDER | SWP_FRAMECHANGED,
+        );
+        let tip = if is_maximized() { w!("Restore (F11)") } else { w!("Maximize (F11)") };
+        let info = TTTOOLINFOW {
+            cbSize: size_of::<TTTOOLINFOW>() as u32,
+            hwnd,
+            uId: TIP_MAXIMIZE,
+            lpszText: PWSTR(tip.as_ptr() as *mut u16),
+            ..Default::default()
+        };
+        SendMessageW(H.with(|h| h.tooltips.get()), TTM_UPDATETIPTEXTW, None, Some(LPARAM(&info as *const _ as isize)));
+    }
+    layout(hwnd);
+}
+
+/// Registers the show-or-hide shortcut in place of the current one.
+/// Returns false when another app holds it.
+fn register_hotkey(hwnd: HWND, hk: Hotkey) -> bool {
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE);
+        RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, HOT_KEY_MODIFIERS(hk.mods) | MOD_NOREPEAT, hk.vk).is_ok()
+    }
+}
+
+/// Applies the screen capture setting to the window.
+fn apply_capture() {
+    let hide = with_app(|app| app.settings.hide_from_capture).unwrap_or(true);
+    unsafe {
+        let _ = SetWindowDisplayAffinity(main_hwnd(), if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+    }
+}
+
+/// Applies settings read from the vault: screen capture and the shortcut.
+/// A shortcut another app took since falls back to the default.
+fn apply_window_settings() {
+    apply_capture();
+    let hk = with_app(|app| app.settings.hotkey).unwrap_or_default();
+    if !register_hotkey(main_hwnd(), hk) {
+        register_hotkey(main_hwnd(), Hotkey::default());
     }
 }
 
@@ -461,7 +622,7 @@ fn geometry(hwnd: HWND, count: usize) -> Geometry {
     Geometry {
         dpi,
         left: scale(PAD, dpi),
-        width: rc.right - scale(PAD, dpi) * 2,
+        width: rc.right - scale(PAD, dpi) * 2 - tabs::buttons_width(dpi),
         count,
     }
 }
@@ -501,7 +662,7 @@ fn layout(hwnd: HWND) {
         }
         // Search results and password panels take the editor's place.
         if let Some(ed) = app.tabs.get(app.active) {
-            let show = app.find_all.is_none() && note_lock::current(app).is_none();
+            let show = app.find_all.is_none() && app.settings_page.is_none() && note_lock::current(app).is_none();
             unsafe {
                 let _ = ShowWindow(ed.hwnd, if show { SW_SHOW } else { SW_HIDE });
             }
@@ -524,6 +685,7 @@ fn layout(hwnd: HWND) {
     }
     session::place_recovery_edit(hwnd);
     note_lock::place_fields(hwnd);
+    place_tooltips(hwnd);
     invalidate();
 }
 
@@ -566,6 +728,8 @@ fn restore_focus() {
     let target = match field {
         Some(true) => Some(H.with(|h| h.recovery_edit.get())),
         Some(false) => Some(hwnd),
+        // The settings page takes keys itself, for Esc and shortcut capture.
+        None if settings::is_open() => Some(hwnd),
         None if note_lock::is_showing() => note_lock::focus_target(),
         None => {
             let last = H.with(|h| h.last_focus.get());
@@ -626,12 +790,42 @@ pub fn hide() {
     }
 }
 
+/// The hotkey and the tray icon hide the window when it's in view, even
+/// without focus, and bring it forward when other windows cover it.
 fn toggle(hwnd: HWND) {
-    if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+    let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    if visible && (is_foreground() || !is_covered(hwnd)) {
         hide();
     } else {
         show(hwnd);
     }
+}
+
+/// True when other apps' windows are on top of most of this one. Samples
+/// the center and the middle of each quarter.
+fn is_covered(hwnd: HWND) -> bool {
+    let mut rc = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(hwnd, &mut rc);
+    }
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    let points = [(2, 2), (1, 1), (3, 1), (1, 3), (3, 3)].map(|(fx, fy)| POINT {
+        x: rc.left + w * fx / 4,
+        y: rc.top + h * fy / 4,
+    });
+    let mine = unsafe { GetCurrentProcessId() };
+    let hidden = points
+        .iter()
+        .filter(|&&pt| {
+            let top = unsafe { WindowFromPoint(pt) };
+            let mut pid = 0;
+            unsafe {
+                GetWindowThreadProcessId(top, Some(&mut pid));
+            }
+            pid != mine
+        })
+        .count();
+    hidden >= 3
 }
 
 fn invalidate() {
@@ -933,6 +1127,47 @@ fn run_autoformat(rule: impl FnOnce(&[u16], (u32, u32)) -> Option<autoformat::Ed
     }
 }
 
+/// Copies the selection as plain text, kept out of clipboard history, and
+/// clears it again after 30 seconds. With `cut`, the selection goes too.
+pub fn on_copy(edit: HWND, cut: bool) {
+    let picked = with_app(|app| {
+        let ed = app.tabs.iter().find(|e| e.hwnd == edit)?;
+        let (start, end) = ed.selection();
+        (start != end).then(|| (ed.selected_text(), start, end))
+    })
+    .flatten();
+    let Some((text, start, end)) = picked else {
+        return;
+    };
+    let text = zeroize::Zeroizing::new(text.replace('\r', "\r\n"));
+    let Some(sequence) = clipboard::copy_private(main_hwnd(), &text) else {
+        return;
+    };
+    H.with(|h| h.clip_seq.set(sequence));
+    unsafe {
+        SetTimer(Some(main_hwnd()), TIMER_CLIPBOARD, clipboard::CLEAR_AFTER_MS, None);
+    }
+    if cut {
+        with_app(|app| {
+            if let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == edit) {
+                ed.apply_edit(&autoformat::Edit {
+                    start,
+                    end,
+                    insert: String::new(),
+                    select: (start, start),
+                });
+            }
+        });
+        schedule_format();
+    }
+}
+
+/// Empties the clipboard if it still holds Note Master's last copy.
+fn clear_clipboard() {
+    let sequence = H.with(|h| h.clip_seq.replace(0));
+    clipboard::clear_if_unchanged(main_hwnd(), sequence);
+}
+
 pub fn on_paste(edit: HWND) -> bool {
     if images::clipboard_has_only_image() {
         if let Some(bytes) = images::clipboard_image(edit) {
@@ -1054,6 +1289,8 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         cycle(1);
     } else if ctrl && vk == VK_PRIOR {
         cycle(-1);
+    } else if vk == VK_F11 {
+        toggle_maximized(main_hwnd());
     } else if vk == VK_F3 {
         find_step(if shift { FindMode::Previous } else { FindMode::Next });
     } else if ctrl && vk == VK_RETURN {
@@ -1062,6 +1299,8 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         }
     } else if letter(b'L') {
         session::lock();
+    } else if ctrl && vk == VK_OEM_COMMA {
+        settings::open();
     } else {
         return false;
     }
@@ -1235,7 +1474,8 @@ fn hit_test(hwnd: HWND, lparam: LPARAM) -> LRESULT {
         let _ = GetWindowRect(hwnd, &mut rc);
     }
     let dpi = dpi_of(hwnd);
-    let grip = scale(GRIP, dpi);
+    // A maximized window has no edges to resize.
+    let grip = if is_maximized() { 0 } else { scale(GRIP, dpi) };
     let left = x < rc.left + grip;
     let right = x >= rc.right - grip;
     let top = y < rc.top + grip;
@@ -1308,8 +1548,9 @@ fn paint_into(hwnd: HWND, hdc: HDC, rc: RECT) {
             .collect();
         let geo = geometry(hwnd, titles.len());
         let icon_font = H.with(|h| h.icon_font.get());
-        tabs::paint(hdc, &geo, &titles, &icons, app.active, app.hover, ui_font, icon_font);
+        tabs::paint(hdc, &geo, &titles, &icons, app.active, app.hover, ui_font, icon_font, is_maximized());
         note_lock::paint(hwnd, hdc, app);
+        settings::paint(hwnd, hdc, app);
 
         find_all::paint(hwnd, hdc, app);
         if app.find_open {
@@ -1346,7 +1587,8 @@ fn on_mouse_move(hwnd: HWND, x: i32, y: i32) {
         };
         let _ = TrackMouseEvent(&mut tme);
     }
-    if session::on_screen_mouse_move(hwnd, x, y) || note_lock::on_mouse_move(hwnd, x, y) {
+    let page = settings::is_open() && settings::on_mouse_move(hwnd, x, y);
+    if page || session::on_screen_mouse_move(hwnd, x, y) || note_lock::on_mouse_move(hwnd, x, y) {
         return;
     }
     let changed = with_app(|app| {
@@ -1405,6 +1647,14 @@ fn on_left_down(hwnd: HWND, x: i32, y: i32) {
             }
         }
         Hit::Plus => new_tab(),
+        Hit::Button(tabs::SETTINGS_BUTTON) => {
+            if settings::is_open() {
+                settings::close();
+            } else {
+                settings::open();
+            }
+        }
+        Hit::Button(_) => toggle_maximized(hwnd),
         Hit::None => {}
     }
 }
@@ -1413,7 +1663,8 @@ fn on_left_up(hwnd: HWND, x: i32, y: i32) {
     unsafe {
         let _ = ReleaseCapture();
     }
-    if session::on_screen_click(hwnd, x, y) || note_lock::on_click(hwnd, x, y) {
+    let page = settings::is_open() && settings::on_click(hwnd, x, y);
+    if page || session::on_screen_click(hwnd, x, y) || note_lock::on_click(hwnd, x, y) {
         return;
     }
     let close = with_app(|app| {
@@ -1433,6 +1684,7 @@ fn on_left_up(hwnd: HWND, x: i32, y: i32) {
 
 fn shutdown(hwnd: HWND) {
     session::save_all();
+    clear_clipboard();
     session::unregister(hwnd);
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE);
@@ -1464,7 +1716,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
         WM_NCHITTEST => return hit_test(hwnd, lparam),
         // Double-clicking the drag area would otherwise try to maximize.
-        WM_NCLBUTTONDBLCLK => return LRESULT(0),
+        // Double-clicking the drag area maximizes or restores, as on a framed window.
+        WM_NCLBUTTONDBLCLK => {
+            if wparam.0 as u32 == HTCAPTION {
+                toggle_maximized(hwnd);
+            }
+            return LRESULT(0);
+        }
+        // A maximized window stays put.
+        WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_MOVE as usize && is_maximized() => return LRESULT(0),
         // An lParam of -1 stops Windows from painting the hidden frame on activation.
         WM_NCACTIVATE => return unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(-1)) },
         WM_ERASEBKGND => return LRESULT(1),
@@ -1620,6 +1880,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             session::save_all();
             return LRESULT(0);
         }
+        WM_TIMER if wparam.0 == TIMER_CLIPBOARD => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_CLIPBOARD);
+            }
+            clear_clipboard();
+            return LRESULT(0);
+        }
         WM_TIMER if wparam.0 == TIMER_LOCK => {
             session::check_inactivity();
             return LRESULT(0);
@@ -1629,7 +1896,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         WM_KEYDOWN => {
-            if session::on_screen_key(VIRTUAL_KEY(wparam.0 as u16)) {
+            let vk = VIRTUAL_KEY(wparam.0 as u16);
+            if session::on_screen_key(vk) || settings::on_key(vk) {
+                return LRESULT(0);
+            }
+            if vk == VK_F11 {
+                toggle_maximized(hwnd);
+                return LRESULT(0);
+            }
+        }
+        // Alt combinations arrive as system keys. Only shortcut capture wants them.
+        WM_SYSKEYDOWN if settings::is_open() => {
+            if settings::on_key(VIRTUAL_KEY(wparam.0 as u16)) {
                 return LRESULT(0);
             }
         }
@@ -1678,12 +1956,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         unlocked: app.vault.is_some(),
                         lock_after: app.settings.lock_after,
                         lock_on_sleep: app.settings.lock_on_sleep,
+                        hotkey: settings::hotkey_text(app.settings.hotkey),
                     });
                     let Some(state) = state else {
                         return LRESULT(0);
                     };
                     match tray::menu(hwnd, &state) {
                         tray::CMD_TOGGLE => toggle(hwnd),
+                        tray::CMD_SETTINGS => {
+                            show(hwnd);
+                            settings::open();
+                        }
                         tray::CMD_LOCK => session::lock(),
                         tray::CMD_LOCK_ON_SLEEP => session::toggle_lock_on_sleep(),
                         tray::CMD_EXIT => unsafe {

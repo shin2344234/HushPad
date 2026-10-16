@@ -79,6 +79,16 @@ pub struct Settings {
     pub lock_on_sleep: bool,
     /// Wipe the vault after this many wrong recovery keys in a row.
     pub wipe_after: Option<u32>,
+    /// Keep the window out of screenshots, recordings and screen sharing.
+    #[serde(default = "on")]
+    pub hide_from_capture: bool,
+    /// The global shortcut that shows and hides the window.
+    #[serde(default)]
+    pub hotkey: Hotkey,
+}
+
+fn on() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -87,9 +97,31 @@ impl Default for Settings {
             lock_after: 3,
             lock_on_sleep: true,
             wipe_after: None,
+            hide_from_capture: true,
+            hotkey: Hotkey::default(),
         }
     }
 }
+
+/// A global shortcut: RegisterHotKey's MOD_ flags and a virtual key code.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hotkey {
+    pub mods: u32,
+    pub vk: u32,
+}
+
+impl Default for Hotkey {
+    /// Ctrl+Alt+N. Ctrl+Alt+Space, the first idea, is often taken.
+    fn default() -> Self {
+        Self {
+            mods: 0x0002 | 0x0001,
+            vk: b'N' as u32,
+        }
+    }
+}
+
+/// Choices for wiping after wrong recovery keys. None is off.
+pub const WIPE_STEPS: [Option<u32>; 5] = [None, Some(5), Some(10), Some(20), Some(50)];
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Failures {
@@ -229,7 +261,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err(Error::Corrupt("vault.json".into()));
     }
     (0..s.len())
@@ -1221,6 +1253,14 @@ mod tests {
         let elapsed = start.elapsed();
         println!("Argon2id at {} MiB, {} passes: {elapsed:?}", RECOVERY_KDF.m_kib / 1024, RECOVERY_KDF.t);
         assert!(elapsed.as_secs() < 10);
+    }
+
+    #[test]
+    fn headers_from_before_new_settings_still_load() {
+        let old = r#"{"lock_after":9,"lock_on_sleep":true,"wipe_after":null}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert!(s.hide_from_capture);
+        assert_eq!(s.hotkey, Hotkey::default());
     }
 
     #[test]

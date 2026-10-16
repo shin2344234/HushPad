@@ -47,6 +47,7 @@ pub(super) fn open() {
     let hwnd = main_hwnd();
     let edit = H.with(|h| h.find_edit.get());
     with_app(|app| {
+        app.settings_page = None;
         app.find_open = true;
         app.find_all = Some(FindAll::default());
         app.find_status.clear();

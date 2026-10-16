@@ -21,7 +21,7 @@ const EM_SETCUEBANNER: u32 = 0x1501;
 /// The panel for the active tab, if it shows one: a locked note always
 /// does, and an open note does while someone is choosing its password.
 pub(super) fn current(app: &App) -> Option<(String, Panel)> {
-    if app.find_all.is_some() {
+    if app.find_all.is_some() || app.settings_page.is_some() {
         return None;
     }
     let ed = app.tabs.get(app.active)?;
