@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="NoteMaster" version="0.1.0.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="Hushpad" version="0.1.0.0" processorArchitecture="*"/>
   <!-- Common Controls 6: themed edit fields, hint text in empty fields, and dots for passwords. -->
   <dependency>
     <dependentAssembly>

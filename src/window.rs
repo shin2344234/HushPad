@@ -68,13 +68,13 @@ pub use session::{start_sample, use_test_vault};
 // Debug builds get their own instance lock and window class, so they run
 // beside an installed release copy instead of handing off to it.
 #[cfg(not(debug_assertions))]
-pub const CLASS_NAME: PCWSTR = w!("NoteMaster.Main");
+pub const CLASS_NAME: PCWSTR = w!("Hushpad.Main");
 #[cfg(not(debug_assertions))]
-pub const INSTANCE_LOCK: PCWSTR = w!("Local\\NoteMaster.SingleInstance");
+pub const INSTANCE_LOCK: PCWSTR = w!("Local\\Hushpad.SingleInstance");
 #[cfg(debug_assertions)]
-pub const CLASS_NAME: PCWSTR = w!("NoteMaster.Debug");
+pub const CLASS_NAME: PCWSTR = w!("Hushpad.Debug");
 #[cfg(debug_assertions)]
-pub const INSTANCE_LOCK: PCWSTR = w!("Local\\NoteMaster.Debug.SingleInstance");
+pub const INSTANCE_LOCK: PCWSTR = w!("Local\\Hushpad.Debug.SingleInstance");
 pub const WM_SHOW_REQUEST: u32 = WM_APP + 2;
 const WM_TRAY: u32 = WM_APP + 1;
 /// A background job (Argon2, Windows Hello) finished.
@@ -138,7 +138,7 @@ struct Handles {
     pw_confirm: Cell<HWND>,
     /// Segoe Fluent Icons, for the lock on protected tabs.
     icon_font: Cell<HFONT>,
-    /// The clipboard's sequence number after Note Master's last copy.
+    /// The clipboard's sequence number after Hushpad's last copy.
     clip_seq: Cell<u32>,
     /// Hover text for the strip buttons.
     tooltips: Cell<HWND>,
@@ -237,7 +237,7 @@ fn lparam_point(lparam: LPARAM) -> (i32, i32) {
 pub fn fatal(text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
-        MessageBoxW(None, PCWSTR(wide.as_ptr()), w!("Note Master"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -268,7 +268,7 @@ pub fn create() -> Option<HWND> {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             CLASS_NAME,
-            w!("Note Master"),
+            w!("Hushpad"),
             WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
             0,
             0,
@@ -388,8 +388,8 @@ pub fn create() -> Option<HWND> {
         if !register_hotkey(hwnd, Hotkey::default()) && !cfg!(debug_assertions) {
             MessageBoxW(
                 Some(hwnd),
-                w!("Ctrl+Alt+N is already taken by another app. Use the tray icon to open Note Master."),
-                w!("Note Master"),
+                w!("Ctrl+Alt+N is already taken by another app. Use the tray icon to open Hushpad."),
+                w!("Hushpad"),
                 MB_OK | MB_ICONWARNING,
             );
         }
@@ -919,7 +919,7 @@ fn close_tab(index: usize) {
             MessageBoxW(
                 Some(hwnd),
                 w!("Delete this note? This can't be undone."),
-                w!("Note Master"),
+                w!("Hushpad"),
                 MB_YESNO | MB_ICONWARNING,
             )
         };
@@ -1165,7 +1165,7 @@ pub fn on_copy(edit: HWND, cut: bool) {
     }
 }
 
-/// Empties the clipboard if it still holds Note Master's last copy.
+/// Empties the clipboard if it still holds Hushpad's last copy.
 fn clear_clipboard() {
     let sequence = H.with(|h| h.clip_seq.replace(0));
     clipboard::clear_if_unchanged(main_hwnd(), sequence);
@@ -1234,13 +1234,13 @@ fn on_drop_files(drop: &ENDROPFILES) {
     }
     if skipped > 0 {
         let text = if skipped == 1 {
-            "That file isn't an image Note Master can show, so it was skipped.".to_string()
+            "That file isn't an image Hushpad can show, so it was skipped.".to_string()
         } else {
-            format!("{skipped} files aren't images Note Master can show, so they were skipped.")
+            format!("{skipped} files aren't images Hushpad can show, so they were skipped.")
         };
         let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
         unsafe {
-            MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Note Master"), MB_OK | MB_ICONWARNING);
+            MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
         }
     }
 }

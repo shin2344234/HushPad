@@ -329,7 +329,7 @@ fn submit_password(note_id: &str) {
             note_id,
             false,
             Status::error(
-                "Note passwords need a one-time step first: lock Note Master with Ctrl+L, unlock it \
+                "Note passwords need a one-time step first: lock Hushpad with Ctrl+L, unlock it \
                  with your recovery key, then try again.",
             ),
         );
@@ -399,8 +399,8 @@ pub(super) fn remove_password(index: usize) {
     let answer = unsafe {
         MessageBoxW(
             Some(main_hwnd()),
-            w!("Remove this note's password?\n\nAnyone who unlocks Note Master will be able to read it."),
-            w!("Note Master"),
+            w!("Remove this note's password?\n\nAnyone who unlocks Hushpad will be able to read it."),
+            w!("Hushpad"),
             MB_OKCANCEL | MB_ICONWARNING,
         )
     };

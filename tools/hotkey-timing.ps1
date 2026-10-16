@@ -32,8 +32,8 @@ public static class HotkeyTiming {
 }
 '@
 
-$exe = Join-Path $PSScriptRoot "..\target\debug\note-master.exe" | Resolve-Path
-Get-Process note-master -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$exe" } | Stop-Process -Force
+$exe = Join-Path $PSScriptRoot "..\target\debug\hushpad.exe" | Resolve-Path
+Get-Process hushpad -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$exe" } | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 $proc = Start-Process $exe -ArgumentList "--sample" -PassThru
 $hwnd = [IntPtr]::Zero

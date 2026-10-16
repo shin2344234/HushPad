@@ -453,7 +453,7 @@ pub fn panel_layout(panel: &Panel, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts
             b.title("Set a password for this note");
             b.gap(GAP_S);
             b.body(
-                "Unlocking Note Master won't open this note on its own. It will ask for this password, \
+                "Unlocking Hushpad won't open this note on its own. It will ask for this password, \
                  or your recovery key if you forget it.",
             );
             b.gap(GAP_M);
@@ -481,14 +481,14 @@ pub fn settings_layout(view: &SettingsView, hdc: HDC, area: RECT, dpi: u32, font
     b.gap(GAP_S);
     b.check("Hide from screenshots and screen sharing", view.hide_from_capture, true, Action::ToggleCapture);
     b.gap(GAP_S);
-    b.check("Start Note Master when I sign in", view.start_at_login, true, Action::ToggleStartup);
+    b.check("Start Hushpad when I sign in", view.start_at_login, true, Action::ToggleStartup);
     b.gap(GAP_S);
     b.choice("Show or hide shortcut", &view.hotkey, Action::ChangeHotkey);
     b.gap(GAP_S);
     b.choice("Erase the vault after wrong recovery keys", &format!("{} \u{25BE}", view.wipe_after), Action::WipeMenu);
     b.gap(GAP_S);
     b.body(
-        "Erasing stops guessing inside Note Master. Someone who copied the vault files beforehand \
+        "Erasing stops guessing inside Hushpad. Someone who copied the vault files beforehand \
          can keep guessing on their own PC.",
     );
     b.gap(GAP_L);
@@ -512,7 +512,7 @@ pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) ->
             b.gap(GAP_S);
             b.body(
                 "These 24 words unlock your notes if Windows Hello stops working, for example after \
-                 a reinstall or on a new PC. Write them down and keep them somewhere safe. Note Master \
+                 a reinstall or on a new PC. Write them down and keep them somewhere safe. Hushpad \
                  shows them only now, and nobody can recover them for you.",
             );
             b.gap(GAP_L);
@@ -531,7 +531,7 @@ pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) ->
             hello,
             ..
         } => {
-            b.title("Note Master is locked");
+            b.title("Hushpad is locked");
             b.gap(GAP_S);
             b.body("Your notes are encrypted on this PC.");
             b.gap(GAP_L);

@@ -12,7 +12,7 @@ use crate::screens::{Action, SettingsView, Status};
 use crate::vault::{Hotkey, LOCK_STEPS, WIPE_STEPS};
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_VALUE: PCWSTR = w!("Note Master");
+const RUN_VALUE: PCWSTR = w!("Hushpad");
 
 #[derive(Default)]
 pub(super) struct Page {
@@ -54,6 +54,19 @@ fn set_status(status: Status) {
 }
 
 // ---- Start at sign-in ----
+
+/// The sign-in entry from before the rename to Hushpad. It points at the old
+/// executable, so it's replaced with one that points at this one.
+#[cfg(not(debug_assertions))]
+pub(super) fn move_old_startup_entry() {
+    const OLD_RUN_VALUE: PCWSTR = w!("Note Master");
+    let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, OLD_RUN_VALUE, RRF_RT_REG_SZ, None, None, None) };
+    if found.is_ok() && set_start_at_login(true) {
+        unsafe {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, OLD_RUN_VALUE);
+        }
+    }
+}
 
 fn starts_at_login() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ, None, None, None) }.is_ok()
@@ -156,7 +169,7 @@ fn capture(vk: VIRTUAL_KEY) -> bool {
     });
     if register_hotkey(main_hwnd(), chosen) {
         update_settings(|s| s.hotkey = chosen);
-        set_status(Status::info(format!("{} now shows and hides Note Master.", hotkey_text(chosen))));
+        set_status(Status::info(format!("{} now shows and hides Hushpad.", hotkey_text(chosen))));
     } else {
         let current = with_app(|app| app.settings.hotkey).unwrap_or_default();
         register_hotkey(main_hwnd(), current);

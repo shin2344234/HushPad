@@ -492,7 +492,21 @@ fn read_sealed(path: &Path, key: &[u8; 32], aad: &[u8], name: &str) -> Result<Ze
 /// never touches the notes or the Hello key of the installed copy.
 pub fn default_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(if cfg!(debug_assertions) { "NoteMaster.Debug" } else { "NoteMaster" })
+    let (name, old_name) = if cfg!(debug_assertions) {
+        ("Hushpad.Debug", "NoteMaster.Debug")
+    } else {
+        ("Hushpad", "NoteMaster")
+    };
+    move_old_dir(&base.join(old_name), &base.join(name))
+}
+
+/// Moves a vault folder from before the rename to Hushpad into place, and
+/// returns the folder to use. If the move fails, the vault stays where it was.
+fn move_old_dir(old: &Path, new: &Path) -> PathBuf {
+    if !new.exists() && old.exists() && std::fs::rename(old, new).is_err() {
+        return old.to_path_buf();
+    }
+    new.to_path_buf()
 }
 
 fn header_path(dir: &Path) -> PathBuf {
@@ -961,6 +975,27 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn old_vault_folder_moves_once() {
+        let tmp = TempDir::new("rename");
+        let (old, new) = (tmp.0.join("NoteMaster"), tmp.0.join("Hushpad"));
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("vault.json"), b"old").unwrap();
+        assert_eq!(move_old_dir(&old, &new), new);
+        assert!(!old.exists());
+        assert_eq!(fs::read(new.join("vault.json")).unwrap(), b"old");
+
+        // With both present, the new folder wins and the old one stays put.
+        fs::create_dir_all(&old).unwrap();
+        assert_eq!(move_old_dir(&old, &new), new);
+        assert!(old.exists());
+
+        // Nothing to move on a fresh install.
+        let fresh = tmp.0.join("fresh");
+        assert_eq!(move_old_dir(&tmp.0.join("none"), &fresh), fresh);
+        assert!(!fresh.exists());
     }
 
     #[test]

@@ -1,6 +1,6 @@
-# Note Master
+# Hushpad
 
-Note Master is a small Windows 11 notes app. A global shortcut shows and hides it. Notes are markdown that renders as you type, they live in tabs, and they're encrypted on disk until Windows Hello or a 24-word recovery key unlocks them. "Note Master" is a working name.
+Hushpad is a small Windows 11 notes app. A global shortcut shows and hides it. Notes are markdown that renders as you type, they live in tabs, and they're encrypted on disk until Windows Hello or a 24-word recovery key unlocks them.
 
 It's one native executable of about 920 KB with no webview. A release build sitting in the tray uses about 3.5 MB of private memory.
 
@@ -31,18 +31,20 @@ Enter continues lists, numbered lists, tasks, quotes and table rows. Pressing En
 
 Paste a screenshot or drag an image file onto a note to add it. The note gets an `![image](nm:...)` line, and the picture shows in its place. Put the caret on that line to see the markdown.
 
-Right-click a tab to export the note, give it its own password, lock it again, remove its password, or delete it. A note with a password stays locked after Note Master unlocks, and needs its password or the recovery key each time.
+Right-click a tab to export the note, give it its own password, lock it again, remove its password, or delete it. A note with a password stays locked after Hushpad unlocks, and needs its password or the recovery key each time.
 
 The gear at the top right opens settings: the lock timer from 30 seconds to never, locking when Windows locks or sleeps, hiding from screenshots, starting at sign-in, the show-or-hide shortcut, and erasing the vault after a chosen number of wrong recovery keys in a row.
 
 ## How notes are stored
 
-Everything lives in `%APPDATA%\NoteMaster`:
+Everything lives in `%APPDATA%\Hushpad`:
 
 - `vault.json` holds the format version, the sealed copies of the vault key, settings, and the failed-unlock counter. It has no note text.
 - `index.nm` is the encrypted note list: tab order, each note's version number, the images each note uses, and the password lock of protected notes.
 - `notes\<id>.nm` holds one encrypted note. Titles come from the note text, so file names reveal nothing.
 - `images\<id>.nm` holds one encrypted image.
+
+Hushpad used to be called Note Master, and kept its vault in `%APPDATA%\NoteMaster`. The first start after the rename moves that folder here. Unlocking keeps using the old Windows Hello key until Hello is next set up, which then deletes it.
 
 A random 256-bit vault key encrypts every file with XChaCha20-Poly1305 and a fresh random nonce per write. The file's id goes in as associated data, so a note file copied over another one fails to decrypt instead of showing the wrong note. Each note carries a version number, and the index records the newest one, so restoring an older copy of a file brings up a warning.
 
@@ -56,37 +58,37 @@ Saves happen half a second after typing stops. Every write goes to a temporary f
 
 ## Threat model
 
-Note Master protects notes at rest. Someone who gets the vault folder from a stolen laptop, a backup, a sync service or a copied drive sees only ciphertext. Without the vault key, Windows Hello on this PC, or the recovery key, the notes stay sealed. Locking drops the vault key and every note key from memory, overwrites the editor text, and destroys the editor controls.
+Hushpad protects notes at rest. Someone who gets the vault folder from a stolen laptop, a backup, a sync service or a copied drive sees only ciphertext. Without the vault key, Windows Hello on this PC, or the recovery key, the notes stay sealed. Locking drops the vault key and every note key from memory, overwrites the editor text, and destroys the editor controls.
 
 These are the limits:
 
-- While Note Master is unlocked, anything running as your Windows account can read its memory, its window, or your keystrokes. Note Master can't defend against malware once you've unlocked it. Lock when you step away, or set a short timer.
-- The editor is the Windows RichEdit control. It frees its own buffers without wiping them, so fragments of note text can stay in freed memory until Windows reuses it. In `tools\memscan.ps1` runs, Note Master's own code left no note text behind after locking, while typing into a note left RichEdit holding up to three copies of the text after the caret. Windows can also write process memory to the page file or the hibernation file. BitLocker on the system drive covers both.
+- While Hushpad is unlocked, anything running as your Windows account can read its memory, its window, or your keystrokes. Hushpad can't defend against malware once you've unlocked it. Lock when you step away, or set a short timer.
+- The editor is the Windows RichEdit control. It frees its own buffers without wiping them, so fragments of note text can stay in freed memory until Windows reuses it. In `tools\memscan.ps1` runs, Hushpad's own code left no note text behind after locking, while typing into a note left RichEdit holding up to three copies of the text after the caret. Windows can also write process memory to the page file or the hibernation file. BitLocker on the system drive covers both.
 - Screenshot hiding uses `WDA_EXCLUDEFROMCAPTURE`. Snipping Tool, screen recorders and the screen sharing in Teams and Discord honor it. A phone camera doesn't, and neither do capture tools that run with driver access.
-- Copied text carries the formats that keep it out of Windows clipboard history and cloud clipboard, and Note Master clears it after 30 seconds. Third-party clipboard managers may ignore those formats.
-- The erase-after-wrong-keys setting stops guessing inside Note Master only. Someone who copied the vault files can keep guessing on their own machine. The recovery key's 256 bits make that hopeless. A short note password is the weak point, and Argon2id only slows guessing down.
-- The Windows Hello copy of the vault key is only as strong as the Hello PIN or biometric on this PC. Anyone who can sign in to your Windows account with your PIN can unlock Note Master too.
+- Copied text carries the formats that keep it out of Windows clipboard history and cloud clipboard, and Hushpad clears it after 30 seconds. Third-party clipboard managers may ignore those formats.
+- The erase-after-wrong-keys setting stops guessing inside Hushpad only. Someone who copied the vault files can keep guessing on their own machine. The recovery key's 256 bits make that hopeless. A short note password is the weak point, and Argon2id only slows guessing down.
+- The Windows Hello copy of the vault key is only as strong as the Hello PIN or biometric on this PC. Anyone who can sign in to your Windows account with your PIN can unlock Hushpad too.
 - Exported files aren't encrypted. The export dialog says so before writing anything.
-- The Windows Hello key belongs to this PC's TPM. A new PC, or a reset Hello PIN, needs the recovery key once, and Note Master then sets Hello up again.
+- The Windows Hello key belongs to this PC's TPM. A new PC, or a reset Hello PIN, needs the recovery key once, and Hushpad then sets Hello up again.
 
 ## Building
 
-Note Master needs Rust 1.98 or later with the MSVC toolchain on Windows 10 or 11.
+Hushpad needs Rust 1.98 or later with the MSVC toolchain on Windows 10 or 11.
 
 ```
 cargo build --release
 ```
 
-The executable lands in `target\release\note-master.exe`. `cargo test` runs the unit tests, which cover the vault crypto, the markdown parser, the editing rules, search, tables, images and export.
+The executable lands in `target\release\hushpad.exe`. `cargo test` runs the unit tests, which cover the vault crypto, the markdown parser, the editing rules, search, tables, images and export.
 
-Debug builds run beside an installed release copy without handing off to it. They keep their own vault in `%APPDATA%\NoteMaster.Debug` and their own Windows Hello key, so testing never touches real notes. They also take a few extra switches:
+Debug builds run beside an installed release copy without handing off to it. They keep their own vault in `%APPDATA%\Hushpad.Debug` and their own Windows Hello key, so testing never touches real notes. They also take a few extra switches:
 
 - `--sample` opens a throwaway vault in the temp folder with sample notes, an image, and a note with the password `sample`.
 - `--vault <dir>` uses another vault folder.
 - `NM_SAMPLE_TAB`, `NM_SAMPLE_FIND` and `NM_SAMPLE_SETTINGS` pick the sample tab to open, run a search, or open settings.
 
-Two scripts in `tools` drive a debug build with the sample vault. `memscan.ps1` locks Note Master and searches its memory for note text, and `hotkey-timing.ps1` times showing and hiding. The checks that need a person, such as screen sharing, sleep and the erase setting, are in [docs/manual-checks.md](docs/manual-checks.md).
+Two scripts in `tools` drive a debug build with the sample vault. `memscan.ps1` locks Hushpad and searches its memory for note text, and `hotkey-timing.ps1` times showing and hiding. The checks that need a person, such as screen sharing, sleep and the erase setting, are in [docs/manual-checks.md](docs/manual-checks.md).
 
-If Note Master ever panics, it writes the message and source location to `note-master-crash.txt` in the temp folder.
+If Hushpad ever panics, it writes the message and source location to `hushpad-crash.txt` in the temp folder.
 
-Start Note Master from a normal terminal or Explorer. Programs launched from inside an MSIX-packaged app, such as some editor and assistant terminals, can see a redirected copy of `%APPDATA%` and end up with a second, separate vault.
+Start Hushpad from a normal terminal or Explorer. Programs launched from inside an MSIX-packaged app, such as some editor and assistant terminals, can see a redirected copy of `%APPDATA%` and end up with a second, separate vault.

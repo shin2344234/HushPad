@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 #[cfg(debug_assertions)]
-const SAMPLE: &str = "# Note Master\r\
+const SAMPLE: &str = "# Hushpad\r\
 Some **bold**, some _italic_, some ~~struck~~ text and `inline code`.\r\
 \r\
 | Name | Qty | Notes |\r\
@@ -80,7 +80,7 @@ fn is_user_input(msg: u32) -> bool {
 /// messages here hold positions and lengths, never note text.
 fn log_panics() {
     std::panic::set_hook(Box::new(|info| {
-        let path = std::env::temp_dir().join("note-master-crash.txt");
+        let path = std::env::temp_dir().join("hushpad-crash.txt");
         let when = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -114,6 +114,14 @@ fn main() {
                 let _ = AllowSetForegroundWindow(pid);
                 let _ = PostMessageW(Some(existing), window::WM_SHOW_REQUEST, WPARAM(0), LPARAM(0));
             }
+            return;
+        }
+
+        // A copy from before the rename has another instance lock, so it
+        // has to be found by its window. Both would share one vault.
+        #[cfg(not(debug_assertions))]
+        if FindWindowW(w!("NoteMaster.Main"), None).is_ok() {
+            window::fatal("Note Master, the old name of Hushpad, is still running. Exit it from its tray icon, then start Hushpad again.");
             return;
         }
 

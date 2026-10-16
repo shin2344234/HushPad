@@ -1,6 +1,6 @@
 //! Windows Hello unlock through KeyCredentialManager.
 //!
-//! Note Master asks Windows Hello to sign a fixed 32-byte challenge with a
+//! Hushpad asks Windows Hello to sign a fixed 32-byte challenge with a
 //! TPM-backed key. Hello keys sign with RSA PKCS#1 v1.5, which gives the same
 //! signature every time, so the signature's SHA-256 works as a wrapping key
 //! for the vault key. KeePassXC's Windows Hello unlock uses the same scheme.
@@ -38,15 +38,23 @@ use crate::vault::{self, Key32};
 /// their own. Otherwise a test vault would take over the real vault's key.
 /// Their vault folder differs too, in `vault::default_dir`.
 #[cfg(not(debug_assertions))]
-const KEY_NAME: &str = "NoteMaster.Vault";
+const KEY_NAME: &str = "Hushpad.Vault";
 #[cfg(debug_assertions)]
-const KEY_NAME: &str = "NoteMaster.Debug.Vault";
+const KEY_NAME: &str = "Hushpad.Debug.Vault";
+
+/// The key from before the rename to Hushpad. Vaults made then sealed their
+/// Hello copy with it, so unlocking falls back to it until Hello is set up
+/// again under the new name.
+#[cfg(not(debug_assertions))]
+const OLD_KEY_NAME: &str = "NoteMaster.Vault";
+#[cfg(debug_assertions)]
+const OLD_KEY_NAME: &str = "NoteMaster.Debug.Vault";
 
 #[derive(Debug)]
 pub enum HelloError {
     Unsupported,
     Canceled,
-    /// The Hello key for Note Master is gone, for example after a PIN reset.
+    /// The Hello key for Hushpad is gone, for example after a PIN reset.
     NotFound,
     DeviceLocked,
     Failed(String),
@@ -57,7 +65,7 @@ impl fmt::Display for HelloError {
         match self {
             HelloError::Unsupported => f.write_str("Windows Hello isn't set up on this PC. A PIN is enough, in Settings > Accounts > Sign-in options."),
             HelloError::Canceled => f.write_str("Windows Hello was canceled."),
-            HelloError::NotFound => f.write_str("Windows Hello no longer has Note Master's key. Use your recovery key, and Hello will be set up again."),
+            HelloError::NotFound => f.write_str("Windows Hello no longer has Hushpad's key. Use your recovery key, and Hello will be set up again."),
             HelloError::DeviceLocked => f.write_str("Windows Hello is locked after too many attempts. Try again later or use your recovery key."),
             HelloError::Failed(msg) => write!(f, "Windows Hello failed: {msg}"),
         }
@@ -199,12 +207,12 @@ impl Drop for PromptRaiser {
 }
 
 /// The prompt belongs to Windows' credential broker, a separate process,
-/// so Note Master first lets that process take the foreground. The broker
+/// so Hushpad first lets that process take the foreground. The broker
 /// can take several seconds to start, so the watch lasts as long as the
 /// request rather than a fixed time.
 ///
 /// The broker places the prompt just under its owner window even while it
-/// holds the foreground, so Note Master also moves its own window (`owner`)
+/// holds the foreground, so Hushpad also moves its own window (`owner`)
 /// below the prompt. Windows always allows that, unlike moving the prompt.
 fn raise_prompt(owner: Option<usize>) -> PromptRaiser {
     unsafe {
@@ -250,7 +258,7 @@ fn raise_prompt(owner: Option<usize>) -> PromptRaiser {
     PromptRaiser(done)
 }
 
-/// Makes `prompt` the foreground window. When Note Master no longer holds
+/// Makes `prompt` the foreground window. When Hushpad no longer holds
 /// the foreground itself, sharing the foreground thread's input state for
 /// a moment lets the call through.
 fn bring_forward(prompt: HWND) {
@@ -294,7 +302,7 @@ fn sign(credential: &KeyCredential, challenge: &[u8; 32], owner: Option<usize>) 
     Ok(vault::hello_wrapping_key(&signature))
 }
 
-/// Creates Note Master's Hello key, replacing any old one, and returns the
+/// Creates Hushpad's Hello key, replacing any old one, and returns the
 /// wrapping key along with the challenge that produced it. `owner` is the
 /// window the prompt belongs to.
 pub fn enroll(owner: Option<usize>) -> Result<(Key32, [u8; 32]), HelloError> {
@@ -311,6 +319,11 @@ pub fn enroll(owner: Option<usize>) -> Result<(Key32, [u8; 32]), HelloError> {
     check(result.Status()?)?;
     let challenge: [u8; 32] = vault::random();
     let key = sign(&result.Credential()?, &challenge, owner)?;
+    // The caller reseals the vault's Hello copy with this key, so the old
+    // one has nothing left to open. Fails harmlessly when there is none.
+    if let Ok(op) = KeyCredentialManager::DeleteAsync(&HSTRING::from(OLD_KEY_NAME)) {
+        let _ = op.join();
+    }
     Ok((key, challenge))
 }
 
@@ -320,7 +333,10 @@ pub fn unlock_key(challenge: &[u8; 32], owner: Option<usize>) -> Result<Key32, H
         return Err(HelloError::Unsupported);
     }
     // Opening the key doesn't prompt. Only signing does.
-    let result = KeyCredentialManager::OpenAsync(&HSTRING::from(KEY_NAME))?.join()?;
+    let mut result = KeyCredentialManager::OpenAsync(&HSTRING::from(KEY_NAME))?.join()?;
+    if result.Status()? == KeyCredentialStatus::NotFound {
+        result = KeyCredentialManager::OpenAsync(&HSTRING::from(OLD_KEY_NAME))?.join()?;
+    }
     check(result.Status()?)?;
     sign(&result.Credential()?, challenge, owner)
 }

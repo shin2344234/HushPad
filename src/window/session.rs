@@ -38,7 +38,7 @@ pub(super) fn now_secs() -> u64 {
 pub(super) fn info_box(text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
-        MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Note Master"), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -190,6 +190,8 @@ fn locked_screen(hello: bool, status: Status) -> Screen {
 
 /// Picks the first screen: setup on first run, the lock screen after that.
 pub fn start(hidden: bool) {
+    #[cfg(not(debug_assertions))]
+    super::settings::move_old_startup_entry();
     let dir = dir();
     let screen = if vault::exists(&dir) {
         match vault::read_header(&dir) {
@@ -198,7 +200,7 @@ pub fn start(hidden: bool) {
                 apply_window_settings();
                 locked_screen(header.hello_challenge().is_some(), Status::default())
             }
-            Err(e) => locked_screen(false, Status::error(format!("Note Master can't read its vault: {e}."))),
+            Err(e) => locked_screen(false, Status::error(format!("Hushpad can't read its vault: {e}."))),
         }
     } else {
         setup_screen()
@@ -211,7 +213,7 @@ pub fn start(hidden: bool) {
     }
 }
 
-/// Debug builds: use a vault folder other than %APPDATA%\NoteMaster, and keep
+/// Debug builds: use a vault folder other than %APPDATA%\Hushpad, and keep
 /// the window on top so a background launch stays visible for screenshots.
 #[cfg(debug_assertions)]
 pub fn use_test_vault(path: PathBuf) {
@@ -238,7 +240,7 @@ fn float_on_top() {
 /// already unlocked. For checking rendering without touching real notes.
 #[cfg(debug_assertions)]
 pub fn start_sample(samples: &[&str]) {
-    let dir = std::env::temp_dir().join("NoteMaster-sample");
+    let dir = std::env::temp_dir().join("Hushpad-sample");
     let _ = vault::wipe(&dir);
     DIR.with(|d| *d.borrow_mut() = dir.clone());
     let fast = vault::KdfParams { m_kib: 64, t: 1, p: 1 };
@@ -475,7 +477,7 @@ fn submit_recovery() {
     let header = match vault::read_header(&dir) {
         Ok(h) => h,
         Err(e) => {
-            fail(Status::error(format!("Note Master can't read its vault: {e}.")));
+            fail(Status::error(format!("Hushpad can't read its vault: {e}.")));
             return;
         }
     };
@@ -511,7 +513,7 @@ fn wrong_recovery_key() {
             app.screen = Some(setup_screen());
         });
         layout(main_hwnd());
-        info_box("That was the last wrong recovery key allowed, so Note Master erased the vault as its settings asked.");
+        info_box("That was the last wrong recovery key allowed, so Hushpad erased the vault as its settings asked.");
         return;
     }
     let _ = vault::write_header(&dir, &header);
@@ -659,7 +661,7 @@ pub(super) fn report_save_error(app: &mut App, e: &VaultError) {
         return;
     }
     app.save_error_shown = true;
-    info_box(&format!("Note Master couldn't save to disk: {e}\n\nYour notes stay open. It will keep trying."));
+    info_box(&format!("Hushpad couldn't save to disk: {e}\n\nYour notes stay open. It will keep trying."));
 }
 
 /// Writes every changed note, then the note list.

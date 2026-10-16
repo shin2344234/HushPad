@@ -48,7 +48,7 @@ pub fn add(hwnd: HWND, callback_msg: u32) {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = callback_msg;
     nid.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default();
-    let tip: Vec<u16> = "Note Master".encode_utf16().collect();
+    let tip: Vec<u16> = "Hushpad".encode_utf16().collect();
     nid.szTip[..tip.len()].copy_from_slice(&tip);
     unsafe {
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
