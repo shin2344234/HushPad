@@ -6,8 +6,16 @@
 //!
 //! Layout under the vault folder:
 //! - `vault.json`: format version, sealed key copies, settings, failed-unlock state.
-//! - `index.nm`: encrypted list of note ids in tab order, with each note's version.
+//! - `index.nm`: encrypted list of note ids in tab order, with each note's
+//!   version, its images, and its password lock if it has one.
 //! - `notes/<id>.nm`: one encrypted file per note.
+//! - `images/<id>.nm`: one encrypted file per image, sealed with the key of
+//!   the note that shows it.
+//!
+//! A note with its own password gets a random note key that the vault key
+//! doesn't wrap. The password wraps one copy. The other copy is sealed to an
+//! X25519 escrow key whose private half only the recovery key can open, so
+//! a forgotten note password is recoverable from the 24 words.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -20,6 +28,7 @@ use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
 const FORMAT: u32 = 1;
@@ -57,6 +66,9 @@ pub const RECOVERY_KDF: KdfParams = KdfParams {
     t: 3,
     p: 1,
 };
+
+/// Note passwords can be short, so they get the same Argon2id cost.
+pub const NOTE_KDF: KdfParams = RECOVERY_KDF;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -104,12 +116,43 @@ pub enum Wrap {
     },
 }
 
+/// The escrow key pair for note passwords. The private half is sealed
+/// under the recovery key's wrapping key.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Escrow {
+    pub public: String,
+    nonce: String,
+    sealed: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     pub format: u32,
     pub index_version: u64,
     pub wraps: Vec<Wrap>,
     pub settings: Settings,
+    pub failures: Failures,
+    /// Missing from vaults made before note passwords existed. The next
+    /// recovery unlock adds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escrow: Option<Escrow>,
+}
+
+/// How a password-protected note's key is stored.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct NoteLock {
+    salt: String,
+    m_kib: u32,
+    t: u32,
+    p: u32,
+    nonce: String,
+    sealed: String,
+    /// The note key sealed to the escrow key: an ephemeral X25519 public
+    /// key, and the key copy sealed with the shared secret.
+    escrow_public: String,
+    escrow_nonce: String,
+    escrow_sealed: String,
+    #[serde(default)]
     pub failures: Failures,
 }
 
@@ -133,6 +176,10 @@ struct Index {
 struct IndexEntry {
     id: String,
     version: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lock: Option<NoteLock>,
 }
 
 #[derive(Debug)]
@@ -144,6 +191,10 @@ pub enum Error {
     WrongKey,
     /// The header has no copy of the key for this unlock method.
     NoWrap,
+    /// The note has a password and hasn't been opened.
+    Locked,
+    /// The vault predates note passwords and needs one recovery unlock.
+    NoEscrow,
 }
 
 impl fmt::Display for Error {
@@ -153,6 +204,8 @@ impl fmt::Display for Error {
             Error::Corrupt(what) => write!(f, "{what} is damaged or was replaced"),
             Error::WrongKey => f.write_str("that key doesn't open this vault"),
             Error::NoWrap => f.write_str("this unlock method isn't set up"),
+            Error::Locked => f.write_str("the note is locked"),
+            Error::NoEscrow => f.write_str("note passwords aren't set up for this vault yet"),
         }
     }
 }
@@ -216,6 +269,161 @@ pub fn recovery_wrapping_key(entropy: &[u8; 32], salt: &[u8], kdf: KdfParams) ->
 /// Turns a Windows Hello signature into a wrapping key.
 pub fn hello_wrapping_key(signature: &[u8]) -> Key32 {
     Zeroizing::new(Sha256::digest(signature).into())
+}
+
+fn password_key(password: &str, salt: &[u8], kdf: KdfParams) -> Key32 {
+    let params = Params::new(kdf.m_kib, kdf.t, kdf.p, Some(32)).expect("Argon2 parameters are in range");
+    let mut out = Zeroizing::new([0u8; 32]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(password.as_bytes(), salt, out.as_mut())
+        .expect("Argon2 accepts any password and a 16-byte salt");
+    out
+}
+
+fn new_escrow(wrapping: &[u8; 32]) -> Escrow {
+    let secret = StaticSecret::from(random::<32>());
+    let public = PublicKey::from(&secret);
+    let (nonce, sealed) = seal(wrapping, b"escrow", secret.as_bytes());
+    Escrow {
+        public: hex(public.as_bytes()),
+        nonce: hex(&nonce),
+        sealed: hex(&sealed),
+    }
+}
+
+/// The key that seals a note key copy for escrow, from an X25519 exchange.
+fn escrow_key(shared: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> Key32 {
+    let mut h = Sha256::new();
+    h.update(b"note-master escrow");
+    h.update(shared);
+    h.update(ephemeral);
+    h.update(recipient);
+    Zeroizing::new(h.finalize().into())
+}
+
+fn hex32(s: &str) -> Result<[u8; 32]> {
+    unhex(s)?.try_into().map_err(|_| Error::Corrupt("The note list".into()))
+}
+
+/// Wraps a fresh note key with `password` and seals a second copy to the
+/// escrow key. Takes about a second for Argon2, so run it off the UI thread.
+pub fn new_note_lock(escrow_public: &[u8; 32], id: &str, password: &str) -> (Key32, NoteLock) {
+    new_note_lock_with(escrow_public, id, password, NOTE_KDF)
+}
+
+/// A note lock with cheap Argon2 settings, for the debug sample notes.
+#[cfg(debug_assertions)]
+pub fn sample_note_lock(escrow_public: &[u8; 32], id: &str, password: &str) -> (Key32, NoteLock) {
+    new_note_lock_with(escrow_public, id, password, KdfParams { m_kib: 64, t: 1, p: 1 })
+}
+
+fn new_note_lock_with(escrow_public: &[u8; 32], id: &str, password: &str, kdf: KdfParams) -> (Key32, NoteLock) {
+    let key = Zeroizing::new(random::<32>());
+    let salt: [u8; 16] = random();
+    let wrapping = password_key(password, &salt, kdf);
+    let (nonce, sealed) = seal(&wrapping, format!("notekey:{id}").as_bytes(), key.as_ref());
+
+    let ephemeral = StaticSecret::from(random::<32>());
+    let eph_public = PublicKey::from(&ephemeral);
+    let shared = Zeroizing::new(ephemeral.diffie_hellman(&PublicKey::from(*escrow_public)).to_bytes());
+    let escrow = escrow_key(&shared, eph_public.as_bytes(), escrow_public);
+    let (escrow_nonce, escrow_sealed) = seal(&escrow, format!("noteescrow:{id}").as_bytes(), key.as_ref());
+    let lock = NoteLock {
+        salt: hex(&salt),
+        m_kib: kdf.m_kib,
+        t: kdf.t,
+        p: kdf.p,
+        nonce: hex(&nonce),
+        sealed: hex(&sealed),
+        escrow_public: hex(eph_public.as_bytes()),
+        escrow_nonce: hex(&escrow_nonce),
+        escrow_sealed: hex(&escrow_sealed),
+        failures: Failures::default(),
+    };
+    (key, lock)
+}
+
+fn note_key_from(bytes: Zeroizing<Vec<u8>>) -> Result<Key32> {
+    let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| Error::Corrupt("The note list".into()))?;
+    Ok(Zeroizing::new(key))
+}
+
+/// Opens a note key with its password. Runs Argon2, so keep it off the UI thread.
+pub fn note_key_from_password(lock: &NoteLock, id: &str, password: &str) -> Result<Key32> {
+    let kdf = KdfParams {
+        m_kib: lock.m_kib,
+        t: lock.t,
+        p: lock.p,
+    };
+    let wrapping = password_key(password, &unhex(&lock.salt)?, kdf);
+    let key = open(&wrapping, &unhex(&lock.nonce)?, format!("notekey:{id}").as_bytes(), &unhex(&lock.sealed)?)
+        .ok_or(Error::WrongKey)?;
+    note_key_from(key)
+}
+
+/// Opens a note key with the recovery key, through the escrow copy. Runs
+/// Argon2, so keep it off the UI thread.
+pub fn note_key_from_recovery(header: &Header, lock: &NoteLock, id: &str, entropy: &[u8; 32]) -> Result<Key32> {
+    let Some(Wrap::Recovery { salt, m_kib, t, p, .. }) = header.wraps.iter().find(|w| matches!(w, Wrap::Recovery { .. }))
+    else {
+        return Err(Error::NoWrap);
+    };
+    let escrow = header.escrow.as_ref().ok_or(Error::NoEscrow)?;
+    let kdf = KdfParams {
+        m_kib: *m_kib,
+        t: *t,
+        p: *p,
+    };
+    let wrapping = recovery_wrapping_key(entropy, &unhex(salt)?, kdf);
+    let secret = open(&wrapping, &unhex(&escrow.nonce)?, b"escrow", &unhex(&escrow.sealed)?).ok_or(Error::WrongKey)?;
+    let secret: [u8; 32] = secret.as_slice().try_into().map_err(|_| Error::Corrupt("vault.json".into()))?;
+    let secret = StaticSecret::from(secret);
+    let ephemeral = hex32(&lock.escrow_public)?;
+    let shared = Zeroizing::new(secret.diffie_hellman(&PublicKey::from(ephemeral)).to_bytes());
+    let key = escrow_key(&shared, &ephemeral, &hex32(&escrow.public)?);
+    let aad = format!("noteescrow:{id}");
+    let note_key =
+        open(&key, &unhex(&lock.escrow_nonce)?, aad.as_bytes(), &unhex(&lock.escrow_sealed)?).ok_or(Error::WrongKey)?;
+    note_key_from(note_key)
+}
+
+/// Image ids a note's markdown refers to, as `![...](nm:<id>)`.
+pub fn image_refs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, _) in text.match_indices("](nm:") {
+        let id: String = text[i + 5..].chars().take_while(char::is_ascii_hexdigit).collect();
+        if is_id(&id) && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Note and image ids are 32 lowercase hex characters. Checking keeps a
+/// crafted link from naming a path outside the vault.
+pub fn is_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Reads one note's images. Holds a copy of the note's key, so it's dropped
+/// (and the key zeroed) along with the editor that owns it.
+pub struct ImageSource {
+    dir: PathBuf,
+    /// The note's key, then the vault key for a protected note. A crash
+    /// partway through adding or removing a password can leave images
+    /// sealed with either.
+    keys: Vec<Key32>,
+}
+
+impl ImageSource {
+    pub fn load(&self, id: &str) -> Option<Zeroizing<Vec<u8>>> {
+        if !is_id(id) {
+            return None;
+        }
+        let path = self.dir.join(format!("{id}.nm"));
+        let aad = format!("image:{id}");
+        self.keys.iter().find_map(|k| read_sealed(&path, k, aad.as_bytes(), "An image").ok())
+    }
 }
 
 /// Writes through a temporary file and a rename, so a crash leaves either
@@ -288,7 +496,8 @@ pub fn new_note_id() -> String {
 }
 
 pub struct Loaded {
-    pub notes: Vec<(String, String)>,
+    /// Each note's id and text. Password-protected notes have no text until opened.
+    pub notes: Vec<(String, Option<String>)>,
     pub active: usize,
     /// Problems worth telling the user about, such as an older copy of a note.
     pub warnings: Vec<String>,
@@ -302,6 +511,14 @@ pub struct Vault {
     /// Notes that failed to decrypt. They stay in the index so a later save
     /// doesn't drop them.
     unreadable: Vec<String>,
+    /// Image ids each note refers to, kept in the index for orphan cleanup.
+    images: HashMap<String, Vec<String>>,
+    locks: HashMap<String, NoteLock>,
+    /// Keys of password-protected notes opened in this session.
+    note_keys: HashMap<String, Key32>,
+    /// Tab order and active tab as of the last index save.
+    order: Vec<String>,
+    active: usize,
 }
 
 impl Vault {
@@ -324,14 +541,9 @@ impl Vault {
             }],
             settings: Settings::default(),
             failures: Failures::default(),
+            escrow: Some(new_escrow(&wrapping)),
         };
-        let mut vault = Vault {
-            dir: dir.to_path_buf(),
-            header,
-            key,
-            versions: HashMap::new(),
-            unreadable: Vec::new(),
-        };
+        let mut vault = Self::with_key(dir, header, key.as_ref())?;
         vault.save_index(&[], 0)?;
         Ok(vault)
     }
@@ -344,6 +556,11 @@ impl Vault {
             key: Zeroizing::new(key),
             versions: HashMap::new(),
             unreadable: Vec::new(),
+            images: HashMap::new(),
+            locks: HashMap::new(),
+            note_keys: HashMap::new(),
+            order: Vec::new(),
+            active: 0,
         })
     }
 
@@ -366,7 +583,12 @@ impl Vault {
         };
         let wrapping = recovery_wrapping_key(entropy, &unhex(salt)?, kdf);
         let key = open(&wrapping, &unhex(nonce)?, b"wrap:recovery", &unhex(sealed)?).ok_or(Error::WrongKey)?;
-        Self::with_key(dir, header, &key)
+        let mut vault = Self::with_key(dir, header, &key)?;
+        if vault.header.escrow.is_none() {
+            vault.header.escrow = Some(new_escrow(&wrapping));
+            vault.write_header()?;
+        }
+        Ok(vault)
     }
 
     pub fn open_with_hello(dir: &Path, header: Header, wrapping: &[u8; 32]) -> Result<Vault> {
@@ -394,6 +616,23 @@ impl Vault {
         self.dir.join("notes").join(format!("{id}.nm"))
     }
 
+    fn images_dir(&self) -> PathBuf {
+        self.dir.join("images")
+    }
+
+    fn image_path(&self, id: &str) -> PathBuf {
+        self.images_dir().join(format!("{id}.nm"))
+    }
+
+    /// The key a note is sealed with, if it's available.
+    fn key_for(&self, id: &str) -> Option<&[u8; 32]> {
+        if self.locks.contains_key(id) {
+            self.note_keys.get(id).map(|k| &**k)
+        } else {
+            Some(&self.key)
+        }
+    }
+
     pub fn load(&mut self) -> Result<Loaded> {
         let index_bytes = read_sealed(&self.dir.join("index.nm"), &self.key, b"index", "The note list")?;
         let index: Index =
@@ -406,36 +645,50 @@ impl Vault {
         let mut notes = Vec::new();
         self.versions.clear();
         self.unreadable.clear();
-        for entry in &index.notes {
-            let path = self.note_path(&entry.id);
-            if !path.exists() {
-                // Listed but never written: a tab that was still empty.
-                notes.push((entry.id.clone(), String::new()));
-                self.versions.insert(entry.id.clone(), entry.version);
+        self.images.clear();
+        self.locks.clear();
+        self.note_keys.clear();
+        self.order.clear();
+        for entry in index.notes {
+            let id = entry.id;
+            self.versions.insert(id.clone(), entry.version);
+            if let Some(lock) = entry.lock {
+                // Its text stays sealed until someone enters the password.
+                self.locks.insert(id.clone(), lock);
+                self.images.insert(id.clone(), entry.images);
+                self.order.push(id.clone());
+                notes.push((id, None));
                 continue;
             }
-            let aad = format!("note:{}", entry.id);
-            match read_sealed(&path, &self.key, aad.as_bytes(), "A note") {
-                Ok(plain) if plain.len() >= 8 => {
-                    let version = u64::from_le_bytes(plain[..8].try_into().expect("8 bytes"));
+            if !self.note_path(&id).exists() {
+                // Listed but never written: a tab that was still empty.
+                self.order.push(id.clone());
+                notes.push((id, Some(String::new())));
+                continue;
+            }
+            match self.read_note(&id, &self.key) {
+                Ok((version, text)) => {
                     if version < entry.version {
                         warnings.push(format!(
                             "A note is older than expected (version {version}, expected {}). Someone may have restored an old copy.",
                             entry.version
                         ));
                     }
-                    let text = String::from_utf8_lossy(&plain[8..]).into_owned();
-                    self.versions.insert(entry.id.clone(), version.max(entry.version));
-                    notes.push((entry.id.clone(), text));
+                    self.versions.insert(id.clone(), version.max(entry.version));
+                    self.images.insert(id.clone(), image_refs(&text));
+                    self.order.push(id.clone());
+                    notes.push((id, Some(text)));
                 }
-                _ => {
+                Err(_) => {
                     warnings.push("A note couldn't be decrypted and is hidden. Its file was left untouched.".into());
-                    self.versions.insert(entry.id.clone(), entry.version);
-                    self.unreadable.push(entry.id.clone());
+                    self.images.insert(id.clone(), entry.images);
+                    self.unreadable.push(id);
                 }
             }
         }
+        self.remove_orphan_images();
         let active = index.active.min(notes.len().saturating_sub(1));
+        self.active = active;
         Ok(Loaded {
             notes,
             active,
@@ -443,19 +696,62 @@ impl Vault {
         })
     }
 
+    /// Decrypts a note file into its version number and text.
+    fn read_note(&self, id: &str, key: &[u8; 32]) -> Result<(u64, String)> {
+        let aad = format!("note:{id}");
+        let plain = read_sealed(&self.note_path(id), key, aad.as_bytes(), "A note")?;
+        if plain.len() < 8 {
+            return Err(Error::Corrupt("A note".into()));
+        }
+        let version = u64::from_le_bytes(plain[..8].try_into().expect("8 bytes"));
+        Ok((version, String::from_utf8_lossy(&plain[8..]).into_owned()))
+    }
+
+    /// Deletes image files no note refers to: images whose markdown was
+    /// deleted, or pasted into a note that never got saved.
+    fn remove_orphan_images(&self) {
+        let Ok(entries) = fs::read_dir(self.images_dir()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let id = name.strip_suffix(".nm").unwrap_or("");
+            let used = self.images.values().any(|ids| ids.iter().any(|i| i == id));
+            if !used {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+
     pub fn save_note(&mut self, id: &str, text: &str) -> Result<()> {
+        let key = Zeroizing::new(*self.key_for(id).ok_or(Error::Locked)?);
+        self.write_note(id, text, &key)
+    }
+
+    fn write_note(&mut self, id: &str, text: &str, key: &[u8; 32]) -> Result<()> {
         let version = self.versions.get(id).copied().unwrap_or(0) + 1;
         let mut plain = Zeroizing::new(Vec::with_capacity(8 + text.len()));
         plain.extend_from_slice(&version.to_le_bytes());
         plain.extend_from_slice(text.as_bytes());
         let aad = format!("note:{id}");
-        write_sealed(&self.note_path(id), &self.key, aad.as_bytes(), &plain)?;
+        write_sealed(&self.note_path(id), key, aad.as_bytes(), &plain)?;
         self.versions.insert(id.to_string(), version);
+        self.images.insert(id.to_string(), image_refs(text));
         Ok(())
     }
 
+    /// Deletes a note and the images only it used.
     pub fn delete_note(&mut self, id: &str) -> Result<()> {
         self.versions.remove(id);
+        self.locks.remove(id);
+        self.note_keys.remove(id);
+        let mine = self.images.remove(id).unwrap_or_default();
+        for image in mine {
+            if !self.images.values().any(|ids| ids.contains(&image)) {
+                let _ = fs::remove_file(self.image_path(&image));
+            }
+        }
         match fs::remove_file(self.note_path(id)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
@@ -464,19 +760,28 @@ impl Vault {
 
     /// Records tab order and the active tab, with each note's current version.
     pub fn save_index(&mut self, order: &[String], active: usize) -> Result<()> {
+        self.order = order.to_vec();
+        self.active = active;
+        self.write_index()
+    }
+
+    fn write_index(&mut self) -> Result<()> {
         let version = self.header.index_version + 1;
-        let notes = order
+        let notes = self
+            .order
             .iter()
             .chain(&self.unreadable)
             .map(|id| IndexEntry {
                 id: id.clone(),
                 version: self.versions.get(id).copied().unwrap_or(0),
+                images: self.images.get(id).cloned().unwrap_or_default(),
+                lock: self.locks.get(id).cloned(),
             })
             .collect();
         let index = Index {
             version,
             notes,
-            active,
+            active: self.active,
         };
         let json = Zeroizing::new(serde_json::to_vec(&index).expect("the index always serializes"));
         write_sealed(&self.dir.join("index.nm"), &self.key, b"index", &json)?;
@@ -484,6 +789,118 @@ impl Vault {
         // second is safe: a crash in between leaves the index ahead of it.
         self.header.index_version = version;
         write_header(&self.dir, &self.header)
+    }
+
+    // ---- Images ----
+
+    /// Encrypts an image for `note_id` and returns its new id.
+    pub fn save_image(&mut self, note_id: &str, bytes: &[u8]) -> Result<String> {
+        let key = Zeroizing::new(*self.key_for(note_id).ok_or(Error::Locked)?);
+        fs::create_dir_all(self.images_dir())?;
+        let id = new_note_id();
+        write_sealed(&self.image_path(&id), &key, format!("image:{id}").as_bytes(), bytes)?;
+        Ok(id)
+    }
+
+    /// What an editor needs to show `note_id`'s images, or None while the note is locked.
+    pub fn image_source(&self, note_id: &str) -> Option<ImageSource> {
+        let mut keys = vec![Zeroizing::new(*self.key_for(note_id)?)];
+        if self.locks.contains_key(note_id) {
+            keys.push(self.key.clone());
+        }
+        Some(ImageSource {
+            dir: self.images_dir(),
+            keys,
+        })
+    }
+
+    /// Re-seals images from whichever of `from` opens them to `to`.
+    fn reseal_images(&self, ids: &[String], from: &[&[u8; 32]], to: &[u8; 32]) -> Result<()> {
+        for id in ids {
+            let path = self.image_path(id);
+            let aad = format!("image:{id}");
+            if let Some(bytes) = from.iter().find_map(|k| read_sealed(&path, k, aad.as_bytes(), "An image").ok()) {
+                write_sealed(&path, to, aad.as_bytes(), &bytes)?;
+            }
+        }
+        Ok(())
+    }
+
+    // ---- Note passwords ----
+
+    pub fn escrow_public(&self) -> Option<[u8; 32]> {
+        hex32(&self.header.escrow.as_ref()?.public).ok()
+    }
+
+    pub fn note_lock(&self, id: &str) -> Option<&NoteLock> {
+        self.locks.get(id)
+    }
+
+    /// Puts a password on a note. `key` and `lock` come from `new_note_lock`.
+    /// The index goes first: if a crash follows, the note still opens, since
+    /// opening falls back to the vault key.
+    pub fn protect_note(&mut self, id: &str, key: Key32, lock: NoteLock, text: &str) -> Result<()> {
+        self.locks.insert(id.to_string(), lock);
+        self.write_index()?;
+        self.write_note(id, text, &key)?;
+        let images = self.images.get(id).cloned().unwrap_or_default();
+        self.reseal_images(&images, &[&self.key], &key)?;
+        self.note_keys.insert(id.to_string(), key);
+        Ok(())
+    }
+
+    /// Removes a note's password. The note goes back under the vault key
+    /// before the index forgets the lock, so a crash never strands it.
+    pub fn unprotect_note(&mut self, id: &str, text: &str) -> Result<()> {
+        let note_key = self.note_keys.get(id).cloned().ok_or(Error::Locked)?;
+        let vault_key = self.key.clone();
+        self.write_note(id, text, &vault_key)?;
+        let images = self.images.get(id).cloned().unwrap_or_default();
+        self.reseal_images(&images, &[&note_key, &vault_key], &vault_key)?;
+        self.locks.remove(id);
+        self.note_keys.remove(id);
+        self.write_index()
+    }
+
+    /// Decrypts a protected note with its key and keeps the key for saving.
+    pub fn open_note(&mut self, id: &str, key: Key32) -> Result<String> {
+        let read = match self.read_note(id, &key) {
+            // An interrupted protect_note can leave the note under the vault key.
+            Err(Error::Corrupt(_)) => self.read_note(id, &self.key),
+            other => other,
+        };
+        let (version, text) = match read {
+            Ok(found) => found,
+            // A protected note that was still empty has no file yet.
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => (0, String::new()),
+            Err(e) => return Err(e),
+        };
+        let listed = self.versions.get(id).copied().unwrap_or(0);
+        self.versions.insert(id.to_string(), version.max(listed));
+        self.images.insert(id.to_string(), image_refs(&text));
+        self.note_keys.insert(id.to_string(), key);
+        if let Some(lock) = self.locks.get_mut(id) {
+            lock.failures = Failures::default();
+        }
+        Ok(text)
+    }
+
+    /// Forgets an opened note's key, so it needs its password again.
+    pub fn close_note(&mut self, id: &str) {
+        self.note_keys.remove(id);
+    }
+
+    /// Counts a wrong note password and returns the seconds to wait before
+    /// the next try: 1, 2, 4 and so on up to 5 minutes.
+    pub fn note_failure(&mut self, id: &str, now: u64) -> Result<u64> {
+        let Some(lock) = self.locks.get_mut(id) else {
+            return Ok(0);
+        };
+        lock.failures.count += 1;
+        let delay = (1u64 << (lock.failures.count - 1).min(9)).min(300);
+        lock.failures.until = now + delay;
+        self.write_index()?;
+        Ok(delay)
     }
 
     pub fn write_header(&self) -> Result<()> {
@@ -567,9 +984,9 @@ mod tests {
         assert_eq!(
             loaded.notes,
             vec![
-                ("two".into(), "émoji 😀".into()),
-                ("one".into(), "# First\n- [ ] task".into()),
-                ("three".into(), String::new()),
+                ("two".into(), Some("émoji 😀".into())),
+                ("one".into(), Some("# First\n- [ ] task".into())),
+                ("three".into(), Some(String::new())),
             ]
         );
         assert_eq!(loaded.active, 1);
@@ -604,7 +1021,7 @@ mod tests {
         let header = read_header(&tmp.0).unwrap();
         let mut v = Vault::open_with_recovery(&tmp.0, header, &[1u8; 32]).unwrap();
         let loaded = v.load().unwrap();
-        assert_eq!(loaded.notes, vec![("a".into(), "alpha".into())]);
+        assert_eq!(loaded.notes, vec![("a".into(), Some("alpha".into()))]);
         assert_eq!(loaded.warnings.len(), 1);
 
         // Saving keeps the unreadable note listed.
@@ -631,7 +1048,7 @@ mod tests {
         vault.save_index(&["a".into()], 0).unwrap();
         fs::write(tmp.0.join("notes/a.nm"), old).unwrap();
         let loaded = vault.load().unwrap();
-        assert_eq!(loaded.notes[0].1, "v1");
+        assert_eq!(loaded.notes[0].1.as_deref(), Some("v1"));
         assert_eq!(loaded.warnings.len(), 1);
     }
 
@@ -644,7 +1061,7 @@ mod tests {
         // The note is written but the index isn't, as after a crash.
         vault.save_note("a", "v2").unwrap();
         let loaded = vault.load().unwrap();
-        assert_eq!(loaded.notes[0].1, "v2");
+        assert_eq!(loaded.notes[0].1.as_deref(), Some("v2"));
         assert!(loaded.warnings.is_empty());
     }
 
@@ -658,6 +1075,140 @@ mod tests {
         assert!(!tmp.0.join("notes/a.nm").exists());
         assert!(vault.load().unwrap().notes.is_empty());
         vault.delete_note("never-existed").unwrap();
+    }
+
+    const ID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const ID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn reopen(dir: &Path) -> Vault {
+        Vault::open_with_recovery(dir, read_header(dir).unwrap(), &[1u8; 32]).unwrap()
+    }
+
+    #[test]
+    fn image_refs_find_only_valid_ids() {
+        let text = format!("![a](nm:{ID_A})\n![b](nm:{ID_A}) ![c](nm:../../etc)\n[x](nm:{ID_B})");
+        assert_eq!(image_refs(&text), vec![ID_A.to_string(), ID_B.to_string()]);
+        assert!(!is_id("../escape"));
+    }
+
+    #[test]
+    fn images_round_trip_and_orphans_get_removed() {
+        let tmp = TempDir::new("images");
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let kept = vault.save_image(ID_A, b"png bytes").unwrap();
+        let orphan = vault.save_image(ID_A, b"never referenced").unwrap();
+        vault.save_note(ID_A, &format!("![image](nm:{kept})")).unwrap();
+        vault.save_index(&[ID_A.into()], 0).unwrap();
+        assert_eq!(vault.image_source(ID_A).unwrap().load(&kept).unwrap().as_slice(), b"png bytes");
+
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert!(tmp.0.join(format!("images/{kept}.nm")).exists());
+        assert!(!tmp.0.join(format!("images/{orphan}.nm")).exists());
+
+        // Deleting the note takes its images with it.
+        v.delete_note(ID_A).unwrap();
+        assert!(!tmp.0.join(format!("images/{kept}.nm")).exists());
+    }
+
+    #[test]
+    fn image_files_hold_no_plaintext() {
+        let tmp = TempDir::new("image-plain");
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let id = vault.save_image(ID_A, b"\x89PNG secret pixels").unwrap();
+        let bytes = fs::read(tmp.0.join(format!("images/{id}.nm"))).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == b"\x89PNG"));
+    }
+
+    #[test]
+    fn protected_note_opens_with_password_or_recovery_but_not_the_vault_key() {
+        let tmp = TempDir::new("protect");
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let image = vault.save_image(ID_A, b"picture").unwrap();
+        let text = format!("secret plans\n![x](nm:{image})");
+        vault.save_note(ID_A, &text).unwrap();
+        vault.save_note(ID_B, "plain").unwrap();
+        vault.save_index(&[ID_A.into(), ID_B.into()], 0).unwrap();
+
+        let escrow = vault.escrow_public().unwrap();
+        let (key, lock) = new_note_lock_with(&escrow, ID_A, "hunter2", FAST);
+        vault.protect_note(ID_A, key, lock, &text).unwrap();
+        vault.save_note(ID_A, &text).unwrap();
+
+        let mut v = reopen(&tmp.0);
+        let loaded = v.load().unwrap();
+        assert_eq!(loaded.notes, vec![(ID_A.into(), None), (ID_B.into(), Some("plain".into()))]);
+        assert!(loaded.warnings.is_empty());
+        // The image survives cleanup though its note is locked, and the
+        // vault key alone can't read the note or the image.
+        assert!(tmp.0.join(format!("images/{image}.nm")).exists());
+        assert!(v.read_note(ID_A, &v.key).is_err());
+        assert!(v.image_source(ID_A).is_none());
+        assert!(matches!(v.save_note(ID_A, "overwrite"), Err(Error::Locked)));
+
+        let lock = v.note_lock(ID_A).unwrap().clone();
+        assert!(matches!(note_key_from_password(&lock, ID_A, "wrong"), Err(Error::WrongKey)));
+        let by_password = note_key_from_password(&lock, ID_A, "hunter2").unwrap();
+        let by_recovery = note_key_from_recovery(&v.header, &lock, ID_A, &[1u8; 32]).unwrap();
+        assert_eq!(*by_password, *by_recovery);
+        assert!(note_key_from_recovery(&v.header, &lock, ID_A, &[9u8; 32]).is_err());
+        // The lock is bound to its note id.
+        assert!(note_key_from_password(&lock, ID_B, "hunter2").is_err());
+
+        assert_eq!(v.open_note(ID_A, by_password).unwrap(), text);
+        assert_eq!(v.image_source(ID_A).unwrap().load(&image).unwrap().as_slice(), b"picture");
+
+        // Removing the password puts the note back under the vault key.
+        v.unprotect_note(ID_A, &text).unwrap();
+        let mut v = reopen(&tmp.0);
+        assert_eq!(v.load().unwrap().notes[0].1.as_deref(), Some(text.as_str()));
+        assert_eq!(v.image_source(ID_A).unwrap().load(&image).unwrap().as_slice(), b"picture");
+    }
+
+    #[test]
+    fn note_files_hold_no_plaintext_after_protecting() {
+        let tmp = TempDir::new("protect-plain");
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        vault.save_index(&[ID_A.into()], 0).unwrap();
+        let (key, lock) = new_note_lock_with(&vault.escrow_public().unwrap(), ID_A, "pw", FAST);
+        vault.protect_note(ID_A, key, lock, "correct horse battery").unwrap();
+        for dir in [tmp.0.clone(), tmp.0.join("notes")] {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_file() {
+                    assert!(!fs::read(&path).unwrap().windows(5).any(|w| w == b"horse"), "{path:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrong_note_passwords_back_off_and_persist() {
+        let tmp = TempDir::new("note-failures");
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        vault.save_index(&[ID_A.into()], 0).unwrap();
+        let (key, lock) = new_note_lock_with(&vault.escrow_public().unwrap(), ID_A, "pw", FAST);
+        vault.protect_note(ID_A, key, lock, "x").unwrap();
+        assert_eq!(vault.note_failure(ID_A, 100).unwrap(), 1);
+        assert_eq!(vault.note_failure(ID_A, 100).unwrap(), 2);
+        assert_eq!(vault.note_failure(ID_A, 100).unwrap(), 4);
+
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        let failures = &v.note_lock(ID_A).unwrap().failures;
+        assert_eq!((failures.count, failures.until), (3, 104));
+    }
+
+    #[test]
+    fn old_vaults_get_escrow_on_recovery_unlock() {
+        let tmp = TempDir::new("escrow");
+        Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let mut header = read_header(&tmp.0).unwrap();
+        header.escrow = None;
+        write_header(&tmp.0, &header).unwrap();
+        let v = reopen(&tmp.0);
+        assert!(v.escrow_public().is_some());
+        assert!(read_header(&tmp.0).unwrap().escrow.is_some());
     }
 
     /// Run with `cargo test --release -- --ignored --nocapture` to see how long

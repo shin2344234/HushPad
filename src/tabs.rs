@@ -18,6 +18,7 @@ const GAP: i32 = 4;
 const CLOSE: i32 = 18;
 const TEXT_INSET: i32 = 10;
 const RADIUS: i32 = 8;
+const ICON_W: i32 = 18;
 /// Strip width kept free on the right so the window can always be dragged.
 const DRAG_ROOM: i32 = 60;
 
@@ -121,13 +122,29 @@ unsafe fn fill_round(hdc: HDC, r: RECT, color: COLORREF, radius: i32) {
 unsafe fn draw_text(hdc: HDC, text: &str, mut r: RECT, color: COLORREF, center: bool) {
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     let align = if center { DT_CENTER } else { DT_LEFT };
+    // An empty slice reaches Windows as a dangling pointer, which DrawTextW reads.
+    if wide.is_empty() {
+        return;
+    }
     unsafe {
         SetTextColor(hdc, color);
         DrawTextW(hdc, &mut wide, &mut r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
 }
 
-pub fn paint(hdc: HDC, geo: &Geometry, titles: &[String], active: usize, hover: Hit, font: HFONT) {
+/// Draws the strip. `icons` holds an optional glyph per tab, drawn in
+/// `icon_font` before its title.
+#[allow(clippy::too_many_arguments)]
+pub fn paint(
+    hdc: HDC,
+    geo: &Geometry,
+    titles: &[String],
+    icons: &[Option<char>],
+    active: usize,
+    hover: Hit,
+    font: HFONT,
+    icon_font: HFONT,
+) {
     unsafe {
         let old_font = SelectObject(hdc, font.into());
         SetBkMode(hdc, TRANSPARENT);
@@ -144,12 +161,23 @@ pub fn paint(hdc: HDC, geo: &Geometry, titles: &[String], active: usize, hover: 
 
             let show_close = i == active || hovered;
             let close = geo.close_rect(i);
-            let text_rect = RECT {
+            let mut text_rect = RECT {
                 left: tab.left + geo.px(TEXT_INSET),
                 right: if show_close { close.left - geo.px(2) } else { tab.right - geo.px(TEXT_INSET) },
                 ..tab
             };
-            draw_text(hdc, title, text_rect, if i == active { TEXT } else { MUTED }, false);
+            let color = if i == active { TEXT } else { MUTED };
+            if let Some(Some(icon)) = icons.get(i) {
+                let icon_rect = RECT {
+                    right: text_rect.left + geo.px(ICON_W),
+                    ..text_rect
+                };
+                SelectObject(hdc, icon_font.into());
+                draw_text(hdc, &icon.to_string(), icon_rect, color, false);
+                SelectObject(hdc, font.into());
+                text_rect.left = icon_rect.right;
+            }
+            draw_text(hdc, title, text_rect, color, false);
 
             if show_close {
                 if hover == Hit::Close(i) {

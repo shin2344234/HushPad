@@ -1,4 +1,5 @@
-//! The first-run recovery key screen and the lock screen.
+//! The first-run recovery key screen, the lock screen, and the panels a
+//! password-protected note shows in place of its text.
 //!
 //! Layout and painting live here. The window owns the state and the text
 //! field, and asks this module where things go and what a click hit.
@@ -22,6 +23,7 @@ const WORD_COLS: usize = 4;
 const WORD_ROW_H: i32 = 26;
 const NUMBER_W: i32 = 22;
 const FIELD_H: i32 = 96;
+const LINE_FIELD_H: i32 = 36;
 const BUTTON_H: i32 = 36;
 const BUTTON_PAD: i32 = 20;
 const BUTTON_MIN_W: i32 = 150;
@@ -100,6 +102,32 @@ impl Screen {
     }
 }
 
+/// What the editor area shows for a password-protected note.
+#[derive(Clone)]
+pub enum Panel {
+    /// The note is locked: one field for its password or the recovery key.
+    Unlock { busy: bool, status: Status },
+    /// Choosing a password: a field and a confirmation field.
+    SetPassword { busy: bool, status: Status },
+}
+
+impl Panel {
+    pub fn busy(&self) -> bool {
+        match self {
+            Panel::Unlock { busy, .. } | Panel::SetPassword { busy, .. } => *busy,
+        }
+    }
+
+    pub fn set_busy(&mut self, value: bool, new_status: Status) {
+        match self {
+            Panel::Unlock { busy, status } | Panel::SetPassword { busy, status } => {
+                *busy = value;
+                *status = new_status;
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Hello,
@@ -108,6 +136,9 @@ pub enum Action {
     SubmitRecovery,
     ToggleConfirm,
     Continue,
+    UnlockNote,
+    SetPassword,
+    CancelPassword,
 }
 
 enum Kind {
@@ -139,8 +170,8 @@ pub struct Fonts {
 pub struct Layout {
     items: Vec<(RECT, Item)>,
     buttons: Vec<Button>,
-    /// Where the recovery key text field goes.
-    pub field: Option<RECT>,
+    /// Where the text fields go, top to bottom.
+    pub fields: Vec<RECT>,
 }
 
 impl Layout {
@@ -161,6 +192,9 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
+// DrawTextW gets the slice's pointer even when it's empty, and for an empty
+// Vec that pointer dangles. Windows reads it, so every caller skips empty text.
+
 /// Height of `text` wrapped to `width`.
 fn text_height(hdc: HDC, font: HFONT, text: &str, width: i32) -> i32 {
     let mut r = RECT {
@@ -170,6 +204,9 @@ fn text_height(hdc: HDC, font: HFONT, text: &str, width: i32) -> i32 {
         bottom: 0,
     };
     let mut w = wide(text);
+    if w.is_empty() {
+        return 0;
+    }
     unsafe {
         let old = SelectObject(hdc, font.into());
         DrawTextW(hdc, &mut w, &mut r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
@@ -181,6 +218,9 @@ fn text_height(hdc: HDC, font: HFONT, text: &str, width: i32) -> i32 {
 fn text_width(hdc: HDC, font: HFONT, text: &str) -> i32 {
     let mut r = RECT::default();
     let mut w = wide(text);
+    if w.is_empty() {
+        return 0;
+    }
     unsafe {
         let old = SelectObject(hdc, font.into());
         DrawTextW(hdc, &mut w, &mut r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
@@ -260,7 +300,13 @@ impl Builder<'_> {
 
     fn field(&mut self) {
         let h = self.px(FIELD_H);
-        self.out.field = Some(self.row(h));
+        self.out.fields.push(self.row(h));
+        self.y += h;
+    }
+
+    fn line_field(&mut self) {
+        let h = self.px(LINE_FIELD_H);
+        self.out.fields.push(self.row(h));
         self.y += h;
     }
 
@@ -327,16 +373,16 @@ impl Builder<'_> {
         for b in &mut self.out.buttons {
             move_rect(&mut b.rect);
         }
-        if let Some(r) = &mut self.out.field {
+        for r in &mut self.out.fields {
             move_rect(r);
         }
         self.out
     }
 }
 
-pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) -> Layout {
+fn builder<'a>(hdc: HDC, area: RECT, dpi: u32, fonts: &'a Fonts) -> Builder<'a> {
     let width = scale(COL_W, dpi).min(area.right - area.left - scale(SIDE, dpi) * 2).max(scale(160, dpi));
-    let mut b = Builder {
+    Builder {
         hdc,
         fonts,
         dpi,
@@ -346,9 +392,47 @@ pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) ->
         out: Layout {
             items: Vec::new(),
             buttons: Vec::new(),
-            field: None,
+            fields: Vec::new(),
         },
-    };
+    }
+}
+
+pub fn panel_layout(panel: &Panel, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) -> Layout {
+    let mut b = builder(hdc, area, dpi, fonts);
+    match panel {
+        Panel::Unlock { busy, status } => {
+            b.title("This note is locked");
+            b.gap(GAP_S);
+            b.body("Type its password. If you forgot it, type your 24-word recovery key instead.");
+            b.gap(GAP_M);
+            b.line_field();
+            b.gap(GAP_M);
+            let label = if *busy { "Unlocking…" } else { "Unlock note" };
+            b.buttons((label, !busy, Action::UnlockNote), None, false);
+            b.status(status);
+        }
+        Panel::SetPassword { busy, status } => {
+            b.title("Set a password for this note");
+            b.gap(GAP_S);
+            b.body(
+                "Unlocking Note Master won't open this note on its own. It will ask for this password, \
+                 or your recovery key if you forget it.",
+            );
+            b.gap(GAP_M);
+            b.line_field();
+            b.gap(GAP_S);
+            b.line_field();
+            b.gap(GAP_M);
+            let label = if *busy { "Setting password…" } else { "Set password" };
+            b.buttons((label, !busy, Action::SetPassword), Some(("Cancel", Action::CancelPassword)), !busy);
+            b.status(status);
+        }
+    }
+    b.finish(area)
+}
+
+pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) -> Layout {
+    let mut b = builder(hdc, area, dpi, fonts);
 
     match screen {
         Screen::Setup {
@@ -432,6 +516,9 @@ unsafe fn fill_round(hdc: HDC, r: RECT, color: COLORREF, radius: i32) {
 
 unsafe fn draw(hdc: HDC, font: HFONT, text: &str, mut r: RECT, color: COLORREF, flags: windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT) {
     let mut w = wide(text);
+    if w.is_empty() {
+        return;
+    }
     unsafe {
         let old = SelectObject(hdc, font.into());
         SetTextColor(hdc, color);
@@ -464,7 +551,7 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
             }
         }
 
-        if let Some(field) = layout.field {
+        for &field in &layout.fields {
             fill_round(hdc, field, FIELD_BG, px(RADIUS));
         }
 

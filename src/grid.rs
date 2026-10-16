@@ -48,6 +48,10 @@ impl Layout {
 
 fn text_width(hdc: HDC, text: &str) -> i32 {
     let wide: Vec<u16> = text.encode_utf16().collect();
+    // An empty slice reaches Windows as a dangling pointer.
+    if wide.is_empty() {
+        return 0;
+    }
     let mut size = SIZE::default();
     unsafe {
         let _ = GetTextExtentPoint32W(hdc, &wide, &mut size);
@@ -125,6 +129,9 @@ pub fn paint(hdc: HDC, table: &Table, layout: &Layout, fonts: &Fonts, dpi: u32) 
                     _ => DT_LEFT,
                 };
                 let mut wide: Vec<u16> = text.encode_utf16().collect();
+                if wide.is_empty() {
+                    continue;
+                }
                 DrawTextW(hdc, &mut wide, &mut r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             }
             SelectObject(hdc, old);

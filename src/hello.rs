@@ -10,6 +10,8 @@
 
 use std::ffi::c_void;
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -23,8 +25,10 @@ use windows::Storage::Streams::IBuffer;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::WinRT::RoGetActivationFactory;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, FindWindowExW, IsWindowVisible, SetForegroundWindow,
+    ASFW_ANY, AllowSetForegroundWindow, FindWindowExW, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos,
 };
 use windows::core::{Array, GUID, HRESULT, HSTRING, IInspectable, Interface, s, w};
 
@@ -177,24 +181,84 @@ fn sign_for_window(
     }
 }
 
-/// Brings the prompt in front of other windows once it appears. The prompt
-/// belongs to Windows' credential broker, a separate process, so first let
-/// that process take the foreground from Note Master.
-fn raise_prompt() {
+/// Watches for the prompt while a Hello request runs and brings it in
+/// front once it appears. The watch ends when this is dropped, which is
+/// when the request finishes.
+struct PromptRaiser(Arc<AtomicBool>);
+
+impl Drop for PromptRaiser {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The prompt belongs to Windows' credential broker, a separate process,
+/// so Note Master first lets that process take the foreground. The broker
+/// can take several seconds to start, so the watch lasts as long as the
+/// request rather than a fixed time.
+///
+/// The broker places the prompt just under its owner window even while it
+/// holds the foreground, so Note Master also moves its own window (`owner`)
+/// below the prompt. Windows always allows that, unlike moving the prompt.
+fn raise_prompt(owner: Option<usize>) -> PromptRaiser {
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
-    thread::spawn(|| {
-        for _ in 0..60 {
-            if let Some(prompt) = visible_prompt() {
-                unsafe {
-                    let _ = SetForegroundWindow(prompt);
-                }
+    let done = Arc::new(AtomicBool::new(false));
+    let finished = done.clone();
+    thread::spawn(move || {
+        let prompt = loop {
+            if finished.load(Ordering::Relaxed) {
                 return;
+            }
+            if let Some(p) = visible_prompt() {
+                break p;
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        // Keep at it for a second while the prompt finishes appearing, then
+        // stop, so switching to another app afterwards stays possible.
+        for _ in 0..20 {
+            if finished.load(Ordering::Relaxed) {
+                return;
+            }
+            if let Some(owner) = owner {
+                unsafe {
+                    let _ = SetWindowPos(
+                        HWND(owner as *mut c_void),
+                        Some(prompt),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            if unsafe { GetForegroundWindow() } != prompt {
+                bring_forward(prompt);
             }
             thread::sleep(Duration::from_millis(50));
         }
     });
+    PromptRaiser(done)
+}
+
+/// Makes `prompt` the foreground window. When Note Master no longer holds
+/// the foreground itself, sharing the foreground thread's input state for
+/// a moment lets the call through.
+fn bring_forward(prompt: HWND) {
+    unsafe {
+        if SetForegroundWindow(prompt).as_bool() {
+            return;
+        }
+        let me = GetCurrentThreadId();
+        let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        if front != 0 && front != me && AttachThreadInput(me, front, true).as_bool() {
+            let _ = SetForegroundWindow(prompt);
+            let _ = AttachThreadInput(me, front, false);
+        }
+    }
 }
 
 /// The broker keeps hidden prompt windows around, so skip past those.
@@ -211,12 +275,13 @@ fn visible_prompt() -> Option<HWND> {
 
 fn sign(credential: &KeyCredential, challenge: &[u8; 32], owner: Option<usize>) -> Result<Key32, HelloError> {
     let buffer = CryptographicBuffer::CreateFromByteArray(challenge)?;
-    raise_prompt();
+    let raiser = raise_prompt(owner);
     let op = match window_id(owner).and_then(|id| sign_for_window(credential, id, &buffer)) {
         Some(op) => op,
         None => credential.RequestSignAsync(&buffer)?,
     };
     let result = op.join()?;
+    drop(raiser);
     check(result.Status()?)?;
     let mut signature = Array::<u8>::new();
     CryptographicBuffer::CopyToByteArray(&result.Result()?, &mut signature)?;
@@ -230,12 +295,13 @@ pub fn enroll(owner: Option<usize>) -> Result<(Key32, [u8; 32]), HelloError> {
     if !is_supported() {
         return Err(HelloError::Unsupported);
     }
-    raise_prompt();
+    let raiser = raise_prompt(owner);
     let op = match window_id(owner).and_then(create_for_window) {
         Some(op) => op,
         None => KeyCredentialManager::RequestCreateAsync(&HSTRING::from(KEY_NAME), KeyCredentialCreationOption::ReplaceExisting)?,
     };
     let result = op.join()?;
+    drop(raiser);
     check(result.Status()?)?;
     let challenge: [u8; 32] = vault::random();
     let key = sign(&result.Credential()?, &challenge, owner)?;

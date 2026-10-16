@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_LEFT, DT_NOPREFIX,
     DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD,
     FillRect, GetDC, GetMonitorInfoW, HBRUSH, HDC, HFONT, InvalidateRect, ReleaseDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
+    GetTextFaceW, MonitorFromPoint, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkColor, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -18,14 +18,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
 };
 use windows::Win32::UI::Controls::NMHDR;
-use windows::Win32::UI::Controls::RichEdit::EN_SELCHANGE;
+use windows::Win32::UI::Controls::RichEdit::{EN_DROPFILES, EN_SELCHANGE, ENDROPFILES};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus,
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VIRTUAL_KEY, VK_ESCAPE, VK_F3, VK_N,
-    VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F3,
+    VK_N, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
+use windows::Win32::UI::Shell::{DefSubclassProc, DragQueryFileW, HDROP, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, GetWindowTextLengthW, GetWindowTextW, HTBOTTOM,
@@ -36,9 +36,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
     WM_NCLBUTTONDBLCLK, WM_NOTIFY, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
-    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
+    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME, AppendMenuW, CreatePopupMenu, DestroyMenu, ES_PASSWORD, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
     ES_MULTILINE, ES_AUTOVSCROLL, PBT_APMSUSPEND, WM_POWERBROADCAST, WM_QUERYENDSESSION,
     WM_WTSSESSION_CHANGE,
 };
@@ -48,15 +49,27 @@ use crate::editor::{self, Editor};
 use crate::screens::{self, Screen};
 use crate::tabs::{self, Geometry, Hit, STRIP_H};
 use crate::vault::{Settings, Vault};
-use crate::{autoformat, grid, tray};
+use crate::{autoformat, grid, images, tray};
 
+mod export;
+mod find_all;
+mod note_lock;
 mod session;
 
 pub use session::{note_input, start};
 #[cfg(debug_assertions)]
 pub use session::{start_sample, use_test_vault};
 
+// Debug builds get their own instance lock and window class, so they run
+// beside an installed release copy instead of handing off to it.
+#[cfg(not(debug_assertions))]
 pub const CLASS_NAME: PCWSTR = w!("NoteMaster.Main");
+#[cfg(not(debug_assertions))]
+pub const INSTANCE_LOCK: PCWSTR = w!("Local\\NoteMaster.SingleInstance");
+#[cfg(debug_assertions)]
+pub const CLASS_NAME: PCWSTR = w!("NoteMaster.Debug");
+#[cfg(debug_assertions)]
+pub const INSTANCE_LOCK: PCWSTR = w!("Local\\NoteMaster.Debug.SingleInstance");
 pub const WM_SHOW_REQUEST: u32 = WM_APP + 2;
 const WM_TRAY: u32 = WM_APP + 1;
 /// A background job (Argon2, Windows Hello) finished.
@@ -111,6 +124,11 @@ struct Handles {
     title_font: Cell<HFONT>,
     /// The lock screen's recovery key field.
     recovery_edit: Cell<HWND>,
+    /// A protected note's password field and its confirmation field.
+    pw_edit: Cell<HWND>,
+    pw_confirm: Cell<HWND>,
+    /// Segoe Fluent Icons, for the lock on protected tabs.
+    icon_font: Cell<HFONT>,
     last_focus: Cell<HWND>,
     placed: Cell<bool>,
     taskbar_created: Cell<u32>,
@@ -132,6 +150,10 @@ struct App {
     press: Option<Press>,
     find_open: bool,
     find_status: String,
+    /// Set while the find bar searches every note (Ctrl+Shift+F).
+    find_all: Option<find_all::FindAll>,
+    /// A note's password panel state: its id and what the panel shows.
+    note_panel: Option<(String, screens::Panel)>,
     /// The unlocked vault. Exactly one of `vault` and `screen` is set once
     /// `start` has run.
     vault: Option<Vault>,
@@ -156,6 +178,9 @@ thread_local! {
         header_font: Cell::new(HFONT::default()),
         title_font: Cell::new(HFONT::default()),
         recovery_edit: Cell::new(HWND::default()),
+        pw_edit: Cell::new(HWND::default()),
+        pw_confirm: Cell::new(HWND::default()),
+        icon_font: Cell::new(HFONT::default()),
         last_focus: Cell::new(HWND::default()),
         placed: Cell::new(false),
         taskbar_created: Cell::new(0),
@@ -287,6 +312,27 @@ pub fn create() -> Option<HWND> {
         let _ = SetWindowSubclass(recovery_edit, Some(session::recovery_proc), 1, 0);
         H.with(|h| h.recovery_edit.set(recovery_edit));
 
+        for slot in [0, 1] {
+            let edit = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("EDIT"),
+                None,
+                WS_CHILD | WINDOW_STYLE((ES_AUTOHSCROLL | ES_PASSWORD) as u32),
+                0,
+                0,
+                0,
+                0,
+                Some(hwnd),
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .ok()?;
+            let _ = SetWindowSubclass(edit, Some(note_lock::field_proc), 1, 0);
+            H.with(|h| if slot == 0 { h.pw_edit.set(edit) } else { h.pw_confirm.set(edit) });
+        }
+        note_lock::init_fields();
+
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
                 tabs: Vec::new(),
@@ -295,6 +341,8 @@ pub fn create() -> Option<HWND> {
                 press: None,
                 find_open: false,
                 find_status: String::new(),
+                find_all: None,
+                note_panel: None,
                 vault: None,
                 screen: None,
                 screen_hover: None,
@@ -309,8 +357,10 @@ pub fn create() -> Option<HWND> {
         session::register(hwnd);
 
         tray::add(hwnd, WM_TRAY);
+        // A debug build next to a running release copy finds the hotkey taken.
         if RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_N.0 as u32)
             .is_err()
+            && !cfg!(debug_assertions)
         {
             MessageBoxW(
                 Some(hwnd),
@@ -324,6 +374,11 @@ pub fn create() -> Option<HWND> {
 }
 
 fn make_font(pt: i32, dpi: u32, weight: u32) -> HFONT {
+    make_font_named(pt, dpi, weight, "Segoe UI")
+}
+
+fn make_font_named(pt: i32, dpi: u32, weight: u32, face: &str) -> HFONT {
+    let face: Vec<u16> = face.encode_utf16().chain(Some(0)).collect();
     unsafe {
         CreateFontW(
             -(pt * dpi as i32 / 72),
@@ -339,9 +394,30 @@ fn make_font(pt: i32, dpi: u32, weight: u32) -> HFONT {
             CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY,
             0,
-            w!("Segoe UI"),
+            PCWSTR(face.as_ptr()),
         )
     }
+}
+
+/// The Windows 11 icon font, or the Windows 10 one where it's missing.
+fn make_icon_font(pt: i32, dpi: u32) -> HFONT {
+    let installed = |name: &str| unsafe {
+        let mut face = [0u16; 32];
+        let font = make_font_named(pt, dpi, FW_NORMAL.0, name);
+        let hdc = GetDC(None);
+        let old = SelectObject(hdc, font.into());
+        let n = GetTextFaceW(hdc, Some(&mut face));
+        SelectObject(hdc, old);
+        ReleaseDC(None, hdc);
+        let matched = String::from_utf16_lossy(&face[..n.max(1) as usize - 1]) == name;
+        if !matched {
+            let _ = DeleteObject(font.into());
+        }
+        matched.then_some(font)
+    };
+    installed("Segoe Fluent Icons")
+        .or_else(|| installed("Segoe MDL2 Assets"))
+        .unwrap_or_else(|| make_font(pt, dpi, FW_NORMAL.0))
 }
 
 fn update_fonts(hwnd: HWND) {
@@ -351,8 +427,10 @@ fn update_fonts(hwnd: HWND) {
     let cell = make_font(CELL_PT, dpi, FW_NORMAL.0);
     let header = make_font(CELL_PT, dpi, FW_SEMIBOLD.0);
     let title = make_font(TITLE_PT, dpi, FW_SEMIBOLD.0);
+    let icon = make_icon_font(UI_PT, dpi);
     H.with(|h| unsafe {
         for old in [
+            h.icon_font.replace(icon),
             h.ui_font.replace(ui),
             h.field_font.replace(field),
             h.cell_font.replace(cell),
@@ -363,7 +441,7 @@ fn update_fonts(hwnd: HWND) {
                 let _ = DeleteObject(old.into());
             }
         }
-        for edit in [h.find_edit.get(), h.recovery_edit.get()] {
+        for edit in [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()] {
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(field.0 as usize)), Some(LPARAM(1)));
         }
     });
@@ -418,6 +496,16 @@ fn layout(hwnd: HWND) {
                 let _ = MoveWindow(ed.hwnd, pad, top, (rc.right - pad * 2).max(0), (bottom - top).max(0), true);
             }
         }
+        if let Some(ed) = app.tabs.get_mut(app.active) {
+            ed.reflow();
+        }
+        // Search results and password panels take the editor's place.
+        if let Some(ed) = app.tabs.get(app.active) {
+            let show = app.find_all.is_none() && note_lock::current(app).is_none();
+            unsafe {
+                let _ = ShowWindow(ed.hwnd, if show { SW_SHOW } else { SW_HIDE });
+            }
+        }
     });
 
     let field = field_rect(hwnd);
@@ -435,6 +523,7 @@ fn layout(hwnd: HWND) {
         );
     }
     session::place_recovery_edit(hwnd);
+    note_lock::place_fields(hwnd);
     invalidate();
 }
 
@@ -477,12 +566,15 @@ fn restore_focus() {
     let target = match field {
         Some(true) => Some(H.with(|h| h.recovery_edit.get())),
         Some(false) => Some(hwnd),
+        None if note_lock::is_showing() => note_lock::focus_target(),
         None => {
             let last = H.with(|h| h.last_focus.get());
             let last_ok = !last.is_invalid()
                 && unsafe { IsChild(hwnd, last) }.as_bool()
                 && unsafe { IsWindowVisible(last) }.as_bool()
                 && last != H.with(|h| h.recovery_edit.get())
+                && last != H.with(|h| h.pw_edit.get())
+                && last != H.with(|h| h.pw_confirm.get())
                 && (last != H.with(|h| h.find_edit.get()) || find_open);
             if last_ok { Some(last) } else { active_editor_hwnd() }
         }
@@ -581,6 +673,8 @@ fn activate(app: &mut App, index: usize) {
         let ed = &mut app.tabs[index];
         if ed.dirty {
             ed.format();
+        } else {
+            ed.reflow();
         }
         let _ = ShowWindow(ed.hwnd, SW_SHOW);
         let _ = SetFocus(Some(ed.hwnd));
@@ -589,15 +683,24 @@ fn activate(app: &mut App, index: usize) {
     invalidate();
 }
 
+/// An editor for a new, empty note, able to show images pasted into it.
+fn new_editor(hwnd: HWND) -> Option<Editor> {
+    let id = crate::vault::new_note_id();
+    let source = with_app(|app| app.vault.as_ref().and_then(|v| v.image_source(&id))).flatten();
+    let mut ed = Editor::new(hwnd, id)?;
+    ed.set_images(source);
+    ed.unsaved = true;
+    Some(ed)
+}
+
 fn new_tab() {
     let hwnd = main_hwnd();
     if with_app(|app| app.vault.is_none()).unwrap_or(true) {
         return;
     }
-    let Some(mut ed) = Editor::new(hwnd, crate::vault::new_note_id()) else {
+    let Some(ed) = new_editor(hwnd) else {
         return;
     };
-    ed.unsaved = true;
     with_app(|app| {
         // Insert after the active tab, so the active index stays valid.
         let at = if app.tabs.is_empty() { 0 } else { app.active + 1 };
@@ -629,7 +732,7 @@ fn close_tab(index: usize) {
     }
     let replacement = with_app(|app| app.tabs.len() == 1)
         .unwrap_or(false)
-        .then(|| Editor::new(hwnd, crate::vault::new_note_id()))
+        .then(|| new_editor(hwnd))
         .flatten();
     with_app(|app| {
         if index >= app.tabs.len() {
@@ -645,8 +748,7 @@ fn close_tab(index: usize) {
         closed.wipe();
         app.order_dirty = true;
         schedule_save();
-        if let Some(mut ed) = replacement {
-            ed.unsaved = true;
+        if let Some(ed) = replacement {
             app.tabs.push(ed);
         }
         if app.tabs.is_empty() {
@@ -689,6 +791,10 @@ fn find_text() -> Vec<u16> {
 }
 
 fn open_find() {
+    if find_all::is_open() {
+        find_all::to_single_note();
+        return;
+    }
     let hwnd = main_hwnd();
     let edit = H.with(|h| h.find_edit.get());
     with_app(|app| app.find_open = true);
@@ -705,6 +811,7 @@ fn close_find() {
     let hwnd = main_hwnd();
     with_app(|app| {
         app.find_open = false;
+        app.find_all = None;
         app.find_status.clear();
     });
     unsafe {
@@ -763,7 +870,27 @@ unsafe extern "system" fn find_proc(
         WM_KEYDOWN => {
             let vk = VIRTUAL_KEY(wparam.0 as u16);
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+            let all = find_all::is_open();
             match vk {
+                _ if ctrl && vk.0 == u16::from(b'F') => {
+                    if shift { find_all::open() } else { open_find() }
+                    return LRESULT(0);
+                }
+                VK_RETURN if all => {
+                    find_all::open_selected();
+                    return LRESULT(0);
+                }
+                VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if all => {
+                    let page = find_all::page();
+                    find_all::move_selection(match vk {
+                        VK_UP => -1,
+                        VK_DOWN => 1,
+                        VK_PRIOR => -page,
+                        _ => page,
+                    });
+                    return LRESULT(0);
+                }
                 VK_RETURN | VK_F3 => {
                     find_step(if shift { FindMode::Previous } else { FindMode::Next });
                     return LRESULT(0);
@@ -775,8 +902,8 @@ unsafe extern "system" fn find_proc(
                 _ => {}
             }
         }
-        // Enter and Esc would beep in a single-line EDIT.
-        WM_CHAR if wparam.0 == 0x0D || wparam.0 == 0x1B => return LRESULT(0),
+        // Enter, Esc and Ctrl+F would beep in a single-line EDIT.
+        WM_CHAR if wparam.0 == 0x0D || wparam.0 == 0x1B || wparam.0 == 0x06 => return LRESULT(0),
         _ => {}
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
@@ -807,9 +934,76 @@ fn run_autoformat(rule: impl FnOnce(&[u16], (u32, u32)) -> Option<autoformat::Ed
 }
 
 pub fn on_paste(edit: HWND) -> bool {
+    if images::clipboard_has_only_image() {
+        if let Some(bytes) = images::clipboard_image(edit) {
+            insert_image(&bytes);
+        }
+        return true;
+    }
     match editor::clipboard_text(edit) {
         Some(clip) if autoformat::is_url(&clip) => run_autoformat(|t, s| autoformat::paste_link(t, s, &clip)),
         _ => false,
+    }
+}
+
+/// Encrypts an image into the vault and puts its markdown on a line of its
+/// own at the caret.
+fn insert_image(bytes: &[u8]) {
+    let inserted = with_app(|app| {
+        let note_id = app.tabs.get(app.active)?.note_id.clone();
+        let saved = app.vault.as_mut()?.save_image(&note_id, bytes);
+        let id = match saved {
+            Ok(id) => id,
+            Err(e) => {
+                session::report_save_error(app, &e);
+                return None;
+            }
+        };
+        let ed = app.tabs.get_mut(app.active)?;
+        let edit = autoformat::insert_block(&ed.read_text(), ed.selection(), &format!("![image](nm:{id})"));
+        ed.apply_edit(&edit);
+        Some(())
+    })
+    .flatten();
+    if inserted.is_some() {
+        schedule_format();
+    }
+}
+
+/// Image files dropped on an editor. Files that aren't images are skipped.
+fn on_drop_files(drop: &ENDROPFILES) {
+    let hdrop = HDROP(drop.hDrop.0);
+    let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+    let cp = drop.cp.max(0) as u32;
+    with_app(|app| {
+        if let Some(ed) = app.tabs.get(app.active) {
+            ed.select(cp, cp);
+        }
+    });
+    let mut skipped = 0;
+    for i in 0..count {
+        let len = unsafe { DragQueryFileW(hdrop, i, None) };
+        let mut buf = vec![0u16; len as usize + 1];
+        unsafe {
+            DragQueryFileW(hdrop, i, Some(&mut buf));
+        }
+        let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+        let small = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= images::DROP_MAX);
+        match small.then(|| std::fs::read(&path).ok()).flatten().and_then(images::prepare) {
+            Some(bytes) => insert_image(&bytes),
+            None => skipped += 1,
+        }
+    }
+    if skipped > 0 {
+        let text = if skipped == 1 {
+            "That file isn't an image Note Master can show, so it was skipped.".to_string()
+        } else {
+            format!("{skipped} files aren't images Note Master can show, so they were skipped.")
+        };
+        let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Note Master"), MB_OK | MB_ICONWARNING);
+        }
     }
 }
 
@@ -850,6 +1044,8 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         if let Some(i) = with_app(|app| app.active) {
             close_tab(i);
         }
+    } else if letter(b'F') && shift {
+        find_all::open();
     } else if letter(b'F') {
         open_find();
     } else if ctrl && vk == VK_TAB {
@@ -872,6 +1068,54 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
     true
 }
 
+const MENU_EXPORT: usize = 1;
+const MENU_SET_PASSWORD: usize = 2;
+const MENU_LOCK_NOTE: usize = 3;
+const MENU_REMOVE_PASSWORD: usize = 4;
+const MENU_DELETE: usize = 5;
+
+/// The right-click menu on a tab.
+fn tab_menu(hwnd: HWND, index: usize) {
+    let Some((locked, protected)) = with_app(|app| app.tabs.get(index).map(|e| (e.is_locked(), e.protected))).flatten()
+    else {
+        return;
+    };
+    let cmd = unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        let item = |id: usize, text: PCWSTR, enabled: bool| {
+            let flags = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+            let _ = AppendMenuW(menu, flags, id, text);
+        };
+        item(MENU_EXPORT, w!("Export as Markdown\u{2026}"), !locked);
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        if !protected {
+            item(MENU_SET_PASSWORD, w!("Set a password\u{2026}"), true);
+        } else if !locked {
+            item(MENU_LOCK_NOTE, w!("Lock this note"), true);
+            item(MENU_REMOVE_PASSWORD, w!("Remove password"), true);
+        }
+        if !protected || !locked {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        }
+        item(MENU_DELETE, w!("Delete note"), true);
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
+        let _ = DestroyMenu(menu);
+        cmd.0 as usize
+    };
+    match cmd {
+        MENU_EXPORT => export::export_note(index),
+        MENU_SET_PASSWORD => note_lock::begin_set_password(index),
+        MENU_LOCK_NOTE => note_lock::relock(index),
+        MENU_REMOVE_PASSWORD => note_lock::remove_password(index),
+        MENU_DELETE => close_tab(index),
+        _ => {}
+    }
+}
+
 fn open_url(url: &str) {
     let lower = url.to_ascii_lowercase();
     if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
@@ -890,24 +1134,21 @@ fn grid_fonts() -> grid::Fonts {
     })
 }
 
-/// Draws every rendered table in `edit`. Runs right after RichEdit paints.
-pub fn paint_tables(edit: HWND) {
+/// Draws every rendered table and image in `edit`. Runs right after RichEdit paints.
+pub fn paint_overlays(edit: HWND) {
     let fonts = grid_fonts();
     let dpi = dpi_of(edit);
     with_app(|app| {
         let Some(ed) = app.tabs.iter().find(|e| e.hwnd == edit) else {
             return;
         };
-        let mut tables = ed.rendered_tables().peekable();
-        if tables.peek().is_none() {
-            return;
-        }
         unsafe {
             let hdc = GetDC(Some(edit));
-            for table in tables {
+            for table in ed.rendered_tables() {
                 let layout = grid::layout(hdc, ed, table, &fonts, dpi);
                 grid::paint(hdc, table, &layout, &fonts, dpi);
             }
+            ed.paint_images(hdc);
             ReleaseDC(Some(edit), hdc);
         }
     });
@@ -1055,9 +1296,22 @@ fn paint_into(hwnd: HWND, hdc: HDC, rc: RECT) {
             return;
         }
         let titles: Vec<String> = app.tabs.iter().map(|e| e.title.clone()).collect();
+        // A closed padlock on locked notes, an open one on protected notes that are open.
+        let icons: Vec<Option<char>> = app
+            .tabs
+            .iter()
+            .map(|e| match (e.protected, e.is_locked()) {
+                (false, _) => None,
+                (true, true) => Some('\u{E72E}'),
+                (true, false) => Some('\u{E785}'),
+            })
+            .collect();
         let geo = geometry(hwnd, titles.len());
-        tabs::paint(hdc, &geo, &titles, app.active, app.hover, ui_font);
+        let icon_font = H.with(|h| h.icon_font.get());
+        tabs::paint(hdc, &geo, &titles, &icons, app.active, app.hover, ui_font, icon_font);
+        note_lock::paint(hwnd, hdc, app);
 
+        find_all::paint(hwnd, hdc, app);
         if app.find_open {
             let dpi = dpi_of(hwnd);
             let field = field_rect(hwnd);
@@ -1072,7 +1326,10 @@ fn paint_into(hwnd: HWND, hdc: HDC, rc: RECT) {
                     right: rc.right - scale(PAD, dpi),
                     ..field
                 };
-                DrawTextW(hdc, &mut status, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                // An empty slice reaches Windows as a dangling pointer, which DrawTextW reads.
+                if !status.is_empty() {
+                    DrawTextW(hdc, &mut status, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
                 SelectObject(hdc, old);
             }
         }
@@ -1089,7 +1346,7 @@ fn on_mouse_move(hwnd: HWND, x: i32, y: i32) {
         };
         let _ = TrackMouseEvent(&mut tme);
     }
-    if session::on_screen_mouse_move(hwnd, x, y) {
+    if session::on_screen_mouse_move(hwnd, x, y) || note_lock::on_mouse_move(hwnd, x, y) {
         return;
     }
     let changed = with_app(|app| {
@@ -1123,6 +1380,9 @@ fn on_mouse_move(hwnd: HWND, x: i32, y: i32) {
 }
 
 fn on_left_down(hwnd: HWND, x: i32, y: i32) {
+    if find_all::click(hwnd, x, y) {
+        return;
+    }
     let hit = with_app(|app| strip_hit(hwnd, app, x, y)).unwrap_or(Hit::None);
     match hit {
         Hit::Tab(i) => {
@@ -1153,7 +1413,7 @@ fn on_left_up(hwnd: HWND, x: i32, y: i32) {
     unsafe {
         let _ = ReleaseCapture();
     }
-    if session::on_screen_click(hwnd, x, y) {
+    if session::on_screen_click(hwnd, x, y) || note_lock::on_click(hwnd, x, y) {
         return;
     }
     let close = with_app(|app| {
@@ -1260,6 +1520,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             on_mouse_move(hwnd, x, y);
             return LRESULT(0);
         }
+        WM_MOUSEWHEEL if find_all::is_open() => {
+            find_all::wheel((wparam.0 >> 16) as u16 as i16);
+            return LRESULT(0);
+        }
         WM_MOUSELEAVE => {
             if with_app(|app| std::mem::replace(&mut app.hover, Hit::None) != Hit::None) == Some(true) {
                 invalidate();
@@ -1276,6 +1540,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             on_left_up(hwnd, x, y);
             return LRESULT(0);
         }
+        WM_RBUTTONUP => {
+            let (x, y) = lparam_point(lparam);
+            if let Some(Hit::Tab(i) | Hit::Close(i)) = with_app(|app| strip_hit(hwnd, app, x, y)) {
+                tab_menu(hwnd, i);
+            }
+            return LRESULT(0);
+        }
         WM_MBUTTONUP => {
             let (x, y) = lparam_point(lparam);
             let hit = with_app(|app| strip_hit(hwnd, app, x, y));
@@ -1287,8 +1558,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_COMMAND if (wparam.0 >> 16) & 0xFFFF == EN_CHANGE => {
             let source = HWND(lparam.0 as _);
             if source == H.with(|h| h.find_edit.get()) {
-                find_step(FindMode::FromSelectionStart);
-            } else if source != H.with(|h| h.recovery_edit.get()) {
+                if find_all::is_open() {
+                    find_all::update();
+                } else {
+                    find_step(FindMode::FromSelectionStart);
+                }
+            } else if ![H.with(|h| h.recovery_edit.get()), H.with(|h| h.pw_edit.get()), H.with(|h| h.pw_confirm.get())]
+                .contains(&source)
+            {
                 with_app(|app| {
                     if let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == source) {
                         ed.dirty = true;
@@ -1301,6 +1578,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_NOTIFY => {
             let header = unsafe { &*(lparam.0 as *const NMHDR) };
+            if header.code == EN_DROPFILES {
+                // Zero tells RichEdit not to insert the files itself.
+                on_drop_files(unsafe { &*(lparam.0 as *const ENDROPFILES) });
+                return LRESULT(0);
+            }
             if header.code == EN_SELCHANGE {
                 with_app(|app| {
                     if let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == header.hwndFrom) {
@@ -1370,8 +1652,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(1);
         }
         WM_CTLCOLOREDIT
-            if HWND(lparam.0 as _) == H.with(|h| h.find_edit.get())
-                || HWND(lparam.0 as _) == H.with(|h| h.recovery_edit.get()) =>
+            if H.with(|h| [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()])
+                .contains(&HWND(lparam.0 as _)) =>
         {
             let hdc = HDC(wparam.0 as _);
             unsafe {

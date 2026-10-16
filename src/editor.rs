@@ -1,25 +1,27 @@
 //! One RichEdit control per note, restyled from its markdown after each edit.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
+use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{HDC, InvalidateRect, ScreenToClient};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::RichEdit::{
     CHARRANGE, EM_EXGETSEL, EM_EXLIMITTEXT, EM_EXSETSEL, EM_FINDTEXTEXW, EM_GETOLEINTERFACE,
     EM_PASTESPECIAL, EM_SETBKGNDCOLOR, EM_SETEVENTMASK, EM_SETTARGETDEVICE, ENM_CHANGE,
-    ENM_SELCHANGE, FINDTEXTEXW, IRichEditOle, ITextDocument, ITextFont, ITextPara, MSFTEDIT_CLASS,
+    ENM_DROPFILES, ENM_SELCHANGE, FINDTEXTEXW, IRichEditOle, ITextDocument, ITextFont, ITextPara, MSFTEDIT_CLASS,
     tomAutoColor, tomFalse, tomLineSpaceExactly, tomLineSpaceSingle, tomNone, tomResume, tomSingle, tomSuspend, tomTrue,
     tomUndefined,
 };
 use windows::Win32::UI::Controls::{EM_CHARFROMPOS, EM_POSFROMCHAR, EM_SCROLLCARET, SetWindowTheme};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_INSERT, VK_SHIFT};
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::Shell::{DefSubclassProc, DragAcceptFiles, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_WANTRETURN,
+    CreateWindowExW, DestroyWindow, ES_AUTOVSCROLL, GetClientRect, ES_MULTILINE, ES_NOHIDESEL, ES_WANTRETURN,
     GetCursorPos, IDC_HAND, LoadCursorW, SendMessageW, SetCursor, WINDOW_EX_STYLE, WINDOW_STYLE,
     WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_PAINT, WM_PASTE, WM_SETCURSOR, WS_CHILD, WS_VSCROLL,
 };
@@ -28,7 +30,9 @@ use windows::core::{BSTR, Interface, PCWSTR, w};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::autoformat::Edit;
+use crate::images::{self, Picture};
 use crate::markdown::{self, Style};
+use crate::vault::ImageSource;
 use crate::window;
 
 thread_local! {
@@ -51,6 +55,10 @@ const HEADING_PT: [f32; 6] = [20.0, 16.0, 14.0, 12.5, 11.5, 11.0];
 /// Row heights for a drawn table. The grid reads them back from RichEdit's layout.
 pub const TABLE_ROW_PT: f32 = 21.0;
 const TABLE_DELIMITER_PT: f32 = 2.0;
+/// Image size limits and spacing, in pixels at 96 DPI.
+const IMAGE_MAX_H: i32 = 420;
+const IMAGE_SIDE_ROOM: i32 = 24;
+const IMAGE_GAP: i32 = 8;
 
 // TOM colors are COLORREF values, 0x00BBGGRR.
 const HEADING_FG: i32 = 0x00F5_F3F2;
@@ -239,6 +247,19 @@ pub struct Editor {
     pub note_id: String,
     /// True between an edit and the save that writes it to the vault.
     pub unsaved: bool,
+    /// A password-protected note whose text isn't loaded.
+    pub locked: bool,
+    /// The note has its own password, whether or not it's open.
+    pub protected: bool,
+    /// Reads this note's encrypted images. None while the note is locked.
+    images: Option<ImageSource>,
+    /// Decoded images by id. None marks one that failed to load, so it
+    /// shows as markdown instead of being retried on every keystroke.
+    pictures: HashMap<String, Option<Picture>>,
+    /// Image blocks drawn as pictures: index into `parsed.images` and size in pixels.
+    shown: Vec<(usize, i32, i32)>,
+    /// Control width the shown images were sized for.
+    sized_for: i32,
 }
 
 impl Editor {
@@ -299,13 +320,21 @@ impl Editor {
                 rendered: Vec::new(),
                 note_id,
                 unsaved: false,
+                locked: false,
+                protected: false,
+                images: None,
+                pictures: HashMap::new(),
+                shown: Vec::new(),
+                sized_for: 0,
             };
             editor.format();
+            // Dropped files arrive as EN_DROPFILES, which the window turns into images.
+            DragAcceptFiles(hwnd, true);
             SendMessageW(
                 hwnd,
                 EM_SETEVENTMASK,
                 Some(WPARAM(0)),
-                Some(LPARAM((ENM_CHANGE | ENM_SELCHANGE) as isize)),
+                Some(LPARAM((ENM_CHANGE | ENM_SELCHANGE | ENM_DROPFILES) as isize)),
             );
             Some(editor)
         }
@@ -384,8 +413,37 @@ impl Editor {
         self.format();
     }
 
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Turns this tab into a placeholder for a protected note that isn't open.
+    pub fn set_locked(&mut self) {
+        self.locked = true;
+        self.protected = true;
+        self.title = "Locked note".into();
+    }
+
+    pub fn set_images(&mut self, source: Option<ImageSource>) {
+        self.images = source;
+        self.pictures.clear();
+    }
+
+    /// The bytes of one of this note's images, for export.
+    pub fn image_bytes(&self, id: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+        self.images.as_ref()?.load(id)
+    }
+
+    /// Image ids this note shows, in order.
+    pub fn image_ids(&self) -> Vec<String> {
+        crate::vault::image_refs(&self.text_for_save())
+    }
+
+    /// True for a note with nothing in it. A protected note never counts,
+    /// since a locked one has no text loaded.
     pub fn is_empty(&self) -> bool {
-        self.read_text().iter().all(|&c| c == b'\r' as u16 || c == b'\n' as u16 || c == b' ' as u16)
+        !self.protected
+            && self.read_text().iter().all(|&c| c == b'\r' as u16 || c == b'\n' as u16 || c == b' ' as u16)
     }
 
     pub fn selection(&self) -> (u32, u32) {
@@ -426,10 +484,14 @@ impl Editor {
 
     /// Re-reads the text, re-parses it, and restyles everything.
     pub fn format(&mut self) {
+        if self.locked {
+            return;
+        }
         self.text = self.read_text();
         let source = String::from_utf16_lossy(&self.text);
         self.parsed = markdown::parse(&source);
         self.title = markdown::title(&source);
+        self.load_pictures();
         self.active = self.paragraphs_of(self.selection());
         self.dirty = false;
         self.apply();
@@ -458,18 +520,85 @@ impl Editor {
         }
     }
 
+    /// Decodes images the note refers to that aren't decoded yet.
+    fn load_pictures(&mut self) {
+        let Some(source) = &self.images else {
+            return;
+        };
+        for image in &self.parsed.images {
+            if !self.pictures.contains_key(&image.id) {
+                let picture = source.load(&image.id).and_then(|bytes| images::decode(&bytes));
+                self.pictures.insert(image.id.clone(), picture);
+            }
+        }
+        // Forget images the note no longer shows, so their pixels get wiped.
+        let used: Vec<&str> = self.parsed.images.iter().map(|i| i.id.as_str()).collect();
+        self.pictures.retain(|id, _| used.contains(&id.as_str()));
+    }
+
+    fn dpi(&self) -> i32 {
+        match unsafe { GetDpiForWindow(self.hwnd) } {
+            0 => 96,
+            d => d as i32,
+        }
+    }
+
+    fn width(&self) -> i32 {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut rc);
+        }
+        rc.right
+    }
+
+    /// An image's on-screen size: its own pixel size, shrunk to fit the
+    /// editor's width and a maximum height.
+    fn image_size(&self, pic: &Picture) -> (i32, i32) {
+        let dpi = self.dpi();
+        let max_w = (self.width() - window::scale(IMAGE_SIDE_ROOM, dpi as u32)).max(window::scale(40, dpi as u32));
+        let max_h = window::scale(IMAGE_MAX_H, dpi as u32);
+        let (nw, nh) = (pic.width as i64, pic.height as i64);
+        let mut w = nw.min(max_w as i64);
+        let mut h = nh * w / nw;
+        if h > max_h as i64 {
+            h = max_h as i64;
+            w = nw * h / nh;
+        }
+        (w.max(1) as i32, h.max(1) as i32)
+    }
+
+    /// Restyles after the control changed width, so images fit again.
+    pub fn reflow(&mut self) {
+        if !self.locked && !self.dirty && !self.parsed.images.is_empty() && self.width() != self.sized_for {
+            self.apply();
+        }
+    }
+
     fn apply(&mut self) {
         let (act_start, act_end) = self.active;
+        let off_caret = |start: u32, end: u32| !(start <= act_end && end >= act_start);
         self.rendered = (0..self.parsed.tables.len())
-            .filter(|&i| {
-                let t = &self.parsed.tables[i];
-                !(t.start <= act_end && t.end >= act_start)
+            .filter(|&i| off_caret(self.parsed.tables[i].start, self.parsed.tables[i].end))
+            .collect();
+        self.sized_for = self.width();
+        self.shown = (0..self.parsed.images.len())
+            .filter_map(|i| {
+                let image = &self.parsed.images[i];
+                if !off_caret(image.start, image.end) {
+                    return None;
+                }
+                let pic = self.pictures.get(&image.id)?.as_ref()?;
+                let (w, h) = self.image_size(pic);
+                Some((i, w, h))
             })
             .collect();
         let inside_rendered = |start: u32, end: u32| {
             self.rendered.iter().any(|&i| {
                 let t = &self.parsed.tables[i];
                 start >= t.start && end <= t.end
+            }) || self.shown.iter().any(|&(i, ..)| {
+                let image = &self.parsed.images[i];
+                start >= image.start && end <= image.end
             })
         };
 
@@ -556,11 +685,27 @@ impl Editor {
                 }
             }
 
+            // A drawn image's line keeps its markdown, invisible, at the
+            // picture's height plus a gap.
+            let dpi = self.dpi() as f32;
+            for &(i, _, h) in &self.shown {
+                let image = &self.parsed.images[i];
+                let Ok(range) = doc.Range(image.start as i32, image.end as i32) else {
+                    continue;
+                };
+                let _ = range.SetFont(&s.invisible);
+                if let Ok(para) = s.base_para.GetDuplicate() {
+                    let px = h + window::scale(IMAGE_GAP, dpi as u32);
+                    let _ = para.SetLineSpacing(tomLineSpaceExactly.0, px as f32 * 72.0 / dpi);
+                    let _ = range.SetPara(&para);
+                }
+            }
+
             let _ = doc.Undo(tomResume.0);
             let _ = doc.Unfreeze();
             SendMessageW(self.hwnd, EM_SETEVENTMASK, Some(WPARAM(0)), Some(LPARAM(mask.0)));
             // Repaint after this borrow ends so the grid gets drawn.
-            if !self.rendered.is_empty() {
+            if !self.rendered.is_empty() || !self.shown.is_empty() {
                 let _ = InvalidateRect(Some(self.hwnd), None, false);
             }
         }
@@ -568,6 +713,36 @@ impl Editor {
 
     pub fn rendered_tables(&self) -> impl Iterator<Item = &markdown::Table> {
         self.rendered.iter().filter(move |_| !self.dirty).map(|&i| &self.parsed.tables[i])
+    }
+
+    /// Draws each shown image over its invisible line. The line's height
+    /// is the picture plus a gap, and RichEdit puts the extra height above
+    /// the text, so the picture ends a gap above the line's baseline.
+    pub fn paint_images(&self, hdc: HDC) {
+        if self.dirty {
+            return;
+        }
+        let gap = window::scale(IMAGE_GAP, self.dpi() as u32);
+        for &(i, w, h) in &self.shown {
+            let image = &self.parsed.images[i];
+            let Some(Some(pic)) = self.pictures.get(&image.id) else {
+                continue;
+            };
+            let (x, y) = self.pos_from_char(image.start);
+            let top = self.line_top(image.start, image.end, y, h + gap);
+            images::paint(hdc, pic, RECT { left: x, top, right: x + w, bottom: top + h });
+        }
+    }
+
+    /// The top of the line holding `start..end`, given its height. The next
+    /// line's top is exact. The last line falls back to the caret position.
+    fn line_top(&self, _start: u32, end: u32, y: i32, height: i32) -> i32 {
+        let next = end + 1;
+        if (next as usize) < self.text.len() {
+            self.pos_from_char(next).1 - height
+        } else {
+            y
+        }
     }
 
     /// Top-left of the character at `pos`, in the control's client coordinates.
@@ -761,7 +936,7 @@ unsafe extern "system" fn edit_proc(
         }
         WM_PAINT => {
             let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-            window::paint_tables(hwnd);
+            window::paint_overlays(hwnd);
             return result;
         }
         WM_LBUTTONDOWN => {

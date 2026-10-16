@@ -74,12 +74,22 @@ pub struct Table {
     pub aligns: Vec<Align>,
 }
 
+/// A vault image alone on its line, which the editor draws in place of the line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    /// The line's first position and the position of its line break.
+    pub start: u32,
+    pub end: u32,
+    pub id: String,
+}
+
 #[derive(Default, Debug)]
 pub struct Doc {
     pub spans: Vec<Span>,
     pub links: Vec<Link>,
     pub tasks: Vec<Task>,
     pub tables: Vec<Table>,
+    pub images: Vec<Image>,
 }
 
 impl Doc {
@@ -335,8 +345,19 @@ pub fn parse(text: &str) -> Doc {
                         url: dest_url.into_string(),
                         inner: None,
                     },
-                    Tag::Image { .. } => {
+                    Tag::Image { dest_url, .. } => {
                         push(&mut doc, s, e, Style::Dim);
+                        // Only an image with its line to itself gets drawn.
+                        let line_start = src[..s].rfind('\n').map_or(0, |i| i + 1);
+                        let line_end = src[e..].find('\n').map_or(src.len(), |i| e + i);
+                        let alone = src[line_start..s].trim().is_empty() && src[e..line_end].trim().is_empty();
+                        if alone && let Some(id) = dest_url.strip_prefix("nm:") {
+                            doc.images.push(Image {
+                                start: map[line_start],
+                                end: map[line_end],
+                                id: id.to_string(),
+                            });
+                        }
                         Frame::Other
                     }
                     Tag::Table(_) => {
@@ -413,10 +434,11 @@ pub fn parse(text: &str) -> Doc {
 /// A short tab title from the first non-empty line, with markdown syntax removed.
 pub fn title(text: &str) -> String {
     const MAX: usize = 32;
+    let is_image = |l: &str| l.starts_with("![") && l.ends_with(')');
     let line = text
         .split(['\r', '\n'])
         .map(str::trim)
-        .find(|l| !l.is_empty())
+        .find(|l| !l.is_empty() && !is_image(l))
         .unwrap_or("");
     let mut rest = line;
     loop {
@@ -448,6 +470,18 @@ mod tests {
 
     fn styles(doc: &Doc, style: Style) -> Vec<(u32, u32)> {
         doc.spans.iter().filter(|s| s.style == style).map(|s| (s.start, s.end)).collect()
+    }
+
+    #[test]
+    fn images_alone_on_their_line_are_blocks() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let d = parse(&format!("intro\r![shot](nm:{id})\rtext ![inline](nm:{id})\r  ![web](https://x.test/a.png)"));
+        assert_eq!(d.images, vec![Image { start: 6, end: 50, id: id.into() }]);
+    }
+
+    #[test]
+    fn title_skips_image_lines() {
+        assert_eq!(title("![image](nm:abc)\rShopping"), "Shopping");
     }
 
     #[test]

@@ -4,14 +4,17 @@ mod autoformat;
 mod editor;
 mod grid;
 mod hello;
+mod images;
 mod markdown;
 mod screens;
+mod search;
 mod tabs;
 mod tray;
 mod vault;
 mod window;
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
@@ -70,12 +73,36 @@ fn is_user_input(msg: u32) -> bool {
         )
 }
 
+/// Release builds abort on a panic with no console to show it, so the
+/// message and source location go to a file in the temp folder. Panic
+/// messages here hold positions and lengths, never note text.
+fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let path = std::env::temp_dir().join("note-master-crash.txt");
+        let when = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // The message goes first, in case walking the stack fails.
+        let _ = std::fs::write(&path, format!("{when}: {info}\n"));
+        #[cfg(debug_assertions)]
+        {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&path) {
+                let _ = writeln!(f, "{}", std::backtrace::Backtrace::force_capture());
+            }
+        }
+    }));
+}
+
 fn main() {
+    log_panics();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // WIC, which decodes images, needs COM on this thread.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
 
         // A second launch shows the running instance instead of starting another.
-        let _mutex = CreateMutexW(None, true, w!("Local\\NoteMaster.SingleInstance"));
+        let _mutex = CreateMutexW(None, true, window::INSTANCE_LOCK);
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(existing) = FindWindowW(window::CLASS_NAME, None) {
                 // This launch may hold the foreground. Pass it on so the

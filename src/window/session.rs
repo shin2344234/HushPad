@@ -31,11 +31,11 @@ fn dir() -> PathBuf {
     DIR.with(|d| d.borrow().clone())
 }
 
-fn now_secs() -> u64 {
+pub(super) fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn info_box(text: &str) {
+pub(super) fn info_box(text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
         MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Note Master"), MB_OK | MB_ICONINFORMATION);
@@ -44,14 +44,14 @@ fn info_box(text: &str) {
 
 // ---- Background jobs ----
 
-struct HelloFailure {
+pub(super) struct HelloFailure {
     message: String,
     /// Hello's key is gone or no longer matches, so set it up again after
     /// the next recovery unlock.
     broken: bool,
 }
 
-enum Work {
+pub(super) enum Work {
     Setup {
         vault: Result<Vault, String>,
         hello: Result<(), HelloError>,
@@ -59,6 +59,18 @@ enum Work {
     Hello(Result<Vault, HelloFailure>),
     Recovery(Result<Vault, VaultError>),
     Reenroll(Result<(Key32, [u8; 32]), HelloError>),
+    /// A protected note's key, from its password or the recovery key.
+    NoteKey {
+        note_id: String,
+        recovery: bool,
+        result: Result<Key32, VaultError>,
+    },
+    /// A new password lock for a note.
+    NoteLock {
+        note_id: String,
+        key: Key32,
+        lock: vault::NoteLock,
+    },
 }
 
 static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
@@ -66,7 +78,7 @@ static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
 /// Runs `job` on its own thread and hands the result back through
 /// WM_WORK_DONE. Argon2 takes about a second, and Windows Hello blocks
 /// until the person answers its prompt.
-fn spawn(job: impl FnOnce() -> Work + Send + 'static) {
+pub(super) fn spawn(job: impl FnOnce() -> Work + Send + 'static) {
     let hwnd = main_hwnd().0 as usize;
     std::thread::spawn(move || {
         unsafe {
@@ -86,6 +98,8 @@ fn set_busy(busy: bool, status: Status) {
             screen.set_busy(busy, status);
         }
     });
+    // A status line changes the screen's height, which moves the field.
+    place_recovery_edit(main_hwnd());
     invalidate();
 }
 
@@ -143,6 +157,8 @@ pub(super) fn on_work_done() {
             Work::Reenroll(Err(e)) => {
                 info_box(&format!("Windows Hello couldn't be set up again. {e}\n\nYou can keep using your recovery key."))
             }
+            Work::NoteKey { note_id, recovery, result } => note_lock::on_note_key(&note_id, recovery, result),
+            Work::NoteLock { note_id, key, lock } => note_lock::on_new_lock(&note_id, key, lock),
         }
     }
 }
@@ -229,10 +245,32 @@ pub fn start_sample(samples: &[&str]) {
         return;
     };
     let ids: Vec<String> = samples.iter().map(|_| vault::new_note_id()).collect();
-    for (id, text) in ids.iter().zip(samples) {
-        let _ = v.save_note(id, &text.replace('\r', "\n"));
+    for (i, (id, text)) in ids.iter().zip(samples).enumerate() {
+        let mut text = text.replace('\r', "\n");
+        // The first note gets an image under its first line.
+        if i == 0
+            && let Ok(image) = v.save_image(id, &crate::images::sample_png())
+            && let Some(at) = text.find('\n')
+        {
+            text.insert_str(at + 1, &format!("![image](nm:{image})\nText under the image.\n"));
+        }
+        // The last note ends on an image, the case with no line below it.
+        if i == samples.len() - 1
+            && let Ok(image) = v.save_image(id, &crate::images::sample_png())
+        {
+            text.push_str(&format!("\n![image](nm:{image})"));
+        }
+        let _ = v.save_note(id, &text);
     }
-    let _ = v.save_index(&ids, 0);
+    // NM_SAMPLE_TAB picks which sample opens, for screenshots of the others.
+    let active = std::env::var("NM_SAMPLE_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
+    let _ = v.save_index(&ids, active);
+    // The second note has a password, "sample".
+    if let (Some(id), Some(escrow)) = (ids.get(1), v.escrow_public()) {
+        let (key, lock) = vault::sample_note_lock(&escrow, id, "sample");
+        let _ = v.protect_note(id, key, lock, &samples[1].replace('\r', "\n"));
+        v.close_note(id);
+    }
     unlock(v);
     show(main_hwnd());
     with_app(|app| {
@@ -248,6 +286,14 @@ pub fn start_sample(samples: &[&str]) {
         }
     });
     float_on_top();
+    // NM_SAMPLE_FIND opens Ctrl+Shift+F searching for its value.
+    if let Ok(needle) = std::env::var("NM_SAMPLE_FIND") {
+        super::find_all::open();
+        let wide: Vec<u16> = needle.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let _ = SetWindowTextW(H.with(|h| h.find_edit.get()), PCWSTR(wide.as_ptr()));
+        }
+    }
 }
 
 pub(super) fn register(hwnd: HWND) {
@@ -366,7 +412,7 @@ fn begin_setup() {
     });
 }
 
-fn read_edit(edit: HWND) -> Zeroizing<String> {
+pub(super) fn read_edit(edit: HWND) -> Zeroizing<String> {
     unsafe {
         let len = GetWindowTextLengthW(edit);
         let mut buf = Zeroizing::new(vec![0u16; len as usize + 1]);
@@ -381,41 +427,36 @@ fn clear_recovery_edit() {
     }
 }
 
-fn submit_recovery() {
-    let typed = read_edit(H.with(|h| h.recovery_edit.get()));
+/// Turns typed recovery words into the key's 32 bytes, or a message saying
+/// what's wrong with them.
+pub(super) fn parse_recovery(typed: &str) -> Result<Zeroizing<[u8; 32]>, String> {
     let words: Zeroizing<Vec<String>> = Zeroizing::new(typed.split_whitespace().map(str::to_lowercase).collect());
     if words.len() != 24 {
         let n = words.len();
-        fail(Status::error(format!(
-            "That's {n} word{}. The recovery key has 24.",
-            if n == 1 { "" } else { "s" }
-        )));
-        return;
+        return Err(format!("That's {n} word{}. The recovery key has 24.", if n == 1 { "" } else { "s" }));
     }
     let phrase = Zeroizing::new(words.join(" "));
-    let entropy = match Mnemonic::parse_normalized(&phrase) {
+    match Mnemonic::parse_normalized(&phrase) {
         Ok(m) => {
             let bytes = Zeroizing::new(m.to_entropy());
-            match <[u8; 32]>::try_from(bytes.as_slice()) {
-                Ok(array) => Zeroizing::new(array),
-                Err(_) => {
-                    fail(Status::error("That doesn't look like a recovery key."));
-                    return;
-                }
-            }
+            <[u8; 32]>::try_from(bytes.as_slice())
+                .map(Zeroizing::new)
+                .map_err(|_| "That doesn't look like a recovery key.".to_string())
         }
-        Err(bip39::Error::UnknownWord(i)) => {
-            fail(Status::error(format!("Word {} isn't in the recovery word list. Check its spelling.", i + 1)));
-            return;
-        }
+        Err(bip39::Error::UnknownWord(i)) => Err(format!("Word {} isn't in the recovery word list. Check its spelling.", i + 1)),
         Err(bip39::Error::InvalidChecksum) => {
-            fail(Status::error(
-                "Those are all recovery words, but not a valid key. Check for a swapped or mistyped word.",
-            ));
-            return;
+            Err("Those are all recovery words, but not a valid key. Check for a swapped or mistyped word.".into())
         }
-        Err(_) => {
-            fail(Status::error("That doesn't look like a recovery key."));
+        Err(_) => Err("That doesn't look like a recovery key.".into()),
+    }
+}
+
+fn submit_recovery() {
+    let typed = read_edit(H.with(|h| h.recovery_edit.get()));
+    let entropy = match parse_recovery(&typed) {
+        Ok(e) => e,
+        Err(message) => {
+            fail(Status::error(message));
             return;
         }
     };
@@ -482,17 +523,27 @@ fn unlock(mut v: Vault) {
     let mut editors = Vec::new();
     for (id, text) in &loaded.notes {
         if let Some(mut ed) = Editor::new(hwnd, id.clone()) {
-            ed.set_text(text);
+            match text {
+                Some(text) => {
+                    ed.set_images(v.image_source(id));
+                    ed.set_text(text);
+                }
+                None => ed.set_locked(),
+            }
             editors.push(ed);
         }
     }
-    for (_, text) in &mut loaded.notes {
+    for text in loaded.notes.iter_mut().filter_map(|(_, t)| t.as_mut()) {
         text.zeroize();
     }
     let fresh = editors.is_empty();
-    if fresh && let Some(mut ed) = Editor::new(hwnd, vault::new_note_id()) {
-        ed.unsaved = true;
-        editors.push(ed);
+    if fresh {
+        let id = vault::new_note_id();
+        if let Some(mut ed) = Editor::new(hwnd, id.clone()) {
+            ed.set_images(v.image_source(&id));
+            ed.unsaved = true;
+            editors.push(ed);
+        }
     }
 
     let settings = v.header.settings.clone();
@@ -539,6 +590,7 @@ pub fn lock() {
         app.active = 0;
         app.hover = Hit::None;
         app.press = None;
+        app.note_panel = None;
         app.screen = Some(locked_screen(hello, Status::default()));
         (tabs, vault)
     });
@@ -548,8 +600,9 @@ pub fn lock() {
     for ed in tabs {
         ed.wipe();
     }
-    // Dropping the vault zeroes its key.
+    // Dropping the vault zeroes its key and every opened note's key.
     drop(vault);
+    note_lock::clear_fields();
     layout(main_hwnd());
     restore_focus();
 }
@@ -704,7 +757,7 @@ pub(super) fn paint_screen(hwnd: HWND, hdc: HDC, _rc: RECT, screen: &Screen, hov
 /// Moves the recovery field into place, or hides it.
 pub(super) fn place_recovery_edit(hwnd: HWND) {
     let edit = H.with(|h| h.recovery_edit.get());
-    let field = screen_layout(hwnd).and_then(|l| l.field);
+    let field = screen_layout(hwnd).and_then(|l| l.fields.first().copied());
     unsafe {
         match field {
             Some(r) => {
@@ -748,6 +801,7 @@ fn on_action(action: Action) {
         Action::ShowRecovery => set_recovery_mode(true),
         Action::Back => set_recovery_mode(false),
         Action::SubmitRecovery => submit_recovery(),
+        Action::UnlockNote | Action::SetPassword | Action::CancelPassword => note_lock::on_action(action),
     }
     invalidate();
 }
