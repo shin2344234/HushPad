@@ -1,0 +1,531 @@
+//! The first-run recovery key screen and the lock screen.
+//!
+//! Layout and painting live here. The window owns the state and the text
+//! field, and asks this module where things go and what a click hit.
+
+use windows::Win32::Foundation::{COLORREF, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CreatePen, CreateSolidBrush, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    DT_WORDBREAK, DeleteObject, DrawTextW, GetStockObject, HDC, HFONT, LineTo, MoveToEx, NULL_PEN, PS_SOLID,
+    RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+};
+use zeroize::Zeroizing;
+
+use crate::window::{BG, MUTED, TEXT, scale};
+
+const COL_W: i32 = 440;
+const SIDE: i32 = 24;
+const GAP_S: i32 = 8;
+const GAP_M: i32 = 16;
+const GAP_L: i32 = 24;
+const WORD_COLS: usize = 4;
+const WORD_ROW_H: i32 = 26;
+const NUMBER_W: i32 = 22;
+const FIELD_H: i32 = 96;
+const BUTTON_H: i32 = 36;
+const BUTTON_PAD: i32 = 20;
+const BUTTON_MIN_W: i32 = 150;
+const CHECK: i32 = 16;
+const RADIUS: i32 = 8;
+
+const ACCENT: COLORREF = COLORREF(0x00F7_A27A);
+const ACCENT_HOVER: COLORREF = COLORREF(0x00FB_B996);
+const DISABLED: COLORREF = COLORREF(0x0042_3D3A);
+const FIELD_BG: COLORREF = COLORREF(0x0031_2D2B);
+const ERROR: COLORREF = COLORREF(0x0075_6CE0);
+
+#[derive(Clone, Default)]
+pub struct Status {
+    pub text: String,
+    pub error: bool,
+}
+
+impl Status {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            error: false,
+        }
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            error: true,
+        }
+    }
+}
+
+pub enum Screen {
+    /// First run: show the recovery key once, then create the vault.
+    Setup {
+        words: Zeroizing<Vec<String>>,
+        entropy: Zeroizing<[u8; 32]>,
+        confirmed: bool,
+        busy: bool,
+        status: Status,
+    },
+    Locked {
+        /// Typing the recovery key instead of using Windows Hello.
+        recovery: bool,
+        busy: bool,
+        status: Status,
+        /// The vault has a Windows Hello copy of its key.
+        hello: bool,
+        /// Hello's key went missing or stopped matching. Set Hello up again
+        /// after the next recovery unlock.
+        hello_broken: bool,
+    },
+}
+
+impl Screen {
+    pub fn busy(&self) -> bool {
+        match self {
+            Screen::Setup { busy, .. } | Screen::Locked { busy, .. } => *busy,
+        }
+    }
+
+    pub fn set_busy(&mut self, value: bool, new_status: Status) {
+        match self {
+            Screen::Setup { busy, status, .. } | Screen::Locked { busy, status, .. } => {
+                *busy = value;
+                *status = new_status;
+            }
+        }
+    }
+
+    /// True when the recovery key text field should be on screen.
+    pub fn wants_field(&self) -> bool {
+        matches!(self, Screen::Locked { recovery: true, .. })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Hello,
+    ShowRecovery,
+    Back,
+    SubmitRecovery,
+    ToggleConfirm,
+    Continue,
+}
+
+enum Kind {
+    Filled,
+    Link,
+    Check(bool),
+}
+
+pub struct Button {
+    rect: RECT,
+    label: &'static str,
+    kind: Kind,
+    enabled: bool,
+    action: Action,
+}
+
+enum Item {
+    Title(String),
+    Body(String),
+    Word(usize, String),
+    Status(Status),
+}
+
+pub struct Fonts {
+    pub title: HFONT,
+    pub body: HFONT,
+}
+
+pub struct Layout {
+    items: Vec<(RECT, Item)>,
+    buttons: Vec<Button>,
+    /// Where the recovery key text field goes.
+    pub field: Option<RECT>,
+}
+
+impl Layout {
+    pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
+        self.buttons
+            .iter()
+            .find(|b| b.enabled && x >= b.rect.left && x < b.rect.right && y >= b.rect.top && y < b.rect.bottom)
+            .map(|b| b.action)
+    }
+
+    /// What Enter does: the filled button, if it's enabled.
+    pub fn primary(&self) -> Option<Action> {
+        self.buttons.iter().find(|b| matches!(b.kind, Kind::Filled) && b.enabled).map(|b| b.action)
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// Height of `text` wrapped to `width`.
+fn text_height(hdc: HDC, font: HFONT, text: &str, width: i32) -> i32 {
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: 0,
+    };
+    let mut w = wide(text);
+    unsafe {
+        let old = SelectObject(hdc, font.into());
+        DrawTextW(hdc, &mut w, &mut r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(hdc, old);
+    }
+    r.bottom
+}
+
+fn text_width(hdc: HDC, font: HFONT, text: &str) -> i32 {
+    let mut r = RECT::default();
+    let mut w = wide(text);
+    unsafe {
+        let old = SelectObject(hdc, font.into());
+        DrawTextW(hdc, &mut w, &mut r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, old);
+    }
+    r.right
+}
+
+/// Stacks items top to bottom in a centered column, then centers the stack.
+struct Builder<'a> {
+    hdc: HDC,
+    fonts: &'a Fonts,
+    dpi: u32,
+    left: i32,
+    width: i32,
+    y: i32,
+    out: Layout,
+}
+
+impl Builder<'_> {
+    fn px(&self, v: i32) -> i32 {
+        scale(v, self.dpi)
+    }
+
+    fn gap(&mut self, v: i32) {
+        self.y += self.px(v);
+    }
+
+    fn row(&self, h: i32) -> RECT {
+        RECT {
+            left: self.left,
+            top: self.y,
+            right: self.left + self.width,
+            bottom: self.y + h,
+        }
+    }
+
+    fn title(&mut self, text: &str) {
+        let h = text_height(self.hdc, self.fonts.title, text, self.width);
+        self.out.items.push((self.row(h), Item::Title(text.into())));
+        self.y += h;
+    }
+
+    fn body(&mut self, text: &str) {
+        let h = text_height(self.hdc, self.fonts.body, text, self.width);
+        self.out.items.push((self.row(h), Item::Body(text.into())));
+        self.y += h;
+    }
+
+    fn status(&mut self, status: &Status) {
+        if status.text.is_empty() {
+            return;
+        }
+        self.gap(GAP_M);
+        let h = text_height(self.hdc, self.fonts.body, &status.text, self.width);
+        self.out.items.push((self.row(h), Item::Status(status.clone())));
+        self.y += h;
+    }
+
+    fn words(&mut self, words: &[String]) {
+        let col_w = self.width / WORD_COLS as i32;
+        let row_h = self.px(WORD_ROW_H);
+        for (i, word) in words.iter().enumerate() {
+            let (row, col) = (i / WORD_COLS, i % WORD_COLS);
+            let left = self.left + col_w * col as i32;
+            let top = self.y + row_h * row as i32;
+            let rect = RECT {
+                left,
+                top,
+                right: left + col_w,
+                bottom: top + row_h,
+            };
+            self.out.items.push((rect, Item::Word(i + 1, word.clone())));
+        }
+        self.y += row_h * words.len().div_ceil(WORD_COLS) as i32;
+    }
+
+    fn field(&mut self) {
+        let h = self.px(FIELD_H);
+        self.out.field = Some(self.row(h));
+        self.y += h;
+    }
+
+    fn check(&mut self, label: &'static str, checked: bool, enabled: bool, action: Action) {
+        let h = self.px(BUTTON_H - 8);
+        let w = self.px(CHECK) + self.px(10) + text_width(self.hdc, self.fonts.body, label);
+        let rect = RECT {
+            right: self.left + w,
+            ..self.row(h)
+        };
+        self.out.buttons.push(Button {
+            rect,
+            label,
+            kind: Kind::Check(checked),
+            enabled,
+            action,
+        });
+        self.y += h;
+    }
+
+    /// A filled button with an optional text link beside it.
+    fn buttons(&mut self, primary: (&'static str, bool, Action), link: Option<(&'static str, Action)>, link_enabled: bool) {
+        let h = self.px(BUTTON_H);
+        let w = (text_width(self.hdc, self.fonts.body, primary.0) + self.px(BUTTON_PAD) * 2).max(self.px(BUTTON_MIN_W));
+        let rect = RECT {
+            right: self.left + w,
+            ..self.row(h)
+        };
+        self.out.buttons.push(Button {
+            rect,
+            label: primary.0,
+            kind: Kind::Filled,
+            enabled: primary.1,
+            action: primary.2,
+        });
+        if let Some((label, action)) = link {
+            let left = rect.right + self.px(GAP_M);
+            let lw = text_width(self.hdc, self.fonts.body, label) + self.px(8);
+            self.out.buttons.push(Button {
+                rect: RECT {
+                    left,
+                    right: left + lw,
+                    ..rect
+                },
+                label,
+                kind: Kind::Link,
+                enabled: link_enabled,
+                action,
+            });
+        }
+        self.y += h;
+    }
+
+    fn finish(mut self, area: RECT) -> Layout {
+        let height = self.y;
+        let shift = area.top + ((area.bottom - area.top - height) / 2).max(self.px(GAP_M));
+        let move_rect = |r: &mut RECT| {
+            r.top += shift;
+            r.bottom += shift;
+        };
+        for (r, _) in &mut self.out.items {
+            move_rect(r);
+        }
+        for b in &mut self.out.buttons {
+            move_rect(&mut b.rect);
+        }
+        if let Some(r) = &mut self.out.field {
+            move_rect(r);
+        }
+        self.out
+    }
+}
+
+pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) -> Layout {
+    let width = scale(COL_W, dpi).min(area.right - area.left - scale(SIDE, dpi) * 2).max(scale(160, dpi));
+    let mut b = Builder {
+        hdc,
+        fonts,
+        dpi,
+        left: area.left + (area.right - area.left - width) / 2,
+        width,
+        y: 0,
+        out: Layout {
+            items: Vec::new(),
+            buttons: Vec::new(),
+            field: None,
+        },
+    };
+
+    match screen {
+        Screen::Setup {
+            words,
+            confirmed,
+            busy,
+            status,
+            ..
+        } => {
+            b.title("Save your recovery key");
+            b.gap(GAP_S);
+            b.body(
+                "These 24 words unlock your notes if Windows Hello stops working, for example after \
+                 a reinstall or on a new PC. Write them down and keep them somewhere safe. Note Master \
+                 shows them only now, and nobody can recover them for you.",
+            );
+            b.gap(GAP_L);
+            b.words(words);
+            b.gap(GAP_L);
+            b.check("I wrote down all 24 words", *confirmed, !busy, Action::ToggleConfirm);
+            b.gap(GAP_M);
+            let label = if *busy { "Setting up…" } else { "Continue" };
+            b.buttons((label, *confirmed && !busy, Action::Continue), None, false);
+            b.status(status);
+        }
+        Screen::Locked {
+            recovery: false,
+            busy,
+            status,
+            hello,
+            ..
+        } => {
+            b.title("Note Master is locked");
+            b.gap(GAP_S);
+            b.body("Your notes are encrypted on this PC.");
+            b.gap(GAP_L);
+            if *hello {
+                b.buttons(
+                    ("Unlock with Windows Hello", !busy, Action::Hello),
+                    Some(("Use recovery key", Action::ShowRecovery)),
+                    !busy,
+                );
+            } else {
+                b.buttons(("Use recovery key", !busy, Action::ShowRecovery), None, false);
+            }
+            b.status(status);
+        }
+        Screen::Locked {
+            recovery: true,
+            busy,
+            status,
+            hello,
+            ..
+        } => {
+            b.title("Unlock with your recovery key");
+            b.gap(GAP_S);
+            b.body("Type your 24 words in order, separated by spaces.");
+            b.gap(GAP_M);
+            b.field();
+            b.gap(GAP_M);
+            let label = if *busy { "Unlocking…" } else { "Unlock" };
+            let back = hello.then_some(("Back", Action::Back));
+            b.buttons((label, !busy, Action::SubmitRecovery), back, !busy);
+            b.status(status);
+        }
+    }
+    b.finish(area)
+}
+
+unsafe fn fill_round(hdc: HDC, r: RECT, color: COLORREF, radius: i32) {
+    unsafe {
+        let brush = CreateSolidBrush(color);
+        let old_brush = SelectObject(hdc, brush.into());
+        let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+        let _ = RoundRect(hdc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
+        let _ = DeleteObject(brush.into());
+    }
+}
+
+unsafe fn draw(hdc: HDC, font: HFONT, text: &str, mut r: RECT, color: COLORREF, flags: windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT) {
+    let mut w = wide(text);
+    unsafe {
+        let old = SelectObject(hdc, font.into());
+        SetTextColor(hdc, color);
+        DrawTextW(hdc, &mut w, &mut r, flags | DT_NOPREFIX);
+        SelectObject(hdc, old);
+    }
+}
+
+pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dpi: u32) {
+    let px = |v: i32| scale(v, dpi);
+    unsafe {
+        SetBkMode(hdc, TRANSPARENT);
+        for (r, item) in &layout.items {
+            match item {
+                Item::Title(t) => draw(hdc, fonts.title, t, *r, TEXT, DT_WORDBREAK),
+                Item::Body(t) => draw(hdc, fonts.body, t, *r, MUTED, DT_WORDBREAK),
+                Item::Status(s) => draw(hdc, fonts.body, &s.text, *r, if s.error { ERROR } else { MUTED }, DT_WORDBREAK),
+                Item::Word(n, word) => {
+                    let num = RECT {
+                        right: r.left + px(NUMBER_W),
+                        ..*r
+                    };
+                    draw(hdc, fonts.body, &n.to_string(), num, MUTED, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                    let text = RECT {
+                        left: r.left + px(NUMBER_W + 8),
+                        ..*r
+                    };
+                    draw(hdc, fonts.body, word, text, TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
+            }
+        }
+
+        if let Some(field) = layout.field {
+            fill_round(hdc, field, FIELD_BG, px(RADIUS));
+        }
+
+        for b in &layout.buttons {
+            let hovered = hover == Some(b.action) && b.enabled;
+            match b.kind {
+                Kind::Filled => {
+                    let bg = match (b.enabled, hovered) {
+                        (false, _) => DISABLED,
+                        (true, true) => ACCENT_HOVER,
+                        (true, false) => ACCENT,
+                    };
+                    fill_round(hdc, b.rect, bg, px(RADIUS));
+                    let fg = if b.enabled { BG } else { MUTED };
+                    draw(hdc, fonts.body, b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | windows::Win32::Graphics::Gdi::DT_CENTER);
+                }
+                Kind::Link => {
+                    let fg = match (b.enabled, hovered) {
+                        (false, _) => MUTED,
+                        (true, true) => TEXT,
+                        (true, false) => ACCENT,
+                    };
+                    draw(hdc, fonts.body, b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                }
+                Kind::Check(checked) => {
+                    let size = px(CHECK);
+                    let top = b.rect.top + (b.rect.bottom - b.rect.top - size) / 2;
+                    let bx = RECT {
+                        left: b.rect.left,
+                        top,
+                        right: b.rect.left + size,
+                        bottom: top + size,
+                    };
+                    let border = if hovered { TEXT } else { MUTED };
+                    fill_round(hdc, bx, if checked { ACCENT } else { border }, px(4));
+                    if !checked {
+                        let inner = RECT {
+                            left: bx.left + 1,
+                            top: bx.top + 1,
+                            right: bx.right - 1,
+                            bottom: bx.bottom - 1,
+                        };
+                        fill_round(hdc, inner, BG, px(4));
+                    } else {
+                        // A check mark from two strokes.
+                        let pen = CreatePen(PS_SOLID, px(2).max(2), BG);
+                        let old = SelectObject(hdc, pen.into());
+                        let _ = MoveToEx(hdc, bx.left + size * 3 / 13, bx.top + size * 7 / 13, None);
+                        let _ = LineTo(hdc, bx.left + size * 6 / 13, bx.top + size * 10 / 13);
+                        let _ = LineTo(hdc, bx.left + size * 10 / 13, bx.top + size * 4 / 13);
+                        SelectObject(hdc, old);
+                        let _ = DeleteObject(pen.into());
+                    }
+                    let label = RECT {
+                        left: bx.right + px(10),
+                        ..b.rect
+                    };
+                    let fg = if b.enabled { TEXT } else { MUTED };
+                    draw(hdc, fonts.body, b.label, label, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                }
+            }
+        }
+    }
+}

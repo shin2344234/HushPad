@@ -1,0 +1,831 @@
+//! Vault sessions: first-run setup, unlocking, locking, saving, and the
+//! inactivity timer. A child of `window` so it can use the window's state.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use bip39::Mnemonic;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+};
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, PostMessageW, SetWindowTextW};
+use zeroize::{Zeroize, Zeroizing};
+
+use super::*;
+use crate::hello::{self, HelloError};
+use crate::screens::{Action, Status};
+use crate::vault::{self, Error as VaultError, Key32, LOCK_STEPS, RECOVERY_KDF};
+
+thread_local! {
+    static DIR: RefCell<PathBuf> = RefCell::new(vault::default_dir());
+    /// Hello is waiting for the window to come to the foreground.
+    static HELLO_ON_ACTIVATE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn dir() -> PathBuf {
+    DIR.with(|d| d.borrow().clone())
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn info_box(text: &str) {
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Note Master"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+// ---- Background jobs ----
+
+struct HelloFailure {
+    message: String,
+    /// Hello's key is gone or no longer matches, so set it up again after
+    /// the next recovery unlock.
+    broken: bool,
+}
+
+enum Work {
+    Setup {
+        vault: Result<Vault, String>,
+        hello: Result<(), HelloError>,
+    },
+    Hello(Result<Vault, HelloFailure>),
+    Recovery(Result<Vault, VaultError>),
+    Reenroll(Result<(Key32, [u8; 32]), HelloError>),
+}
+
+static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
+
+/// Runs `job` on its own thread and hands the result back through
+/// WM_WORK_DONE. Argon2 takes about a second, and Windows Hello blocks
+/// until the person answers its prompt.
+fn spawn(job: impl FnOnce() -> Work + Send + 'static) {
+    let hwnd = main_hwnd().0 as usize;
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let result = job();
+        WORK.lock().expect("no thread panics while holding this lock").push(result);
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd as _)), WM_WORK_DONE, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+fn set_busy(busy: bool, status: Status) {
+    with_app(|app| {
+        if let Some(screen) = &mut app.screen {
+            screen.set_busy(busy, status);
+        }
+    });
+    invalidate();
+}
+
+fn fail(status: Status) {
+    set_busy(false, status);
+}
+
+pub(super) fn on_work_done() {
+    let jobs = std::mem::take(&mut *WORK.lock().expect("no thread panics while holding this lock"));
+    for job in jobs {
+        match job {
+            Work::Setup { vault: Ok(mut v), hello } => {
+                // Settings picked from the tray during setup apply now.
+                if let Some(settings) = with_app(|app| app.settings.clone()) {
+                    v.header.settings = settings;
+                    let _ = v.write_header();
+                }
+                unlock(v);
+                if let Err(e) = hello {
+                    info_box(&format!(
+                        "Your notes are encrypted and ready.\n\n{e}\n\nUntil Windows Hello is set up, unlock with your recovery key."
+                    ));
+                }
+            }
+            Work::Setup { vault: Err(e), .. } => fail(Status::error(format!("The vault couldn't be created: {e}"))),
+            Work::Hello(Ok(v)) => unlock(v),
+            Work::Hello(Err(f)) => {
+                with_app(|app| {
+                    if let Some(Screen::Locked { hello_broken, .. }) = &mut app.screen {
+                        *hello_broken |= f.broken;
+                    }
+                });
+                fail(Status::error(f.message));
+            }
+            Work::Recovery(Ok(mut v)) => {
+                v.header.failures = Default::default();
+                let _ = v.write_header();
+                let broken = with_app(|app| matches!(app.screen, Some(Screen::Locked { hello_broken: true, .. })))
+                    .unwrap_or(false);
+                let reenroll = broken || v.header.hello_challenge().is_none();
+                unlock(v);
+                if reenroll {
+                    let owner = prompt_owner();
+                    spawn(move || Work::Reenroll(hello::enroll(owner)));
+                }
+            }
+            Work::Recovery(Err(VaultError::WrongKey)) => wrong_recovery_key(),
+            Work::Recovery(Err(e)) => fail(Status::error(e.to_string())),
+            Work::Reenroll(Ok((key, challenge))) => {
+                if let Some(Some(Err(e))) = with_app(|app| app.vault.as_mut().map(|v| v.set_hello(&key, &challenge))) {
+                    info_box(&format!("Windows Hello couldn't be saved for next time: {e}"));
+                }
+            }
+            Work::Reenroll(Err(HelloError::Unsupported)) => {}
+            Work::Reenroll(Err(e)) => {
+                info_box(&format!("Windows Hello couldn't be set up again. {e}\n\nYou can keep using your recovery key."))
+            }
+        }
+    }
+}
+
+// ---- Starting up ----
+
+fn setup_screen() -> Screen {
+    let entropy = Zeroizing::new(vault::random::<32>());
+    let mnemonic = Mnemonic::from_entropy(entropy.as_ref()).expect("32 bytes is a valid BIP-39 entropy length");
+    Screen::Setup {
+        words: Zeroizing::new(mnemonic.words().map(String::from).collect()),
+        entropy,
+        confirmed: false,
+        busy: false,
+        status: Status::default(),
+    }
+}
+
+fn locked_screen(hello: bool, status: Status) -> Screen {
+    Screen::Locked {
+        // Without Hello the recovery key is the only way in, so show its field.
+        recovery: !hello,
+        busy: false,
+        status,
+        hello,
+        hello_broken: false,
+    }
+}
+
+/// Picks the first screen: setup on first run, the lock screen after that.
+pub fn start(hidden: bool) {
+    let dir = dir();
+    let screen = if vault::exists(&dir) {
+        match vault::read_header(&dir) {
+            Ok(header) => {
+                with_app(|app| app.settings = header.settings.clone());
+                locked_screen(header.hello_challenge().is_some(), Status::default())
+            }
+            Err(e) => locked_screen(false, Status::error(format!("Note Master can't read its vault: {e}."))),
+        }
+    } else {
+        setup_screen()
+    };
+    let setup = matches!(screen, Screen::Setup { .. });
+    with_app(|app| app.screen = Some(screen));
+    layout(main_hwnd());
+    if setup || !hidden {
+        show(main_hwnd());
+    }
+}
+
+/// Debug builds: use a vault folder other than %APPDATA%\NoteMaster, and keep
+/// the window on top so a background launch stays visible for screenshots.
+#[cfg(debug_assertions)]
+pub fn use_test_vault(path: PathBuf) {
+    DIR.with(|d| *d.borrow_mut() = path);
+    float_on_top();
+}
+
+#[cfg(debug_assertions)]
+fn float_on_top() {
+    unsafe {
+        let _ = SetWindowPos(
+            main_hwnd(),
+            Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Debug builds: a throwaway vault in the temp folder with sample notes,
+/// already unlocked. For checking rendering without touching real notes.
+#[cfg(debug_assertions)]
+pub fn start_sample(samples: &[&str]) {
+    let dir = std::env::temp_dir().join("NoteMaster-sample");
+    let _ = vault::wipe(&dir);
+    DIR.with(|d| *d.borrow_mut() = dir.clone());
+    let fast = vault::KdfParams { m_kib: 64, t: 1, p: 1 };
+    let Ok(mut v) = Vault::create(&dir, &[0u8; 32], fast) else {
+        return;
+    };
+    let ids: Vec<String> = samples.iter().map(|_| vault::new_note_id()).collect();
+    for (id, text) in ids.iter().zip(samples) {
+        let _ = v.save_note(id, &text.replace('\r', "\n"));
+    }
+    let _ = v.save_index(&ids, 0);
+    unlock(v);
+    show(main_hwnd());
+    with_app(|app| {
+        // Park the caret on the first blank line so the top of the note renders.
+        if let Some(blank) = samples[0].find("\r\r")
+            && let Some(ed) = app.tabs.get_mut(0)
+        {
+            ed.select_and_reveal(blank as u32 + 1, blank as u32 + 1);
+            unsafe {
+                // WM_VSCROLL with SB_TOP.
+                SendMessageW(ed.hwnd, 0x0115, Some(WPARAM(6)), Some(LPARAM(0)));
+            }
+        }
+    });
+    float_on_top();
+}
+
+pub(super) fn register(hwnd: HWND) {
+    unsafe {
+        let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        SetTimer(Some(hwnd), TIMER_LOCK, 1000, None);
+    }
+    note_input();
+}
+
+pub(super) fn unregister(hwnd: HWND) {
+    unsafe {
+        let _ = WTSUnRegisterSessionNotification(hwnd);
+    }
+}
+
+/// Showing the lock screen starts Windows Hello right away, as long as Note
+/// Master is the foreground window. Windows opens the prompt behind the
+/// foreground app otherwise, so wait for the window to be activated.
+pub(super) fn on_shown() {
+    let ready = with_app(|app| {
+        matches!(
+            app.screen,
+            Some(Screen::Locked {
+                recovery: false,
+                busy: false,
+                hello: true,
+                hello_broken: false,
+                ..
+            })
+        )
+    })
+    .unwrap_or(false);
+    if !ready {
+        return;
+    }
+    if super::is_foreground() {
+        HELLO_ON_ACTIVATE.with(|h| h.set(false));
+        begin_hello();
+    } else {
+        HELLO_ON_ACTIVATE.with(|h| h.set(true));
+    }
+}
+
+pub(super) fn on_activated() {
+    if HELLO_ON_ACTIVATE.with(|h| h.replace(false)) {
+        on_shown();
+    }
+}
+
+// ---- Unlocking ----
+
+/// The window Hello's prompt belongs to, as a plain number so it can cross threads.
+fn prompt_owner() -> Option<usize> {
+    Some(main_hwnd().0 as usize)
+}
+
+fn begin_hello() {
+    let dir = dir();
+    let owner = prompt_owner();
+    set_busy(true, Status::info("Waiting for Windows Hello…"));
+    spawn(move || Work::Hello(hello_unlock(&dir, owner)));
+}
+
+fn hello_unlock(dir: &std::path::Path, owner: Option<usize>) -> Result<Vault, HelloFailure> {
+    let failure = |message: String, broken: bool| HelloFailure { message, broken };
+    let header = vault::read_header(dir).map_err(|e| failure(e.to_string(), false))?;
+    let challenge = header
+        .hello_challenge()
+        .ok_or_else(|| failure("Windows Hello isn't set up for this vault. Use your recovery key.".into(), true))?;
+    let key = hello::unlock_key(&challenge, owner).map_err(|e| {
+        let broken = matches!(e, HelloError::NotFound);
+        failure(e.to_string(), broken)
+    })?;
+    Vault::open_with_hello(dir, header, &key).map_err(|e| match e {
+        VaultError::WrongKey => failure(
+            "Windows Hello's key no longer matches this vault. Use your recovery key, and Hello will be set up again."
+                .into(),
+            true,
+        ),
+        other => failure(other.to_string(), false),
+    })
+}
+
+fn begin_setup() {
+    let entropy = with_app(|app| match &app.screen {
+        Some(Screen::Setup {
+            entropy,
+            confirmed: true,
+            busy: false,
+            ..
+        }) => Some(Zeroizing::new(**entropy)),
+        _ => None,
+    })
+    .flatten();
+    let Some(entropy) = entropy else {
+        return;
+    };
+    set_busy(true, Status::info("Creating your vault. Windows Hello will ask you to confirm it's you."));
+    let dir = dir();
+    let owner = prompt_owner();
+    spawn(move || {
+        let mut vault = match Vault::create(&dir, &entropy, RECOVERY_KDF) {
+            Ok(v) => v,
+            Err(e) => {
+                return Work::Setup {
+                    vault: Err(e.to_string()),
+                    hello: Ok(()),
+                };
+            }
+        };
+        let hello = hello::enroll(owner).and_then(|(key, challenge)| {
+            vault.set_hello(&key, &challenge).map_err(|e| HelloError::Failed(e.to_string()))
+        });
+        Work::Setup { vault: Ok(vault), hello }
+    });
+}
+
+fn read_edit(edit: HWND) -> Zeroizing<String> {
+    unsafe {
+        let len = GetWindowTextLengthW(edit);
+        let mut buf = Zeroizing::new(vec![0u16; len as usize + 1]);
+        let n = GetWindowTextW(edit, &mut buf);
+        Zeroizing::new(String::from_utf16_lossy(&buf[..n.max(0) as usize]))
+    }
+}
+
+fn clear_recovery_edit() {
+    unsafe {
+        let _ = SetWindowTextW(H.with(|h| h.recovery_edit.get()), w!(""));
+    }
+}
+
+fn submit_recovery() {
+    let typed = read_edit(H.with(|h| h.recovery_edit.get()));
+    let words: Zeroizing<Vec<String>> = Zeroizing::new(typed.split_whitespace().map(str::to_lowercase).collect());
+    if words.len() != 24 {
+        let n = words.len();
+        fail(Status::error(format!(
+            "That's {n} word{}. The recovery key has 24.",
+            if n == 1 { "" } else { "s" }
+        )));
+        return;
+    }
+    let phrase = Zeroizing::new(words.join(" "));
+    let entropy = match Mnemonic::parse_normalized(&phrase) {
+        Ok(m) => {
+            let bytes = Zeroizing::new(m.to_entropy());
+            match <[u8; 32]>::try_from(bytes.as_slice()) {
+                Ok(array) => Zeroizing::new(array),
+                Err(_) => {
+                    fail(Status::error("That doesn't look like a recovery key."));
+                    return;
+                }
+            }
+        }
+        Err(bip39::Error::UnknownWord(i)) => {
+            fail(Status::error(format!("Word {} isn't in the recovery word list. Check its spelling.", i + 1)));
+            return;
+        }
+        Err(bip39::Error::InvalidChecksum) => {
+            fail(Status::error(
+                "Those are all recovery words, but not a valid key. Check for a swapped or mistyped word.",
+            ));
+            return;
+        }
+        Err(_) => {
+            fail(Status::error("That doesn't look like a recovery key."));
+            return;
+        }
+    };
+
+    let dir = dir();
+    let header = match vault::read_header(&dir) {
+        Ok(h) => h,
+        Err(e) => {
+            fail(Status::error(format!("Note Master can't read its vault: {e}.")));
+            return;
+        }
+    };
+    let now = now_secs();
+    if header.failures.until > now {
+        fail(Status::error(format!(
+            "Too many wrong keys. Try again in {} seconds.",
+            header.failures.until - now
+        )));
+        return;
+    }
+    set_busy(true, Status::info("Unlocking…"));
+    spawn(move || Work::Recovery(Vault::open_with_recovery(&dir, header, &entropy)));
+}
+
+/// A valid recovery key that isn't this vault's. Delays grow from 1 second
+/// to 5 minutes, and the opt-in wipe runs once the limit is reached.
+fn wrong_recovery_key() {
+    let dir = dir();
+    let Ok(mut header) = vault::read_header(&dir) else {
+        fail(Status::error("That recovery key doesn't open this vault."));
+        return;
+    };
+    header.failures.count += 1;
+    let delay = (1u64 << (header.failures.count - 1).min(9)).min(300);
+    header.failures.until = now_secs() + delay;
+    if let Some(limit) = header.settings.wipe_after
+        && header.failures.count >= limit
+    {
+        let _ = vault::wipe(&dir);
+        with_app(|app| {
+            app.settings = Settings::default();
+            app.screen = Some(setup_screen());
+        });
+        layout(main_hwnd());
+        info_box("That was the last wrong recovery key allowed, so Note Master erased the vault as its settings asked.");
+        return;
+    }
+    let _ = vault::write_header(&dir, &header);
+    fail(Status::error(format!(
+        "That recovery key doesn't open this vault. Wait {delay} second{} before the next try.",
+        if delay == 1 { "" } else { "s" }
+    )));
+}
+
+fn unlock(mut v: Vault) {
+    let hwnd = main_hwnd();
+    let mut loaded = match v.load() {
+        Ok(l) => l,
+        Err(e) => {
+            fail(Status::error(format!("Your notes couldn't be opened: {e}.")));
+            return;
+        }
+    };
+    let mut editors = Vec::new();
+    for (id, text) in &loaded.notes {
+        if let Some(mut ed) = Editor::new(hwnd, id.clone()) {
+            ed.set_text(text);
+            editors.push(ed);
+        }
+    }
+    for (_, text) in &mut loaded.notes {
+        text.zeroize();
+    }
+    let fresh = editors.is_empty();
+    if fresh && let Some(mut ed) = Editor::new(hwnd, vault::new_note_id()) {
+        ed.unsaved = true;
+        editors.push(ed);
+    }
+
+    let settings = v.header.settings.clone();
+    with_app(|app| {
+        app.tabs = editors;
+        app.vault = Some(v);
+        app.screen = None;
+        app.screen_hover = None;
+        app.settings = settings;
+        app.order_dirty = fresh;
+        let target = loaded.active.min(app.tabs.len().saturating_sub(1));
+        // Point `active` at the target first so activate only shows it.
+        app.active = target;
+        activate(app, target);
+    });
+    clear_recovery_edit();
+    note_input();
+    layout(hwnd);
+    restore_focus();
+    if fresh {
+        schedule_save();
+    }
+    if !loaded.warnings.is_empty() {
+        info_box(&loaded.warnings.join("\n\n"));
+    }
+}
+
+// ---- Locking ----
+
+/// Saves, wipes every open note from memory, drops the vault key, and
+/// shows the lock screen.
+pub fn lock() {
+    if with_app(|app| app.vault.is_none()).unwrap_or(true) {
+        return;
+    }
+    save_all();
+    if with_app(|app| app.find_open).unwrap_or(false) {
+        close_find();
+    }
+    let taken = with_app(|app| {
+        let hello = app.vault.as_ref().is_some_and(|v| v.header.hello_challenge().is_some());
+        let vault = app.vault.take();
+        let tabs = std::mem::take(&mut app.tabs);
+        app.active = 0;
+        app.hover = Hit::None;
+        app.press = None;
+        app.screen = Some(locked_screen(hello, Status::default()));
+        (tabs, vault)
+    });
+    let Some((tabs, vault)) = taken else {
+        return;
+    };
+    for ed in tabs {
+        ed.wipe();
+    }
+    // Dropping the vault zeroes its key.
+    drop(vault);
+    layout(main_hwnd());
+    restore_focus();
+}
+
+/// Windows is locking, sleeping, or switching users.
+pub(super) fn lock_for_system_event() {
+    let should = with_app(|app| {
+        let timed = LOCK_STEPS.get(app.settings.lock_after).is_some_and(|s| s.0.is_some());
+        app.vault.is_some() && (timed || app.settings.lock_on_sleep)
+    })
+    .unwrap_or(false);
+    if should {
+        lock();
+    }
+}
+
+pub fn note_input() {
+    let now = unsafe { GetTickCount64() };
+    H.with(|h| h.last_input.set(now));
+}
+
+pub(super) fn check_inactivity() {
+    let idle_ms = unsafe { GetTickCount64() }.saturating_sub(H.with(|h| h.last_input.get()));
+    let due = with_app(|app| {
+        app.vault.is_some()
+            && LOCK_STEPS
+                .get(app.settings.lock_after)
+                .and_then(|s| s.0)
+                .is_some_and(|secs| idle_ms >= secs * 1000)
+    })
+    .unwrap_or(false);
+    if due {
+        lock();
+    }
+}
+
+// ---- Saving ----
+
+pub(super) fn report_save_error(app: &mut App, e: &VaultError) {
+    if app.save_error_shown {
+        return;
+    }
+    app.save_error_shown = true;
+    info_box(&format!("Note Master couldn't save to disk: {e}\n\nYour notes stay open. It will keep trying."));
+}
+
+/// Writes every changed note, then the note list.
+pub fn save_all() {
+    let result = with_app(|app| {
+        let outcome = (|| -> Result<(), VaultError> {
+            let Some(vault) = app.vault.as_mut() else {
+                return Ok(());
+            };
+            let mut wrote = app.order_dirty;
+            for ed in app.tabs.iter_mut().filter(|e| e.unsaved) {
+                let text = ed.text_for_save();
+                vault.save_note(&ed.note_id, &text)?;
+                ed.unsaved = false;
+                wrote = true;
+            }
+            if wrote {
+                let order: Vec<String> = app.tabs.iter().map(|e| e.note_id.clone()).collect();
+                vault.save_index(&order, app.active)?;
+                app.order_dirty = false;
+            }
+            Ok(())
+        })();
+        match outcome {
+            Ok(()) => app.save_error_shown = false,
+            Err(e) => {
+                report_save_error(app, &e);
+                schedule_save();
+            }
+        }
+    });
+    if result.is_none() {
+        // The state was busy. Try again shortly.
+        schedule_save();
+    }
+}
+
+// ---- Settings ----
+
+fn update_settings(change: impl FnOnce(&mut Settings)) {
+    let dir = dir();
+    let result = with_app(|app| {
+        change(&mut app.settings);
+        let settings = app.settings.clone();
+        if let Some(v) = app.vault.as_mut() {
+            v.header.settings = settings;
+            v.write_header()
+        } else if vault::exists(&dir) {
+            vault::read_header(&dir).and_then(|mut h| {
+                h.settings = settings;
+                vault::write_header(&dir, &h)
+            })
+        } else {
+            // First run: the setting goes in when the vault is created.
+            Ok(())
+        }
+    });
+    // A new timer setting counts from now.
+    note_input();
+    if let Some(Err(e)) = result {
+        info_box(&format!("The setting couldn't be saved: {e}"));
+    }
+}
+
+pub(super) fn set_lock_after(step: usize) {
+    update_settings(|s| s.lock_after = step);
+}
+
+pub(super) fn toggle_lock_on_sleep() {
+    update_settings(|s| s.lock_on_sleep = !s.lock_on_sleep);
+}
+
+// ---- The setup and lock screens ----
+
+fn screen_fonts() -> screens::Fonts {
+    H.with(|h| screens::Fonts {
+        title: h.title_font.get(),
+        body: h.field_font.get(),
+    })
+}
+
+fn screen_area(hwnd: HWND) -> RECT {
+    RECT {
+        top: scale(STRIP_H, dpi_of(hwnd)),
+        ..client_rect(hwnd)
+    }
+}
+
+fn screen_layout(hwnd: HWND) -> Option<screens::Layout> {
+    let fonts = screen_fonts();
+    let dpi = dpi_of(hwnd);
+    let area = screen_area(hwnd);
+    unsafe {
+        let hdc = GetDC(Some(hwnd));
+        let layout = with_app(|app| app.screen.as_ref().map(|s| screens::layout(s, hdc, area, dpi, &fonts))).flatten();
+        ReleaseDC(Some(hwnd), hdc);
+        layout
+    }
+}
+
+pub(super) fn paint_screen(hwnd: HWND, hdc: HDC, _rc: RECT, screen: &Screen, hover: Option<Action>) {
+    let fonts = screen_fonts();
+    let dpi = dpi_of(hwnd);
+    let layout = screens::layout(screen, hdc, screen_area(hwnd), dpi, &fonts);
+    screens::paint(hdc, &layout, &fonts, hover, dpi);
+}
+
+/// Moves the recovery field into place, or hides it.
+pub(super) fn place_recovery_edit(hwnd: HWND) {
+    let edit = H.with(|h| h.recovery_edit.get());
+    let field = screen_layout(hwnd).and_then(|l| l.field);
+    unsafe {
+        match field {
+            Some(r) => {
+                let inset = scale(10, dpi_of(hwnd));
+                let _ = MoveWindow(edit, r.left + inset, r.top + inset, r.right - r.left - inset * 2, r.bottom - r.top - inset * 2, true);
+                let _ = ShowWindow(edit, SW_SHOW);
+            }
+            None => {
+                let _ = ShowWindow(edit, SW_HIDE);
+            }
+        }
+    }
+}
+
+fn set_recovery_mode(on: bool) {
+    with_app(|app| {
+        if let Some(Screen::Locked { recovery, status, .. }) = &mut app.screen {
+            *recovery = on;
+            *status = Status::default();
+        }
+    });
+    clear_recovery_edit();
+    layout(main_hwnd());
+    restore_focus();
+}
+
+fn on_action(action: Action) {
+    if with_app(|app| app.screen.as_ref().is_some_and(Screen::busy)).unwrap_or(true) {
+        return;
+    }
+    match action {
+        Action::ToggleConfirm => {
+            with_app(|app| {
+                if let Some(Screen::Setup { confirmed, .. }) = &mut app.screen {
+                    *confirmed = !*confirmed;
+                }
+            });
+        }
+        Action::Continue => begin_setup(),
+        Action::Hello => begin_hello(),
+        Action::ShowRecovery => set_recovery_mode(true),
+        Action::Back => set_recovery_mode(false),
+        Action::SubmitRecovery => submit_recovery(),
+    }
+    invalidate();
+}
+
+pub(super) fn on_screen_mouse_move(hwnd: HWND, x: i32, y: i32) -> bool {
+    let Some(layout) = screen_layout(hwnd) else {
+        return false;
+    };
+    let hit = layout.hit(x, y);
+    if with_app(|app| std::mem::replace(&mut app.screen_hover, hit) != hit) == Some(true) {
+        invalidate();
+    }
+    true
+}
+
+pub(super) fn on_screen_click(hwnd: HWND, x: i32, y: i32) -> bool {
+    let Some(layout) = screen_layout(hwnd) else {
+        return false;
+    };
+    if let Some(action) = layout.hit(x, y) {
+        on_action(action);
+    }
+    true
+}
+
+/// Keys on the screen itself: Enter for the main button, Space for the
+/// checkbox, Esc to hide.
+pub(super) fn on_screen_key(vk: VIRTUAL_KEY) -> bool {
+    let hwnd = main_hwnd();
+    let Some(layout) = screen_layout(hwnd) else {
+        return false;
+    };
+    match vk {
+        VK_RETURN => {
+            if let Some(action) = layout.primary() {
+                on_action(action);
+            }
+        }
+        VK_SPACE => {
+            if with_app(|app| matches!(app.screen, Some(Screen::Setup { .. }))).unwrap_or(false) {
+                on_action(Action::ToggleConfirm);
+            }
+        }
+        VK_ESCAPE => hide(),
+        _ => return false,
+    }
+    true
+}
+
+/// The recovery field: Enter unlocks, Esc goes back to Windows Hello.
+pub(super) unsafe extern "system" fn recovery_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    match msg {
+        WM_KEYDOWN => match VIRTUAL_KEY(wparam.0 as u16) {
+            VK_RETURN => {
+                on_action(Action::SubmitRecovery);
+                return LRESULT(0);
+            }
+            VK_ESCAPE => {
+                let hello = with_app(|app| matches!(app.screen, Some(Screen::Locked { hello: true, .. }))).unwrap_or(false);
+                if hello {
+                    on_action(Action::Back);
+                } else {
+                    hide();
+                }
+                return LRESULT(0);
+            }
+            _ => {}
+        },
+        // Enter and Esc would otherwise insert a line break or beep.
+        WM_CHAR if wparam.0 == 0x0D || wparam.0 == 0x1B || wparam.0 == 0x0A => return LRESULT(0),
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}

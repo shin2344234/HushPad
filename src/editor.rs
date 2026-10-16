@@ -25,6 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BSTR, Interface, PCWSTR, w};
 
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::autoformat::Edit;
 use crate::markdown::{self, Style};
 use crate::window;
@@ -36,6 +38,7 @@ thread_local! {
 }
 
 const CF_UNICODETEXT: usize = 13;
+const EM_EMPTYUNDOBUFFER: u32 = 0x00CD;
 const MAX_CHARS: isize = 16 * 1024 * 1024;
 const MK_CONTROL: usize = 0x0008;
 const FR_DOWN: usize = 1;
@@ -232,10 +235,14 @@ pub struct Editor {
     /// Indexes into `parsed.tables` drawn as grids, which is every table
     /// the caret isn't in.
     rendered: Vec<usize>,
+    /// The vault's id for this note.
+    pub note_id: String,
+    /// True between an edit and the save that writes it to the vault.
+    pub unsaved: bool,
 }
 
 impl Editor {
-    pub fn new(parent: HWND) -> Option<Self> {
+    pub fn new(parent: HWND, note_id: String) -> Option<Self> {
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
             let style = WS_CHILD
@@ -290,6 +297,8 @@ impl Editor {
                 dirty: false,
                 title: "Untitled".into(),
                 rendered: Vec::new(),
+                note_id,
+                unsaved: false,
             };
             editor.format();
             SendMessageW(
@@ -302,10 +311,34 @@ impl Editor {
         }
     }
 
-    pub fn destroy(self) {
+    /// Overwrites the note's text, clears undo history, and destroys the
+    /// control. RichEdit frees its internal buffers without wiping them, so
+    /// this is best effort: it removes the live copies this process can reach.
+    pub fn wipe(mut self) {
         unsafe {
+            let _ = self.doc.Undo(tomSuspend.0);
+            let len = self.read_text().len();
+            if let Ok(range) = self.doc.Range(0, i32::MAX) {
+                let _ = range.SetText(&BSTR::from(" ".repeat(len).as_str()));
+                let _ = range.SetText(&BSTR::new());
+            }
+            SendMessageW(self.hwnd, EM_EMPTYUNDOBUFFER, None, None);
+            self.text.zeroize();
+            self.title.zeroize();
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+
+    /// The note as stored in the vault: `\n` line breaks, and without the
+    /// paragraph mark RichEdit always keeps at the end.
+    pub fn text_for_save(&self) -> Zeroizing<String> {
+        let mut text = self.read_text();
+        if text.last() == Some(&(b'\r' as u16)) {
+            text.pop();
+        }
+        let s = Zeroizing::new(String::from_utf16_lossy(&text).replace('\r', "\n"));
+        text.zeroize();
+        s
     }
 
     /// Replaces a range and sets the selection, as one undoable step.
@@ -320,6 +353,7 @@ impl Editor {
             }
         }
         self.dirty = true;
+        self.unsaved = true;
         self.select(edit.select.0, edit.select.1);
     }
 
@@ -333,16 +367,20 @@ impl Editor {
         }
     }
 
-    /// Replaces the whole note. Used by the debug `--sample` flag.
-    #[cfg(debug_assertions)]
+    /// Loads a note's text, with `\n` or `\r` line breaks, outside the undo
+    /// history so Ctrl+Z can't empty a freshly opened note.
     pub fn set_text(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\r").replace('\n', "\r");
         unsafe {
+            let mask = SendMessageW(self.hwnd, EM_SETEVENTMASK, Some(WPARAM(0)), Some(LPARAM(0)));
+            let _ = self.doc.Undo(tomSuspend.0);
             if let Ok(r) = self.doc.Range(0, i32::MAX) {
-                let _ = r.SetText(&BSTR::from(text));
+                let _ = r.SetText(&BSTR::from(text.as_str()));
             }
+            let _ = self.doc.Undo(tomResume.0);
+            SendMessageW(self.hwnd, EM_SETEVENTMASK, Some(WPARAM(0)), Some(LPARAM(mask.0)));
         }
-        let end = self.read_text().len() as u32;
-        self.select(end, end);
+        self.select(0, 0);
         self.format();
     }
 
@@ -561,7 +599,7 @@ impl Editor {
     }
 
     /// Flips `[ ]` and `[x]` at `pos`, as an undoable edit. Returns true if the text changed.
-    pub fn toggle_task_at(&self, pos: u32) -> bool {
+    pub fn toggle_task_at(&mut self, pos: u32) -> bool {
         match self.parsed.task_at(pos) {
             Some(task) if !self.dirty => self.set_task(task),
             _ => false,
@@ -569,7 +607,7 @@ impl Editor {
     }
 
     /// Flips the first task in the caret's paragraph.
-    pub fn toggle_task_on_caret_line(&self) -> bool {
+    pub fn toggle_task_on_caret_line(&mut self) -> bool {
         if self.dirty {
             return false;
         }
@@ -580,14 +618,21 @@ impl Editor {
         }
     }
 
-    fn set_task(&self, task: markdown::Task) -> bool {
+    fn set_task(&mut self, task: markdown::Task) -> bool {
         let mark = if task.checked { " " } else { "x" };
-        unsafe {
+        let changed = unsafe {
             self.doc
                 .Range(task.open as i32 + 1, task.open as i32 + 2)
                 .and_then(|r| r.SetText(&BSTR::from(mark)))
                 .is_ok()
+        };
+        // The change notification can't reach the window from here, so
+        // record the edit directly.
+        if changed {
+            self.dirty = true;
+            self.unsaved = true;
         }
+        changed
     }
 
     /// Finds `needle` after `from` (or before it when `forward` is false),
@@ -742,4 +787,56 @@ unsafe extern "system" fn edit_proc(
         _ => {}
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::LibraryLoader::LoadLibraryW;
+
+    const EM_CANUNDO: u32 = 0x00C6;
+
+    fn parent() -> HWND {
+        unsafe {
+            LoadLibraryW(w!("Msftedit.dll")).unwrap();
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                None,
+                WINDOW_STYLE(0),
+                0,
+                0,
+                400,
+                300,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        }
+    }
+
+    #[test]
+    fn text_survives_save_and_load_unchanged() {
+        let p = parent();
+        for original in ["", "a", "a\n", "line one\n\n- item\n", "😀 **x**\n| a | b |"] {
+            let mut ed = Editor::new(p, "t".into()).unwrap();
+            ed.set_text(original);
+            let saved = ed.text_for_save();
+            assert_eq!(saved.as_str(), original);
+            ed.set_text(&saved);
+            assert_eq!(ed.text_for_save().as_str(), original);
+            ed.wipe();
+        }
+    }
+
+    #[test]
+    fn loading_a_note_leaves_nothing_to_undo() {
+        let mut ed = Editor::new(parent(), "t".into()).unwrap();
+        ed.set_text("# loaded");
+        let can_undo = unsafe { SendMessageW(ed.hwnd, EM_CANUNDO, None, None) };
+        assert_eq!(can_undo.0, 0);
+        ed.wipe();
+    }
 }
