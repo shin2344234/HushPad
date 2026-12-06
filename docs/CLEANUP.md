@@ -42,3 +42,7 @@ Started one debug sample process (PID 9028) and stopped it by PID, no hushpad pr
 
 ## HP-39 (2026-12-06)
 Started two debug sample processes (PIDs 22832 and 68260), stopped each by PID, no hushpad process left. The first never got past a script compile error. I toggled Hide from screenshots in the sample vault under %TEMP%\Hushpad-sample, which start-up recreates. The installed Hushpad and the real vault were not touched. Scripts and screenshots stay in the session scratchpad.
+## HP-2 (2026-12-06)
+
+The spike is `examples/hp2_spike.rs`, kept in the repo as an example target. The app build (`cargo build --release`, checked) does not compile it, and its extra `windows` features are dev-dependencies only. It starts no window and no app, only its own short-lived process, which exits on its own. Nothing was moved or removed. To archive it later, move the file to `C:\working\_archive
+ote master\HP-2\examples\` and delete the `[dev-dependencies.windows]` block from `Cargo.toml`.
