@@ -1,9 +1,10 @@
 ---
 id: HP-21
 title: 'F31: drag to move and Ctrl+drag to copy inside a note'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:09Z'
+updated_date: '2026-12-06T13:13:54Z'
 labels: []
 milestone: m-0
 dependencies:
