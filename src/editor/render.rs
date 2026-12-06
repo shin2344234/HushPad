@@ -36,6 +36,8 @@ pub const LINK: u8 = 16;
 /// Markdown syntax. It is hidden, or shown dimmed on the caret's line (then DIM replaces it).
 pub const MARKER: u8 = 32;
 pub const DIM: u8 = 64;
+/// Text that keeps its glyphs and offsets but is not drawn: a table's source while its grid shows.
+pub const HIDE: u8 = 128;
 
 /// The faces: regular, bold, italic, bold italic, then the code face.
 const CODE_FACE: usize = 4;
@@ -401,6 +403,11 @@ impl Renderer {
                     brushes.text
                 };
                 let w: f32 = line.advances[a..b].iter().sum();
+                if key & HIDE != 0 {
+                    px += w;
+                    a = b;
+                    continue;
+                }
                 unsafe {
                     target.DrawGlyphRun(vector2(px, baseline), &run, brush, DWRITE_MEASURING_MODE_NATURAL);
                     for (on, at) in [(key & STRIKE != 0, baseline - self.ascent * 0.3), (key & LINK != 0, baseline + 2.0)] {
@@ -549,6 +556,19 @@ b", 100.0).unwrap().len(), 3);
         assert_eq!(shown[0].look, [DIM, 0]);
         let hidden = r.shape_styled(text, &marks, &(5..6)).unwrap();
         assert_eq!((hidden[0].glyphs.len(), hidden[0].starts[0]), (1, 1));
+    }
+
+    #[test]
+    fn hidden_text_keeps_its_glyphs_but_draws_nothing() {
+        assert_eq!(ink_styled("ab", &[HIDE, HIDE], &(0..0)), 0);
+        let one = ink_styled("ab", &[HIDE, 0], &(0..0));
+        assert!(one > 0 && one < ink("ab"));
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let lines = r.shape_styled("ab", &[HIDE, HIDE], &(0..0)).unwrap();
+        assert_eq!((lines[0].glyphs.len(), lines[0].look.clone()), (2, vec![HIDE, HIDE]));
     }
 
     #[test]

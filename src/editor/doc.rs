@@ -13,8 +13,9 @@ use zeroize::Zeroizing;
 use super::buffer::Buffer;
 use super::caret::{Caret, CaretKey, CaretState, caret_x, hit_test};
 use super::inline;
-use super::render::{MARKER, Renderer, ShapedLine};
+use super::render::{HIDE, MARKER, Renderer, ShapedLine};
 use super::scroll::Scroll;
+use super::table::{self, Table};
 use super::undo::{Edit, History, Kind};
 
 /// Joins the UTF-16 units of WM_CHAR into characters. A character outside the
@@ -51,6 +52,8 @@ pub struct Document {
     looks: Vec<u8>,
     /// The caret's line, as byte offsets. Markdown syntax shows dimmed there and hides elsewhere.
     reveal: std::ops::Range<usize>,
+    /// The tables of the last parse. A table draws as a grid, its source hidden, unless the caret is in it.
+    tables: Vec<Table>,
     caret: CaretState,
     scroll: Scroll,
     view_h: f32,
@@ -85,6 +88,7 @@ impl Document {
             rows,
             looks: Vec::new(),
             reveal: 0..1,
+            tables: Vec::new(),
             caret: CaretState::default(),
             scroll: Scroll::default(),
             view_h: 0.0,
@@ -115,6 +119,22 @@ impl Document {
 
     pub fn renderer(&self) -> &Renderer {
         &self.renderer
+    }
+
+    /// The note's tables. Draw the ones whose `grid` is set with `table::draw`.
+    pub fn tables(&self) -> &[Table] {
+        &self.tables
+    }
+
+    /// The top and bottom of each source row of table `i`, in pixels of text above the view's top edge.
+    pub fn table_rows(&self, i: usize) -> Vec<(f32, f32)> {
+        let lh = self.renderer.line_height();
+        let t = &self.tables[i];
+        let tops: Vec<usize> = t.rows.iter().map(|r| self.locate(r.start).row).collect();
+        let after = self.locate(t.end).row + 1;
+        (0..tops.len())
+            .map(|k| (tops[k] as f32 * lh, tops.get(k + 1).copied().unwrap_or(after) as f32 * lh))
+            .collect()
     }
 
     /// Pixels of text above the top of the view.
@@ -188,17 +208,32 @@ impl Document {
     /// The caret, the selection and the offsets stay on the same text.
     fn show_syntax(&mut self) {
         let at = self.offset();
+        let moved = self.sync_tables(at);
         let line = line_span(self.buf.as_str(), at);
-        if line == self.reveal {
+        if line == self.reveal && !moved {
             return;
         }
         self.reveal = line;
-        if self.looks.iter().any(|l| l & MARKER != 0)
-            && let Ok(rows) = self.shape_rows()
-        {
+        let restyle = moved || self.looks.iter().any(|l| l & MARKER != 0);
+        if restyle && let Ok(rows) = self.shape_rows() {
             self.rows = rows;
             self.caret = CaretState::at(self.locate(at));
         }
+    }
+
+    /// Hides each table's source while its grid draws, and shows it while the caret is in the table.
+    /// Returns true when a table changed between the two.
+    fn sync_tables(&mut self, at: usize) -> bool {
+        let mut changed = false;
+        for t in &mut self.tables {
+            let grid = !(t.start <= at && at <= t.end);
+            changed |= grid != t.grid;
+            t.grid = grid;
+            for l in &mut self.looks[t.start.min(t.end)..t.end] {
+                *l = if grid { *l | HIDE } else { *l & !HIDE };
+            }
+        }
+        changed
     }
 
     /// Turns the wheel by `delta` (WM_MOUSEWHEEL units) at `lines` per notch.
@@ -246,8 +281,11 @@ impl Document {
         let text = self.buf.as_str();
         // A CRLF becomes a space and a line feed, so a line break never reads as a blank line.
         let source = crate::secret::replace(text, "\r\n", " \n");
-        self.looks = inline::looks(text, &crate::markdown::parse(&source));
+        let parsed = crate::markdown::parse(&source);
+        self.looks = inline::looks(text, &parsed);
+        self.tables = table::build(&self.renderer, &parsed, &inline::byte_map(text))?;
         self.reveal = line_span(text, caret_at);
+        self.sync_tables(caret_at);
         self.rows = self.shape_rows()?;
         self.caret = CaretState::at(self.locate(caret_at));
         self.anchor = None;
@@ -618,6 +656,7 @@ impl Document {
         self.buf.clear();
         self.rows = vec![ShapedLine::default()];
         self.looks = Vec::new();
+        self.tables = Vec::new();
         self.reveal = 0..1;
         self.caret = CaretState::default();
         self.scroll = Scroll::default();
@@ -1164,6 +1203,40 @@ mod tests {
         assert_eq!(row.glyphs.len(), "# Head".len());
         assert_eq!(row.look[0], BOLD | DIM);
         assert_eq!(row.look[2], BOLD);
+    }
+
+    #[test]
+    fn a_table_draws_as_a_grid_until_the_caret_enters_it() {
+        let mut d = doc(600.0);
+        type_str(&mut d, "top\r\r| a | b |\r|---|---|\r| 1 | 2 |\r\rend");
+        let lh = d.renderer().line_height();
+        // The caret is on the last line: the table is a grid, its source hidden but still shaped.
+        assert_eq!(d.tables().len(), 1);
+        assert!(d.tables()[0].grid);
+        let hidden = |d: &Document, row: usize| d.rows()[row].look.iter().all(|l| l & HIDE != 0);
+        assert!(hidden(&d, 2) && hidden(&d, 3) && hidden(&d, 4));
+        assert!(!hidden(&d, 0) && !hidden(&d, 6));
+        assert_eq!(d.rows()[2].glyphs.len(), "| a | b |".len());
+        // Each source row is one text row tall, and the grid starts under the blank line.
+        let rows = d.table_rows(0);
+        assert_eq!(rows, vec![(2.0 * lh, 3.0 * lh), (3.0 * lh, 4.0 * lh), (4.0 * lh, 5.0 * lh)]);
+        assert_eq!(d.tables()[0].rows[2].cells.len(), 2);
+        // Moving the caret into the table shows its raw source.
+        d.key(CaretKey::Up, 3);
+        assert!(d.tables()[0].grid, "the blank line below is outside");
+        d.key(CaretKey::Up, 3);
+        assert!(!d.tables()[0].grid);
+        assert!(!hidden(&d, 4) && !hidden(&d, 2));
+        // Typing in it keeps the source raw and the grid follows the new text.
+        type_str(&mut d, "9");
+        assert!(!d.tables()[0].grid);
+        assert_eq!(d.text().matches('9').count(), 1);
+        // Leaving it draws the grid again.
+        d.key(CaretKey::Down, 3);
+        d.key(CaretKey::Down, 3);
+        assert!(d.tables()[0].grid && hidden(&d, 3));
+        d.wipe();
+        assert!(d.tables().is_empty());
     }
 
     #[test]
