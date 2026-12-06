@@ -1,0 +1,89 @@
+# Decisions: Hushpad
+
+Short log so nobody (human or agent) re-argues a settled question.
+Newest at the bottom. Never edit an old entry; add a new one that supersedes it.
+D-001 to D-009 were inferred by /adopt from the code and git history on 2026-12-05.
+
+## D-001: Native Rust with Win32, no webview (2026-10-16, commit 8135fba)
+- **Context:** inherited from existing code.
+- **Decision:** One Rust executable using the `windows` crate directly. [code: Cargo.toml] [doc: README.md "no webview"]
+- **Consequences:** Small exe and low memory. Windows only.
+
+## D-002: Windows RichEdit as the editor (2026-10-16, commit 5ba0acb)
+- **Context:** inherited from existing code.
+- **Decision:** One RichEdit control per note, restyled from its markdown after each edit. Markdown parsed with `pulldown-cmark`. [code: src/editor.rs, src/markdown.rs]
+- **Consequences:** RichEdit frees buffers without wiping them, which the README lists as a known limit.
+
+## D-003: Vault crypto (2026-10-16, commit 00cad1f)
+- **Context:** inherited from existing code.
+- **Decision:** Random 256-bit vault key, XChaCha20-Poly1305 per file with the file id as associated data, BIP-39 recovery key stretched with Argon2id at 256 MiB and 3 passes. [code: src/vault.rs] [doc: README.md]
+- **Consequences:** No recovery without the Hello key or the 24 words.
+
+## D-004: Windows Hello through a signed fixed challenge (2026-10-16, commit 00cad1f)
+- **Context:** inherited from existing code.
+- **Decision:** A TPM-backed Hello key signs a fixed challenge, and the SHA-256 of the signature wraps the vault key, the scheme KeePassXC uses. [code: src/hello.rs]
+- **Consequences:** The Hello copy is tied to this PC's TPM and is as strong as the Hello PIN.
+
+## D-005: Images through WIC (2026-10-16, commit 0ec1a36)
+- **Context:** inherited from existing code.
+- **Decision:** Decode and encode images with Windows Imaging Component, store them as encrypted PNG. [code: src/images.rs]
+- **Consequences:** No image crate in the build.
+
+## D-006: Per-note passwords with recovery escrow (2026-10-16, commit 0ec1a36)
+- **Context:** inherited from existing code.
+- **Decision:** A protected note has its own key, sealed by an Argon2id password key and by an X25519 escrow key that only the recovery key opens. [code: src/vault.rs] [doc: README.md]
+- **Consequences:** The 24 words open any note. A short note password is the weak point.
+
+## D-007: Rename from Note Master to Hushpad (2026-10-16, commit 07ab14c)
+- **Context:** inherited from existing code.
+- **Decision:** New name, data folder moved from `%APPDATA%\NoteMaster` on first start. [code: src/vault.rs move_old_dir]
+
+## D-008: Window placement in the registry, per-user Inno Setup installer (2026-10-16, commits 2db85bd and 0749f6c)
+- **Context:** inherited from existing code.
+- **Decision:** Placement saves to `HKCU\Software\Hushpad` so it works while locked. The installer runs without admin into `%LOCALAPPDATA%\Programs`. [code: src/window/placement.rs, installer/hushpad.iss]
+
+## D-009: Release profile tuned for size (2026-10-16)
+- **Context:** inherited from existing code.
+- **Decision:** `opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`, stripped. Dependencies build at opt-level 2 in debug so Argon2 at 256 MiB stays usable. [code: Cargo.toml]
+
+## D-010: Use the project kit workflow (2026-12-05)
+- **Context:** Hushpad was built without a scope doc or task board. Adopted with /adopt in complete mode.
+- **Decision:** SCOPE.md as the fence, Backlog.md for tasks, /grill and /scope-check before building.
+- **Alternatives considered:** ad hoc prompting; Task Master; Beads.
+- **Consequences:** New features go through /idea and a scope change, not straight into code.
+
+## D-011: Claude scripts the manual checks, with a short human list and a results file (2026-12-05)
+- **Context:** `docs/manual-checks.md` needs a person, and none of its checks has a recorded result. v1 ships only after they pass (P0.5).
+- **Decision:** Claude turns the checks into scripts beside `tools/memscan.ps1` and `tools/hotkey-timing.ps1`. Scripts drive a debug build on the debug test vault, which skips Windows Hello, and send it the Windows lock, sleep and sign-in events. Screen-capture hiding is checked through the Windows capture APIs that screen-sharing apps use, not a live Teams or Discord call. Steps that need a real Hello prompt or a real Windows sign-in stay on a short list (about six steps) that Seth runs once on the release build before tagging. Every run, scripted or by hand, writes a dated pass/fail line per check to a results file, and v1 is tagged only when every line for the release build passes. [user: P0.6, P0.7]
+- **Alternatives considered:** counting simulated events as full proof; Seth running the Hello, lock, sleep and sign-in sections in full by hand; no record of results.
+- **Consequences:** The real Hello prompt and the real sign-in path still get one human pass per release. Before writing a UI driver, look for a maintained Windows UI automation tool first.
+
+## D-012: Replace RichEdit with Hushpad's own editor control (2026-12-05)
+- **Context:** After a lock, RichEdit leaves up to 3 copies of typed note text in memory it freed without wiping (R-3). The user wants this fixed before v1 (P0.10).
+- **Decision:** Hushpad replaces RichEdit (`Msftedit.dll`) with a text control it writes itself, whose buffers it owns and overwrites before freeing. [user: P0.11]
+- **Alternatives considered:** restart the process on lock, so Windows zeroes the dead process's pages (about a day); hook `msftedit.dll`'s heap frees to zero them (small, but relies on RichEdit internals); a half-day spike of both.
+- **Consequences:** Weeks of work. Live markdown rendering, formatting shortcuts, list and table editing, find, images, task and link clicks, the clipboard path and IME, undo, selection and accessibility all move onto new code (F6 to F11, F22, F30). The 73 existing tests cover parsing and formatting logic, not the control.
+
+## D-013: GitHub Releases, signed with the mods' Azure Trusted Signing account; Issues plus private security reports (2026-12-05)
+- **Context:** v1 is a free public release (P0.16). An unsigned installer from a new publisher gets a SmartScreen warning.
+- **Decision:** The installer goes on GitHub Releases. `hushpad.exe` and `hushpad-setup-1.0.0.exe` are both signed the way the Crimson Desert mods are: signtool with the Azure Trusted Signing dlib, a `private\signing.json` that holds the endpoint, account and certificate profile and no secrets, the Azure CLI login as the credential, and the Microsoft timestamp server. The pattern to copy is `release-kit`'s `scripts/sign.ps1` in `C:\working\cd mods`, including its warnings: use the signtool that ships beside the dlib, write `signing.json` without a BOM, and sign the exe before the installer is built. Bugs go to GitHub Issues with a template that asks for the crash log and warns against pasting note text. Security flaws go to GitHub's private vulnerability reporting. [user: P0.22]
+- **Alternatives considered:** unsigned with a SmartScreen note in the README; winget; no support.
+- **Consequences:** Signing needs `az login` on this machine. `private\` must stay out of git.
+
+## D-014: Claude security review from Seth's CVP account on the release candidate (2026-12-05)
+- **Context:** Seth wants the app reviewed for security flaws and weak or broken encryption before v1 (P0.24).
+- **Decision:** One review, run by Seth in a Claude session on his CVP account using the Mythos model, against the v1.0.0 release candidate. The report goes to `docs/security/` with the date in its name. Each finding becomes a Backlog task. v1.0.0 is tagged only when every High or Critical finding is fixed or accepted in writing in this file. [user: P0.24, P0.25, P0.26]
+- **Alternatives considered:** review now and again on the candidate; review now only.
+- **Consequences:** Only Seth's other Claude account has CVP access. Sessions on the account this repo is normally worked from must not run the review or write a report in `docs/security/`. They stop and ask Seth to run it from the CVP account, and `CLAUDE.md` says so. [user: P0.27] Findings arrive late, so a serious one pushes the tag back. The review is by Claude, not an independent auditor, so the README still says Hushpad has had no outside review (P0.19). The review runs on the candidate after the cleanup pass and size report (P9.14), so it reads the smaller code.
+
+## D-015: The F31 editor draws with DirectWrite glyph runs through Direct2D (2026-12-05)
+- **Context:** D-012 replaces RichEdit but did not say how the new control draws text. The rest of Hushpad draws with GDI `DrawTextW`. Any Windows text API that takes a string can keep a copy of note text in memory Hushpad cannot wipe, which the F31 memscan criterion would catch. The Win+. emoji panel stays in v1 (P9.1).
+- **Decision:** The editor shapes text itself with `IDWriteTextAnalyzer` and draws only glyph runs through Direct2D, so the renderer receives glyph indices and never the note text. Line wrap, hit testing and caret placement are Hushpad code. [user: P9.8]
+- **Alternatives considered:** `IDWriteTextLayout`, which does wrap and hit testing but keeps its own copy of each line's text; GDI with Uniscribe and `ExtTextOutW` glyph indices, which matches the rest of the app but draws emoji in black and white.
+- **Consequences:** Color emoji work. The `windows` crate needs the DirectWrite and Direct2D features. More editor code (shaping, wrap, hit testing), which adds to R-6. The rest of the UI stays on GDI. Whether `IDWriteTextAnalyzer` itself keeps text after a call is checked by memscan, not assumed.
+
+## D-016: Scope locked for v1 (2026-12-05)
+- **Context:** /scope-check scored every required readiness item green after the /grill gaps, phase 9 and phase 4 passes. Item 24 (scale) stays yellow and is listed in the PRD open questions.
+- **Decision:** v1 is F1 to F33 as listed in SCOPE.md: F1 global show/hide shortcut, F2 single instance, F3 tray icon and menu, F4 window placement and maximize, F5 notes in tabs, F6 markdown that renders as you type, F7 formatting shortcuts, F8 editing rules for lists, tables and links, F9 find in this note, F10 search every open note, F11 images, F12 encrypted vault and autosave, F13 first-run recovery key and Hello setup, F14 Windows Hello unlock, F15 recovery key unlock, F16 locking, F17 note passwords, F18 wrong-key backoff and erase, F19 export, F20 settings page, F21 hide from screen capture, F22 private clipboard, F23 migration from Note Master, F24 installer and uninstaller, F25 debug builds and test scripts, F26 crash log, F27 size and memory targets, F28 drag tabs to reorder, F29 close and new buttons on the tab strip, F30 click a task box and Ctrl+click a link, F31 Hushpad's own editor control, F32 high contrast, F33 library.
+- **Alternatives considered:** none at lock time. Cuts were made during the interview (LATER: screen readers, IME composition, Notepad++ import).
+- **Consequences:** Changes to v1 now go through /scope-check as park, swap or accept, with a change log line and a DECISIONS entry.
