@@ -1,9 +1,11 @@
 ---
 id: HP-43
 title: 'F19: remove what a failed export wrote'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-06T05:26:16Z'
+updated_date: '2026-12-06T05:28:48Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -32,3 +34,18 @@ Files: src/window/export.rs.
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. write() records each image file it creates and whether it made the images folder.
+2. On any error, remove the new image files, the folder if this export made it, and a new .md left half-written.
+3. export_note shows "The note couldn't be exported: <reason>. Nothing was left behind."
+4. Tests: md write fails after images written; image write fails partway into an existing folder.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Files: src/window/export.rs
+<!-- SECTION:NOTES:END -->
