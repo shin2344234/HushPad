@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-06T23:40:34Z'
-updated_date: '2026-12-06T23:42:21Z'
+updated_date: '2026-12-06T23:46:14Z'
 labels:
   - bug
 dependencies: []
@@ -38,6 +38,8 @@ A window placed at exactly its creation size (760x540 at 96 DPI, the default on 
 
 <!-- SECTION:NOTES:BEGIN -->
 Cause: CreateWindowExW sizes the frame with WM_NCCALCSIZE wParam FALSE, which wndproc passes to DefWindowProc, so the caption stays. place() and placement::restore() only send a TRUE one when the size changes, and a fresh install places the window at its creation size. Fix: SetWindowPos with SWP_FRAMECHANGED right after creation (src/window.rs). Measured on the debug sample with saved placements: 760x540 caption 31 px before, 0 after; 800x540 0; no placement 0; maximized client at the monitor top. Screenshot at 760x540 shows no strip. cargo test 239 passed, cargo build --release clean.
+
+2026-12-06: Seth still saw the bar from the Start menu shortcut, because the installed exe was still v1.0.0. Copied the fixed release build (hash 2de9eb32) over %LOCALAPPDATA%\Programs\Hushpad\hushpad.exe after Seth exited Hushpad. The old exe is in C:\working\_archive\note master\HP-96\hushpad-v1.0.0-installed.exe. Opened from the Start menu Hushpad.lnk with the saved placement at 760x540 (1439,594): caption 0 px, against 31 px before. The installed exe is unsigned until a signed 1.0.1 installer is built. The installer needed no change: the Start menu shortcut and the Run entry both point at the one exe, which [Files] overwrites with ignoreversion.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
