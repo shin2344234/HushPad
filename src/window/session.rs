@@ -327,6 +327,10 @@ pub fn start_sample(samples: &[&str]) {
     }
     // Sample notes hold nothing private, and screenshots of them are the point.
     v.header.settings.hide_from_capture = false;
+    // unlock() writes the in-memory settings over the header when they
+    // differ, so they start as the sample's, as they do after read_header.
+    let settings = v.header.settings.clone();
+    with_app(|app| app.settings = settings);
     // NM_SAMPLE_TAB picks which sample opens, for screenshots of the others.
     let active = std::env::var("NM_SAMPLE_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
     let _ = v.save_index(&ids, active);

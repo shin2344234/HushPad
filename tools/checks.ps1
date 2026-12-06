@@ -767,7 +767,7 @@ $checks["passwords"] = {
     Stop-App
 }
 
-# Recovery key delay and erase. The sample has no Hello, so its lock screen takes the
+# Recovery key count and erase without Hello (D-031). The sample has no Hello, so its lock screen takes the
 # recovery key straight away, and the sample's key is the all-zero phrase. A copy of
 # the sample vault stands in for the real one, so a restart keeps the failure count.
 $wrongWords = ((1..23 | ForEach-Object { "zoo" }) + "vote") -join " "   # valid checksum, opens nothing
@@ -804,43 +804,35 @@ $checks["recovery"] = {
     Expect "recovery.erase-setting" ((Vault-Header $sample).settings.wipe_after -eq 5) "erase after 5 wrong keys is saved in the vault settings"
     Copy-Item -LiteralPath $sample -Destination $copy -Recurse
     Start-App 0 $copy
-    $delays = @()
-    foreach ($n in 1..3) {
-        $sent = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        if (-not (Try-Key $wrongWords)) { Expect "recovery.field" $false "no recovery key field on the lock screen"; return }
+    # D-031: without Hello the count is kept in vault.json with no wait, and the third
+    # wrong key erases. The right key is not tried here: on a vault without Hello it
+    # enrolls Hello again, which raises a real Hello prompt. The unit test
+    # right_recovery_key_opens_without_hello covers the reset.
+    $counts = @()
+    $untils = @()
+    foreach ($n in 1..2) {
+        if (-not (Try-Key $wrongWords)) { Expect "recovery.field" $false "no recovery key field on the lock screen"; Stop-App; return }
         Wait-Count $copy $n
         $f = (Vault-Header $copy).failures
-        $delays += ($f.until - $sent)
-        Start-Sleep -Seconds ([Math]::Pow(2, $n - 1) + 1)
+        $counts += $f.count
+        $untils += $f.until
+        Start-Sleep -Milliseconds 500
     }
-    $ok = $delays.Count -eq 3 -and [Math]::Abs($delays[0] - 1) -le 1 -and [Math]::Abs($delays[1] - 2) -le 1 -and [Math]::Abs($delays[2] - 4) -le 1
-    Expect "recovery.waits-1-2-4" $ok ("three wrong recovery keys set waits of {0} seconds" -f ($delays -join ", "))
-    # Exit and start again: the count survives.
+    $ok = ($counts -join ",") -eq "1,2" -and @($untils | Where-Object { $_ -ne 0 }).Count -eq 0
+    Expect "recovery.no-hello-count" $ok ("two wrong recovery keys without Hello set counts {0} and no wait (until {1})" -f ($counts -join ", "), ($untils -join ", "))
+    # Exit and start again: the count is on disk, so it survives.
     Stop-App
     Start-App 0 $copy
-    $sent = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    [void](Try-Key $wrongWords)
-    Wait-Count $copy 4
     $f = (Vault-Header $copy).failures
-    Expect "recovery.restart-8s" ($f.count -eq 4 -and [Math]::Abs(($f.until - $sent) - 8) -le 1) ("after a restart the fourth wrong key sets count {0} and a {1} second wait" -f $f.count, ($f.until - $sent))
-    Start-Sleep -Seconds 9
-    # The right key resets the count.
-    [void](Try-Key $recoveryWords)
-    Start-Sleep -Seconds 4
-    Expect "recovery.right-key-resets" ((Is-Unlocked) -and (Vault-Header $copy).failures.count -eq 0) "the right recovery key unlocks and resets the count to 0"
-    # Lock again and keep entering the wrong key: the fifth since the reset erases.
-    [Hp]::Post($script:hwnd, 0x02B1, 7, 1)
+    Expect "recovery.restart-keeps-count" ($f.count -eq 2) ("after a restart vault.json still holds count {0}" -f $f.count)
+    # The third wrong key erases.
+    [void](Try-Key $wrongWords)
+    $until = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $until -and (Test-Path (Join-Path $copy "vault.json"))) { Start-Sleep -Milliseconds 200 }
     Start-Sleep -Seconds 1
-    $delay = 1
-    foreach ($n in 1..5) {
-        if (-not (Try-Key $wrongWords)) { break }
-        Start-Sleep -Milliseconds 1500
-        if ($n -lt 5) { Start-Sleep -Seconds $delay; $delay *= 2 }
-    }
-    Start-Sleep -Seconds 2
     $notes = @(Get-ChildItem (Join-Path $copy "notes") -ErrorAction SilentlyContinue)
     $json = Test-Path (Join-Path $copy "vault.json")
-    Expect "recovery.erases-on-fifth" ($notes.Count -eq 0 -and -not $json) ("the fifth wrong key since the reset erased the vault (notes left: {0}, vault.json present: {1})" -f $notes.Count, $json)
+    Expect "recovery.erases-on-third" ($notes.Count -eq 0 -and -not $json) ("the third wrong key without Hello erased the vault (notes left: {0}, vault.json present: {1})" -f $notes.Count, $json)
     Stop-App
     $realAfter = if (Test-Path $real) { (Get-ChildItem $real -Recurse -File | ForEach-Object { "{0}|{1}|{2}" -f $_.FullName, $_.Length, $_.LastWriteTimeUtc.Ticks }) -join "`n" } else { "" }
     Expect "recovery.real-vault-untouched" ($realBefore -eq $realAfter) "the real vault folder %APPDATA%\Hushpad is unchanged by the run"

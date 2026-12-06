@@ -1796,3 +1796,31 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 16:11:03 | FAIL | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors 121212)
 - 2026-12-06 16:11:04 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 249,249,249)
 - 2026-12-06 16:11:04 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png
+
+## Run 2026-12-06 16:16, 6836c0b
+- 2026-12-06 16:15:45 | PASS | capture.sample-off | the sample opens with hiding off, affinity 0x0
+- 2026-12-06 16:15:47 | PASS | capture.on | hiding on sets display affinity 0x11 (read 0x11)
+- 2026-12-06 16:15:47 | PASS | capture.grab-hides-window | a screen grab with hiding on no longer shows the settings page, 52% of sampled pixels differ from the grab with hiding off
+- 2026-12-06 16:15:48 | PASS | capture.off-again | hiding off again sets affinity 0x0 (read 0x0)
+- 2026-12-06 16:15:57 | PASS | recovery.erase-setting | erase after 5 wrong keys is saved in the vault settings
+- 2026-12-06 16:16:01 | PASS | recovery.no-hello-count | two wrong recovery keys without Hello set counts 1, 2 and no wait (until 0, 0)
+- 2026-12-06 16:16:04 | PASS | recovery.restart-keeps-count | after a restart vault.json still holds count 2
+- 2026-12-06 16:16:05 | PASS | recovery.erases-on-third | the third wrong key without Hello erased the vault (notes left: 0, vault.json present: False)
+- 2026-12-06 16:16:05 | PASS | recovery.real-vault-untouched | the real vault folder %APPDATA%\Hushpad is unchanged by the run
+- 2026-12-06 16:16:11 | PASS | findpaint.f3-next | the editor shows the new match with no further input (changed share 0.83%)
+- 2026-12-06 16:16:11 | PASS | findpaint.f3-next-again | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 16:16:12 | PASS | findpaint.shift-f3-previous | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 16:16:14 | PASS | findpaint.search-all-hit | opening a Search all hit shows the match with no further input (changed share 0.68%)
+- 2026-12-06 16:16:26 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 16:16:26 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 16:16:26 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 16:16:26 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 16:16:28 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 16:16:29 | PASS | panellook.menu | the right-click menu is dark (pixel 44,44,44)
+- 2026-12-06 16:16:29 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png, C:\Users\seth\AppData\Local\Temp\hp79-panellook-menu.png
+- 2026-12-06 16:16:41 | PASS | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 16:16:41 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 16:16:41 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 16:16:43 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 16:16:44 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 249,249,249)
+- 2026-12-06 16:16:44 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png

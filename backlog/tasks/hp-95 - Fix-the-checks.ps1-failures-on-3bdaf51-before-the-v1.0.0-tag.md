@@ -1,9 +1,10 @@
 ---
 id: HP-95
 title: Fix the checks.ps1 failures on 3bdaf51 before the v1.0.0 tag
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T22:11:34Z'
+updated_date: '2026-12-06T22:14:43Z'
 labels:
   - release
 dependencies: []
@@ -32,3 +33,14 @@ The full tools/checks.ps1 run on 3bdaf51 (debug build, 6 December 2026 16:11, se
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. capture: app bug from HP-80. unlock() writes app.settings over the header when they differ, and start_sample never seeds app.settings, so the sample's hide_from_capture=false became the default true. Seed app.settings from the sample header before unlock, add a unit test.
+2. findpaint/panellook: expected to follow from 1 (grabs of a window excluded from capture show 121212). Rerun after the fix.
+3. recovery: script out of date. The sample has no Hello, so D-031 applies: no waits, count on disk, erase at the third wrong key. Rewrite the check: two wrong keys count 1 and 2 with no wait, restart keeps 2, the third erases. Drop the right-key step, because it re-enrolls Hello and raises a real prompt; right_recovery_key_opens_without_hello covers the reset.
+4. -Only runs of capture, recovery, findpaint, panellook, panellookhc, then one full run.
+
+Files: src/window/session.rs, tools/checks.ps1, docs/check-results.md
+<!-- SECTION:PLAN:END -->
