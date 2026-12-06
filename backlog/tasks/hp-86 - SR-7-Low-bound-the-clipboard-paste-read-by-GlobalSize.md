@@ -1,9 +1,10 @@
 ---
 id: HP-86
 title: 'SR-7 (Low): bound the clipboard paste read by GlobalSize'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:29:06Z'
+updated_date: '2026-12-06T20:02:13Z'
 labels:
   - security
   - sr-low
@@ -34,3 +35,9 @@ The review (SR-7) found read_text in src/clipboard.rs:66 scans CF_UNICODETEXT fo
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Files: src/clipboard.rs. Pull the unit count into a pure fn bounded by GlobalSize/2 and the first zero; read_text uses it. Unit test on an unterminated slice plus a terminated one.
+<!-- SECTION:PLAN:END -->
