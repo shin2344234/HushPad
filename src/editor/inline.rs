@@ -9,11 +9,8 @@
 use super::render::{BOLD, CODE, DIM, ITALIC, LINK, MARKER, STRIKE};
 use crate::markdown::{self, Style};
 
-/// One flag byte per byte of `text`: BOLD, ITALIC, STRIKE, CODE and LINK where
-/// those spans cover it, and MARKER on the `**`, `` ` ``, `[`, `](url)` and
-/// similar syntax around them.
-pub fn looks(text: &str, doc: &markdown::Doc) -> Vec<u8> {
-    // The byte offset of each UTF-16 unit, which is what the parse counts in.
+/// The byte offset of each UTF-16 unit of `text`, and of its end, which is what the parse counts in.
+pub fn byte_map(text: &str) -> Vec<usize> {
     let mut at = Vec::with_capacity(text.len() + 1);
     for (b, c) in text.char_indices() {
         for _ in 0..c.len_utf16() {
@@ -21,6 +18,14 @@ pub fn looks(text: &str, doc: &markdown::Doc) -> Vec<u8> {
         }
     }
     at.push(text.len());
+    at
+}
+
+/// One flag byte per byte of `text`: BOLD, ITALIC, STRIKE, CODE and LINK where
+/// those spans cover it, and MARKER on the `**`, `` ` ``, `[`, `](url)` and
+/// similar syntax around them.
+pub fn looks(text: &str, doc: &markdown::Doc) -> Vec<u8> {
+    let at = byte_map(text);
     let range = |s: &markdown::Span| {
         let end = (s.end as usize).min(at.len() - 1);
         at[(s.start as usize).min(end)]..at[end]

@@ -34,6 +34,7 @@ mod doc;
 mod inline;
 mod render;
 mod scroll;
+mod table;
 mod undo;
 
 use zeroize::{Zeroize, Zeroizing};

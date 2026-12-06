@@ -105,3 +105,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-26 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-27 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The tests draw into in-memory WIC bitmaps. No processes were started and no files were moved.
