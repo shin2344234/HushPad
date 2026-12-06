@@ -85,3 +85,7 @@ Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in t
 ## HP-19 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end, and hold Alt in their own thread key table, which they clear. No processes were started and no files were moved.
+
+## HP-20 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. The new clipboard test uses a per-thread fake clipboard, so the real one was never touched. No processes were started and no files were moved.

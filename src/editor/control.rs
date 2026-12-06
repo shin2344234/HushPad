@@ -13,7 +13,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{SetScrollInfo, ShowScrollBar};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT,
+    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT,
     VK_SHIFT, VK_UP, GetCapture, GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -21,12 +21,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SB_LEFT, SB_LINELEFT, SB_LINERIGHT, SB_PAGELEFT,
     SB_PAGERIGHT, SB_RIGHT, SB_THUMBPOSITION, SB_THUMBTRACK, GWL_STYLE, WM_HSCROLL, WS_HSCROLL,
     GetWindowLongW, HWND_MESSAGE, GetMessageTime, GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_COPY, WM_CUT, WM_PASTE, WM_TIMER, KillTimer, SetTimer,
     RegisterClassExW, SPI_GETWHEELSCROLLLINES, SendMessageW, SystemParametersInfoW, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND, WM_IME_CHAR, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CHILD,
     WS_VISIBLE,
 };
 use windows::core::{PCWSTR, w};
+use zeroize::Zeroizing;
 
 use super::caret::CaretKey;
 use super::doc::Document;
@@ -232,6 +233,84 @@ fn down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
     HELD.with(|h| h.borrow().contains(&vk.0))
 }
 
+/// The timer that empties the clipboard after a copy.
+const TIMER_CLEAR: usize = 1;
+
+#[cfg(not(test))]
+fn clip_put(owner: HWND, text: &str) -> Option<u32> {
+    crate::clipboard::copy_private(owner, text)
+}
+
+#[cfg(not(test))]
+fn clip_get(owner: HWND) -> Option<Zeroizing<String>> {
+    crate::clipboard::read_text(owner)
+}
+
+#[cfg(not(test))]
+fn clip_clear(owner: HWND, sequence: u32) {
+    crate::clipboard::clear_if_unchanged(owner, sequence);
+}
+
+// Tests use a clipboard of their own, so they never touch the real one.
+#[cfg(test)]
+thread_local! {
+    static FAKE_CLIP: std::cell::RefCell<(Option<String>, u32)> = const { std::cell::RefCell::new((None, 0)) };
+}
+
+#[cfg(test)]
+fn clip_put(_: HWND, text: &str) -> Option<u32> {
+    FAKE_CLIP.with(|c| {
+        let mut c = c.borrow_mut();
+        c.0 = Some(text.to_string());
+        c.1 += 1;
+        Some(c.1)
+    })
+}
+
+#[cfg(test)]
+fn clip_get(_: HWND) -> Option<Zeroizing<String>> {
+    FAKE_CLIP.with(|c| c.borrow().0.clone()).map(Zeroizing::new)
+}
+
+#[cfg(test)]
+fn clip_clear(_: HWND, sequence: u32) {
+    FAKE_CLIP.with(|c| {
+        let mut c = c.borrow_mut();
+        if sequence != 0 && c.1 == sequence {
+            c.0 = None;
+        }
+    });
+}
+
+/// Ctrl+C or Ctrl+X: puts the selection on the clipboard as plain text with
+/// CRLF line breaks, kept out of history, and clears it after 30 seconds if
+/// nothing replaced it. With `cut`, the selection is deleted too.
+fn copy(hwnd: HWND, cut: bool) {
+    let Some(d) = doc(hwnd) else { return };
+    let text = d.selected_text();
+    if text.is_empty() {
+        return;
+    }
+    let lf = crate::secret::replace(&text, "\r\n", "\n");
+    let crlf = crate::secret::replace(&lf, "\n", "\r\n");
+    let Some(sequence) = clip_put(hwnd, &crlf) else { return };
+    d.clip_seq = sequence;
+    unsafe { SetTimer(Some(hwnd), TIMER_CLEAR, crate::clipboard::CLEAR_AFTER_MS, None) };
+    if cut {
+        let _ = d.cut_selection();
+    }
+}
+
+/// Ctrl+V or Shift+Insert: pastes the clipboard's plain text at the caret, with
+/// line breaks as bare newlines.
+fn paste(hwnd: HWND) {
+    let Some(d) = doc(hwnd) else { return };
+    let Some(clip) = clip_get(hwnd) else { return };
+    let lf = crate::secret::replace(&clip, "\r\n", "\n");
+    let lf = crate::secret::replace(&lf, "\r", "\n");
+    let _ = d.paste(&lf);
+}
+
 fn caret_key(vk: u16) -> Option<CaretKey> {
     Some(match vk {
         v if v == VK_LEFT.0 => CaretKey::Left,
@@ -270,6 +349,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 let ctrl = down(VK_CONTROL) && !down(VK_MENU);
                 let shift = down(VK_SHIFT);
+                let chord = |c: bool, s: bool| (c && ctrl && !shift) || (s && shift && !ctrl);
+                let letter = |l: u8| vk == u16::from(l);
+                if chord(true, false) && (letter(b'C') || vk == VK_INSERT.0) {
+                    copy(hwnd, false);
+                    return LRESULT(0);
+                }
+                if (chord(true, false) && letter(b'X')) || (chord(false, true) && vk == VK_DELETE.0) {
+                    copy(hwnd, true);
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
+                if (chord(true, false) && letter(b'V')) || (chord(false, true) && vk == VK_INSERT.0) {
+                    paste(hwnd);
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
                 if ctrl && vk == u16::from(b'A') {
                     d.select_all();
                     sync_bar(hwnd);
@@ -303,6 +398,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     return LRESULT(0);
                 }
             }
+        }
+        WM_COPY | WM_CUT => {
+            copy(hwnd, msg == WM_CUT);
+            sync_bar(hwnd);
+            return LRESULT(0);
+        }
+        WM_PASTE => {
+            paste(hwnd);
+            sync_bar(hwnd);
+            return LRESULT(0);
+        }
+        WM_TIMER if wparam.0 == TIMER_CLEAR => {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_CLEAR) };
+            if let Some(d) = doc(hwnd) {
+                clip_clear(hwnd, std::mem::take(&mut d.clip_seq));
+            }
+            return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
             if let Some(d) = doc(hwnd) {
@@ -365,6 +477,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             return unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(ime_flags(lparam.0))) };
         }
         WM_NCDESTROY => {
+            if let Some(d) = doc(hwnd) {
+                clip_clear(hwnd, std::mem::take(&mut d.clip_seq));
+            }
             let p = unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) } as *mut Document;
             if !p.is_null() {
                 // Dropping the document wipes its buffer.
@@ -660,6 +775,46 @@ mod tests {
         set_wrap(hwnd, true);
         assert!(!has_bar(hwnd));
         assert_eq!(d().left(), 0.0);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    fn chord(hwnd: HWND, holds: &[u16], vk: u16) {
+        HELD.with(|h| h.borrow_mut().extend_from_slice(holds));
+        send(hwnd, WM_KEYDOWN, usize::from(vk), 0);
+        HELD.with(|h| h.borrow_mut().clear());
+    }
+
+    #[test]
+    fn copy_cut_and_paste_use_the_private_clipboard() {
+        let hwnd = editor();
+        type_str(hwnd, "one two");
+        send(hwnd, WM_CHAR, 0x0D, 0);
+        type_str(hwnd, "three");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'A'));
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'C'));
+        assert_eq!(FAKE_CLIP.with(|c| c.borrow().0.clone()).as_deref(), Some("one two\r\nthree"));
+        assert_eq!(text(hwnd), "one two\nthree");
+        // Ctrl+X removes the selection and keeps it on the clipboard.
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'X'));
+        assert_eq!(text(hwnd), "");
+        // Ctrl+V and Shift+Insert paste at the caret, CRLF becoming a newline.
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'V'));
+        assert_eq!(text(hwnd), "one two\nthree");
+        chord(hwnd, &[VK_SHIFT.0], VK_INSERT.0);
+        assert_eq!(text(hwnd), "one two\nthreeone two\nthree");
+        // Paste replaces a selection, and text from another app (CR alone) works.
+        FAKE_CLIP.with(|c| c.borrow_mut().0 = Some("x\ry".to_string()));
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'A'));
+        send(hwnd, WM_PASTE, 0, 0);
+        assert_eq!(text(hwnd), "x\ny");
+        // Ctrl+Insert copies, and the clear timer empties an unchanged clipboard.
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'A'));
+        chord(hwnd, &[VK_CONTROL.0], VK_INSERT.0);
+        assert_eq!(FAKE_CLIP.with(|c| c.borrow().0.clone()).as_deref(), Some("x\r\ny"));
+        send(hwnd, WM_TIMER, TIMER_CLEAR, 0);
+        assert_eq!(FAKE_CLIP.with(|c| c.borrow().0.clone()), None);
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
