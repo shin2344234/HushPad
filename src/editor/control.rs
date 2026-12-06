@@ -238,6 +238,30 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     sync_bar(hwnd);
                     return LRESULT(0);
                 }
+                let ctrl = down(VK_CONTROL) && !down(VK_MENU);
+                let shift = down(VK_SHIFT);
+                if ctrl && vk == u16::from(b'A') {
+                    d.select_all();
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
+                if ctrl && (vk == VK_LEFT.0 || vk == VK_RIGHT.0) {
+                    d.word_key(vk == VK_RIGHT.0, shift);
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
+                if let Some(key) = caret_key(vk)
+                    && shift
+                    && !down(VK_CONTROL)
+                    && !down(VK_MENU)
+                {
+                    let mut rc = Default::default();
+                    let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+                    let rows = (rc.bottom - rc.top) as f32 / d.renderer().line_height();
+                    d.select_key(key, rows as usize);
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
                 if let Some(key) = caret_key(vk)
                     && plain
                 {
@@ -336,6 +360,41 @@ mod tests {
         send(hwnd, WM_CHAR, 0x0D, 0);
         type_str(hwnd, "x");
         assert_eq!(text(hwnd), "hel\nx");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn shift_arrows_ctrl_shift_arrows_shift_home_end_and_ctrl_a_select() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{SetKeyboardState, GetKeyboardState};
+        let hwnd = editor();
+        type_str(hwnd, "one two
+three");
+        let sel = |h: HWND| doc(h).unwrap().selection();
+        // GetKeyState reads the thread's key table, which a test can set.
+        let hold = |vk: u16, on: bool| unsafe {
+            let mut t = [0u8; 256];
+            let _ = GetKeyboardState(&mut t);
+            t[usize::from(vk)] = if on { 0x80 } else { 0 };
+            let _ = SetKeyboardState(&t);
+        };
+        hold(VK_SHIFT.0, true);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_LEFT.0), 0);
+        assert_eq!(sel(hwnd), Some(12..13));
+        send(hwnd, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        assert_eq!(sel(hwnd), Some(8..13));
+        send(hwnd, WM_KEYDOWN, usize::from(VK_END.0), 0);
+        assert_eq!(sel(hwnd), None);
+        hold(VK_CONTROL.0, true);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_LEFT.0), 0);
+        assert_eq!(sel(hwnd), Some(8..13));
+        hold(VK_SHIFT.0, false);
+        send(hwnd, WM_KEYDOWN, usize::from(b'A'), 0);
+        assert_eq!(sel(hwnd), Some(0..13));
+        hold(VK_CONTROL.0, false);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_LEFT.0), 0);
+        assert_eq!(sel(hwnd), None);
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

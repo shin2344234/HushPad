@@ -52,6 +52,8 @@ pub struct Document {
     renderer: Renderer,
     width: f32,
     decoder: CharDecoder,
+    /// The fixed end of a selection, as a byte offset. The caret is the other end.
+    anchor: Option<usize>,
     on_change: Box<dyn FnMut()>,
 }
 
@@ -69,6 +71,7 @@ impl Document {
             renderer,
             width,
             decoder: CharDecoder::default(),
+            anchor: None,
             on_change,
         })
     }
@@ -185,6 +188,7 @@ impl Document {
             self.renderer.shape(self.buf.as_str())?
         };
         self.caret = CaretState::at(self.locate(caret_at));
+        self.anchor = None;
         self.reveal();
         Ok(())
     }
@@ -242,7 +246,39 @@ impl Document {
 
     /// Moves the caret. `page_rows` is how many rows fit in the view.
     pub fn key(&mut self, key: CaretKey, page_rows: usize) {
+        self.anchor = None;
         self.caret.press(&self.rows, key, page_rows);
+        self.reveal();
+    }
+
+    /// The selected byte range, if any.
+    pub fn selection(&self) -> Option<std::ops::Range<usize>> {
+        let a = self.anchor?;
+        let c = self.offset();
+        (a != c).then(|| a.min(c)..a.max(c))
+    }
+
+    /// Moves the caret with Shift held: the selection grows from where the caret was.
+    pub fn select_key(&mut self, key: CaretKey, page_rows: usize) {
+        let from = self.anchor.unwrap_or_else(|| self.offset());
+        self.caret.press(&self.rows, key, page_rows);
+        self.anchor = Some(from);
+        self.reveal();
+    }
+
+    /// Ctrl+Left or Ctrl+Right: moves by word. With `extend` (Shift held) it selects.
+    pub fn word_key(&mut self, forward: bool, extend: bool) {
+        let from = self.anchor.filter(|_| extend).unwrap_or_else(|| self.offset());
+        let to = word_edge(self.buf.as_str(), self.offset(), forward);
+        self.caret = CaretState::at(self.locate(to));
+        self.anchor = extend.then_some(from);
+        self.reveal();
+    }
+
+    /// Ctrl+A: selects the whole note.
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.caret = CaretState::at(self.locate(self.buf.as_str().len()));
         self.reveal();
     }
 
@@ -252,6 +288,47 @@ impl Document {
         self.rows = vec![ShapedLine::default()];
         self.caret = CaretState::default();
         self.scroll = Scroll::default();
+    }
+}
+
+#[derive(PartialEq)]
+enum Class {
+    Space,
+    Word,
+    Other,
+}
+
+fn class(c: char) -> Class {
+    if c.is_whitespace() {
+        Class::Space
+    } else if c.is_alphanumeric() || c == '_' {
+        Class::Word
+    } else {
+        Class::Other
+    }
+}
+
+/// The byte offset a word jump from `at` lands on. Forward skips the rest of
+/// the current word, then the spaces after it. Backward skips the spaces
+/// before the caret, then the word.
+fn word_edge(text: &str, at: usize, forward: bool) -> usize {
+    if forward {
+        let mut it = text[at..].char_indices().peekable();
+        let first = it.peek().map(|&(_, c)| class(c));
+        if first.is_none() {
+            return at;
+        }
+        if first != Some(Class::Space) {
+            while it.next_if(|&(_, c)| Some(class(c)) == first).is_some() {}
+        }
+        while it.next_if(|&(_, c)| class(c) == Class::Space).is_some() {}
+        at + it.peek().map_or(text.len() - at, |&(i, _)| i)
+    } else {
+        let mut it = text[..at].char_indices().rev().peekable();
+        while it.next_if(|&(_, c)| class(c) == Class::Space).is_some() {}
+        let kind = it.peek().map(|&(_, c)| class(c));
+        while it.next_if(|&(_, c)| Some(class(c)) == kind).is_some() {}
+        it.peek().map_or(0, |&(i, c)| i + c.len_utf8())
     }
 }
 
@@ -456,5 +533,48 @@ mod tests {
         d.wipe();
         assert_eq!(d.text(), "");
         assert_eq!(d.offset(), 0);
+    }
+
+    #[test]
+    fn word_jumps_skip_a_word_and_its_trailing_spaces() {
+        let t = "one  two.three\nfour";
+        assert_eq!(word_edge(t, 0, true), 5);
+        assert_eq!(word_edge(t, 5, true), 8);
+        assert_eq!(word_edge(t, 8, true), 9);
+        assert_eq!(word_edge(t, 9, true), 15);
+        assert_eq!(word_edge(t, 19, true), 19);
+        assert_eq!(word_edge(t, 19, false), 15);
+        assert_eq!(word_edge(t, 15, false), 9);
+        assert_eq!(word_edge(t, 9, false), 8);
+        assert_eq!(word_edge(t, 5, false), 0);
+        assert_eq!(word_edge(t, 0, false), 0);
+    }
+
+    #[test]
+    fn shift_keys_and_ctrl_a_extend_the_selection() {
+        let mut d = doc(600.0);
+        type_str(&mut d, "alpha beta\ngamma");
+        assert_eq!(d.selection(), None);
+        d.select_key(CaretKey::Left, 5);
+        d.select_key(CaretKey::Left, 5);
+        assert_eq!(d.selection(), Some(14..16));
+        d.select_key(CaretKey::Home, 5);
+        assert_eq!(d.selection(), Some(11..16));
+        d.select_key(CaretKey::End, 5);
+        assert_eq!(d.selection(), None);
+        d.word_key(false, true);
+        assert_eq!(d.selection(), Some(11..16));
+        d.select_key(CaretKey::Up, 5);
+        assert_eq!(d.selection(), Some(0..16));
+        d.key(CaretKey::Right, 5);
+        assert_eq!(d.selection(), None);
+        d.select_all();
+        assert_eq!(d.selection(), Some(0..16));
+        d.word_key(false, false);
+        assert_eq!(d.selection(), None);
+        assert_eq!(d.offset(), 11);
+        d.select_all();
+        type_str(&mut d, "x");
+        assert_eq!(d.selection(), None);
     }
 }
