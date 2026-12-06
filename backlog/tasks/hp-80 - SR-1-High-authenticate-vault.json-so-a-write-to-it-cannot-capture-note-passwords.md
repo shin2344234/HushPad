@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-06T19:28:51Z'
+updated_date: '2026-12-06T19:38:18Z'
 labels:
   - security
   - sr-high
@@ -40,3 +41,9 @@ The v1.0.0 security review (SR-1) showed vault.json is plain JSON that Hushpad t
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Seth chose to seal the recovery failure counter with a key from the Hello copy (D-030), so README line 61 stays. Ask Seth how the recovery screen should behave when Hello is unavailable and the counter cannot be checked.
+<!-- SECTION:NOTES:END -->
