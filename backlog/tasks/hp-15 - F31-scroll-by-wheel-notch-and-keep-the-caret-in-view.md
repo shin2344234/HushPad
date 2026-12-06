@@ -1,9 +1,10 @@
 ---
 id: HP-15
 title: 'F31: scroll by wheel notch and keep the caret in view'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:07Z'
+updated_date: '2026-12-06T06:08:37Z'
 labels: []
 milestone: m-0
 dependencies:
