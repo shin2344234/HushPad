@@ -206,6 +206,64 @@ struct Index {
     version: u64,
     notes: Vec<IndexEntry>,
     active: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shelves: Vec<Shelf>,
+    /// Notes put away in the library. They are never also in `notes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    library: Vec<LibraryRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_shelf: Option<String>,
+}
+
+/// A library note as stored: its listing plus what a tab note's index entry holds.
+#[derive(Serialize, Deserialize)]
+struct LibraryRecord {
+    #[serde(flatten)]
+    entry: LibraryEntry,
+    version: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lock: Option<NoteLock>,
+}
+
+/// A folder in the library. `parent` is None for a shelf at the top.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shelf {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
+/// Where a note sits in the library. `shelf` None means the top.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<String>,
+}
+
+/// A put-away note, as the library panel lists it. `date` is Unix seconds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LibraryEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shelf: Option<String>,
+    pub date: u64,
+}
+
+/// Everything the library part of the index holds, copied to undo a failed write.
+#[derive(Clone)]
+#[allow(dead_code)] // The library panel (HP-47 on) is the first caller.
+struct LibraryState {
+    order: Vec<String>,
+    active: usize,
+    shelves: Vec<Shelf>,
+    library: Vec<LibraryEntry>,
+    last_shelf: Option<String>,
+    was: HashMap<String, Placement>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -216,6 +274,9 @@ struct IndexEntry {
     images: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lock: Option<NoteLock>,
+    /// Name and shelf this note had in the library before it was opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    was: Option<Placement>,
 }
 
 #[derive(Debug)]
@@ -597,6 +658,11 @@ pub struct Vault {
     /// Tab order and active tab as of the last index save.
     order: Vec<String>,
     active: usize,
+    shelves: Vec<Shelf>,
+    library: Vec<LibraryEntry>,
+    last_shelf: Option<String>,
+    /// Library name and shelf of tab notes that came out of the library.
+    was: HashMap<String, Placement>,
 }
 
 impl Vault {
@@ -639,6 +705,10 @@ impl Vault {
             note_keys: HashMap::new(),
             order: Vec::new(),
             active: 0,
+            shelves: Vec::new(),
+            library: Vec::new(),
+            last_shelf: None,
+            was: HashMap::new(),
         })
     }
 
@@ -727,8 +797,25 @@ impl Vault {
         self.locks.clear();
         self.note_keys.clear();
         self.order.clear();
+        self.shelves = index.shelves;
+        self.library.clear();
+        self.last_shelf = index.last_shelf;
+        self.was.clear();
+        // Library notes stay sealed until opened, so only their metadata loads.
+        for record in index.library {
+            let id = record.entry.id.clone();
+            self.versions.insert(id.clone(), record.version);
+            self.images.insert(id.clone(), record.images);
+            if let Some(lock) = record.lock {
+                self.locks.insert(id, lock);
+            }
+            self.library.push(record.entry);
+        }
         for entry in index.notes {
             let id = entry.id;
+            if let Some(was) = entry.was {
+                self.was.insert(id.clone(), was);
+            }
             self.versions.insert(id.clone(), entry.version);
             if let Some(lock) = entry.lock {
                 // Its text stays sealed until someone enters the password.
@@ -824,6 +911,8 @@ impl Vault {
         self.versions.remove(id);
         self.locks.remove(id);
         self.note_keys.remove(id);
+        self.library.retain(|e| e.id != id);
+        self.was.remove(id);
         let mine = self.images.remove(id).unwrap_or_default();
         for image in mine {
             if !self.images.values().any(|ids| ids.contains(&image)) {
@@ -854,12 +943,26 @@ impl Vault {
                 version: self.versions.get(id).copied().unwrap_or(0),
                 images: self.images.get(id).cloned().unwrap_or_default(),
                 lock: self.locks.get(id).cloned(),
+                was: self.was.get(id).cloned(),
+            })
+            .collect();
+        let library = self
+            .library
+            .iter()
+            .map(|entry| LibraryRecord {
+                entry: entry.clone(),
+                version: self.versions.get(&entry.id).copied().unwrap_or(0),
+                images: self.images.get(&entry.id).cloned().unwrap_or_default(),
+                lock: self.locks.get(&entry.id).cloned(),
             })
             .collect();
         let index = Index {
             version,
             notes,
             active: self.active,
+            shelves: self.shelves.clone(),
+            library,
+            last_shelf: self.last_shelf.clone(),
         };
         let json = Zeroizing::new(serde_json::to_vec(&index).expect("the index always serializes"));
         write_sealed(&self.dir.join("index.nm"), &self.key, b"index", &json)?;
@@ -869,6 +972,132 @@ impl Vault {
         write_header(&self.dir, &self.header)
     }
 
+}
+
+// The library panel and dialog (HP-47 on) are the first callers.
+#[allow(dead_code)]
+impl Vault {
+    // ---- Library ----
+
+    pub fn shelves(&self) -> &[Shelf] {
+        &self.shelves
+    }
+
+    pub fn library(&self) -> &[LibraryEntry] {
+        &self.library
+    }
+
+    /// The shelf the last note was put away on. None means the top, or no note yet.
+    pub fn last_shelf(&self) -> Option<&str> {
+        self.last_shelf.as_deref()
+    }
+
+    /// The library name and shelf a tab note had before it came out of the library.
+    pub fn was_in_library(&self, id: &str) -> Option<&Placement> {
+        self.was.get(id)
+    }
+
+    fn library_state(&self) -> LibraryState {
+        LibraryState {
+            order: self.order.clone(),
+            active: self.active,
+            shelves: self.shelves.clone(),
+            library: self.library.clone(),
+            last_shelf: self.last_shelf.clone(),
+            was: self.was.clone(),
+        }
+    }
+
+    /// Writes the index, and puts the library state back if the write fails.
+    fn write_index_or_restore(&mut self, before: LibraryState) -> Result<()> {
+        let result = self.write_index();
+        if result.is_err() {
+            self.order = before.order;
+            self.active = before.active;
+            self.shelves = before.shelves;
+            self.library = before.library;
+            self.last_shelf = before.last_shelf;
+            self.was = before.was;
+        }
+        result
+    }
+
+    /// Adds a shelf inside `parent` (None for the top) and returns its id.
+    /// Shelves nest to any depth.
+    pub fn add_shelf(&mut self, name: &str, parent: Option<&str>) -> Result<String> {
+        if parent.is_some_and(|p| !self.shelves.iter().any(|s| s.id == p)) {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        let before = self.library_state();
+        let id = new_note_id();
+        self.shelves.push(Shelf {
+            id: id.clone(),
+            name: name.to_string(),
+            parent: parent.map(str::to_string),
+        });
+        self.write_index_or_restore(before)?;
+        Ok(id)
+    }
+
+    /// Puts a tab note away on `shelf` and records the new tab order, in one
+    /// index write. The note's file stays where it is. If the write fails,
+    /// nothing changes in memory.
+    pub fn move_to_library(
+        &mut self,
+        id: &str,
+        name: &str,
+        shelf: Option<&str>,
+        date: u64,
+        order: &[String],
+        active: usize,
+    ) -> Result<()> {
+        if order.iter().any(|n| n == id)
+            || self.library.iter().any(|e| e.id == id)
+            || shelf.is_some_and(|s| !self.shelves.iter().any(|x| x.id == s))
+        {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        let before = self.library_state();
+        self.order = order.to_vec();
+        self.active = active;
+        self.was.remove(id);
+        self.library.push(LibraryEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            shelf: shelf.map(str::to_string),
+            date,
+        });
+        self.last_shelf = shelf.map(str::to_string);
+        self.write_index_or_restore(before)
+    }
+
+    /// Takes a note out of the library and records the new tab order, in one
+    /// index write. The note remembers its library name and shelf, so moving it
+    /// back can offer them.
+    pub fn move_from_library(&mut self, id: &str, order: &[String], active: usize) -> Result<()> {
+        let Some(at) = self.library.iter().position(|e| e.id == id) else {
+            return Err(Error::Corrupt("The library".into()));
+        };
+        if !order.iter().any(|n| n == id) {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        let before = self.library_state();
+        let entry = self.library.remove(at);
+        self.was.insert(
+            id.to_string(),
+            Placement {
+                name: entry.name,
+                shelf: entry.shelf,
+            },
+        );
+        self.order = order.to_vec();
+        self.active = active;
+        self.write_index_or_restore(before)
+    }
+
+}
+
+impl Vault {
     // ---- Images ----
 
     /// Encrypts an image for `note_id` and returns its new id.
@@ -1439,6 +1668,125 @@ mod tests {
         header.settings.wrap_long_lines = false;
         write_header(&tmp.0, &header).unwrap();
         assert!(!read_header(&tmp.0).unwrap().settings.wrap_long_lines);
+    }
+
+    fn tab_ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn shelves_nest_and_survive_a_reload() {
+        let tmp = TempDir::new("shelves");
+        let mut v = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let work = v.add_shelf("Work", None).unwrap();
+        let mut parent = work.clone();
+        for depth in 0..6 {
+            parent = v.add_shelf(&format!("level {depth}"), Some(&parent)).unwrap();
+        }
+        assert!(v.add_shelf("orphan", Some("no such shelf")).is_err());
+
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert_eq!(v.shelves().len(), 7);
+        assert_eq!(v.shelves()[0].parent, None);
+        assert_eq!(v.shelves()[6].parent.as_deref(), Some(v.shelves()[5].id.as_str()));
+        assert_eq!(v.shelves()[0].id, work);
+    }
+
+    #[test]
+    fn a_note_moves_into_the_library_and_back() {
+        let tmp = TempDir::new("library-move");
+        let mut v = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        v.save_note("a", "alpha").unwrap();
+        v.save_note("b", "beta").unwrap();
+        v.save_index(&tab_ids(&["a", "b"]), 1).unwrap();
+        let shelf = v.add_shelf("Work", None).unwrap();
+
+        v.move_to_library("a", "Plans", Some(&shelf), 1_700_000_000, &tab_ids(&["b"]), 0).unwrap();
+        assert_eq!(v.last_shelf(), Some(shelf.as_str()));
+        // Never in both places.
+        assert!(v.move_to_library("a", "Again", None, 1, &tab_ids(&["b"]), 0).is_err());
+        assert!(v.move_to_library("b", "Bad", None, 1, &tab_ids(&["a", "b"]), 0).is_err());
+
+        let mut v = reopen(&tmp.0);
+        let loaded = v.load().unwrap();
+        assert_eq!(loaded.notes, vec![("b".to_string(), Some("beta".to_string()))]);
+        assert_eq!(v.library().len(), 1);
+        let entry = &v.library()[0];
+        assert_eq!((entry.id.as_str(), entry.name.as_str()), ("a", "Plans"));
+        assert_eq!(entry.shelf.as_deref(), Some(shelf.as_str()));
+        assert_eq!(entry.date, 1_700_000_000);
+        assert_eq!(v.last_shelf(), Some(shelf.as_str()));
+
+        // Out again: one copy, in the tabs, and its old place remembered.
+        v.move_from_library("a", &tab_ids(&["b", "a"]), 1).unwrap();
+        assert!(v.library().is_empty());
+        let was = v.was_in_library("a").unwrap();
+        assert_eq!((was.name.as_str(), was.shelf.as_deref()), ("Plans", Some(shelf.as_str())));
+        assert!(v.move_from_library("a", &tab_ids(&["b", "a"]), 1).is_err());
+
+        let mut v = reopen(&tmp.0);
+        let loaded = v.load().unwrap();
+        assert_eq!(loaded.notes.len(), 2);
+        assert_eq!(loaded.notes[1], ("a".to_string(), Some("alpha".to_string())));
+        assert!(v.library().is_empty());
+        assert_eq!(v.was_in_library("a").unwrap().name, "Plans");
+        // Putting it away again clears the memory.
+        v.move_to_library("a", "Plans", None, 2, &tab_ids(&["b"]), 0).unwrap();
+        assert!(v.was_in_library("a").is_none());
+        assert_eq!(v.last_shelf(), None);
+    }
+
+    #[test]
+    fn library_notes_keep_their_password_and_images_and_the_index_hides_names() {
+        let tmp = TempDir::new("library-lock");
+        let mut v = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let escrow = v.escrow_public().unwrap();
+        let (key, lock) = sample_note_lock(&escrow, "a", "pw");
+        v.protect_note("a", key, lock, "secret").unwrap();
+        v.save_note("b", "plain").unwrap();
+        v.save_index(&tab_ids(&["a", "b"]), 0).unwrap();
+        let image = v.save_image("b", b"png bytes").unwrap();
+        v.save_note("b", &format!("![x](nm:{image})")).unwrap();
+        v.save_index(&tab_ids(&["a", "b"]), 0).unwrap();
+        v.add_shelf("Visible Shelf Name", None).unwrap();
+        v.move_to_library("a", "Visible Note Name", None, 5, &tab_ids(&["b"]), 0).unwrap();
+        v.move_to_library("b", "Other", None, 6, &[], 0).unwrap();
+
+        let on_disk = fs::read(tmp.0.join("index.nm")).unwrap();
+        assert!(!String::from_utf8_lossy(&on_disk).contains("Visible"));
+
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert!(v.note_lock("a").is_some());
+        assert!(tmp.0.join(format!("images/{image}.nm")).exists(), "a library note's image is not an orphan");
+    }
+
+    #[test]
+    fn a_failed_index_write_changes_nothing() {
+        let tmp = TempDir::new("library-fail");
+        let mut v = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        v.save_note("a", "alpha").unwrap();
+        v.save_index(&tab_ids(&["a"]), 0).unwrap();
+        let shelf = v.add_shelf("Work", None).unwrap();
+        v.move_to_library("a", "Keep", Some(&shelf), 1, &[], 0).unwrap();
+        v.save_note("c", "gamma").unwrap();
+
+        // A folder where the temp file goes makes every index write fail.
+        fs::create_dir(tmp.0.join("index.tmp")).unwrap();
+        assert!(v.add_shelf("Nope", None).is_err());
+        assert!(v.move_to_library("c", "Nope", None, 2, &[], 0).is_err());
+        assert!(v.move_from_library("a", &tab_ids(&["a"]), 0).is_err());
+        assert_eq!(v.shelves().len(), 1);
+        assert_eq!(v.library().len(), 1);
+        assert_eq!(v.last_shelf(), Some(shelf.as_str()));
+        assert!(v.was_in_library("a").is_none());
+
+        fs::remove_dir(tmp.0.join("index.tmp")).unwrap();
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert_eq!(v.library().len(), 1);
+        assert_eq!(v.shelves().len(), 1);
     }
 
     #[test]

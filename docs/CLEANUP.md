@@ -189,3 +189,7 @@ Nothing needed cleaning. No code changed and no process started. A search of src
 ## HP-56 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. No process started and no file moved. The app was not run, so a live theme switch is untested by hand; it is listed in `docs/manual-checks.md`.
+
+## HP-46 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The tests use temp folders that each test removes. No processes were started and no files were moved.
