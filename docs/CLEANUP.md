@@ -293,3 +293,6 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - Debug Hushpad windows started by `tools\checks.ps1` were stopped by the script, by PID. No hushpad process is left. The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
 - Alt was found held down after the `shortcut` check, which broke every later keyboard check. The script now releases it, and I released it by hand once with a key-up event. Nothing was moved or deleted.
 - No emulator, port or archive was used.
+
+## HP-91 (2026-12-06)
+- Nothing needed cleaning. Only unit tests and a release build ran, with temp vaults the tests remove. No app was started, and no port, emulator or archive was used.
