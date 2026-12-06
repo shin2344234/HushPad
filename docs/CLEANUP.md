@@ -287,3 +287,9 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 
 ## HP-60 (2026-12-06)
 - Nothing needed cleaning. The release exe was started from `target/release` against a scratch `APPDATA` folder (`%TEMP%\hp60-appdata`, left in place, holds an empty first-run vault) and stopped by its PID. No hushpad process is left. No emulator, port or archive was used.
+
+## HP-61 (2026-12-06)
+- Built `installer\Output\hushpad-setup-1.0.0.exe` (unsigned, git-ignored) with `tools\build-installer.ps1`. It is a build output the signing and release steps will replace, so it stays. The older `hushpad-setup-0.1.0.exe` in the same folder was already there and is untouched.
+- Debug Hushpad windows started by `tools\checks.ps1` were stopped by the script, by PID. No hushpad process is left. The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
+- Alt was found held down after the `shortcut` check, which broke every later keyboard check. The script now releases it, and I released it by hand once with a key-up event. Nothing was moved or deleted.
+- No emulator, port or archive was used.
