@@ -70,6 +70,19 @@ pub const RECOVERY_KDF: KdfParams = KdfParams {
     p: 1,
 };
 
+/// The recovery KDF settings a vault.json may carry: the ones Hushpad writes,
+/// and the cheap ones debug builds and tests write. Anything else would reach
+/// Argon2 unchecked: zero panics it, huge values run it for days.
+fn recovery_kdf(m_kib: u32, t: u32, p: u32) -> Result<KdfParams> {
+    let kdf = KdfParams { m_kib, t, p };
+    let cheap = cfg!(any(debug_assertions, test)) && (m_kib, t, p) == (64, 1, 1);
+    if (m_kib, t, p) == (RECOVERY_KDF.m_kib, RECOVERY_KDF.t, RECOVERY_KDF.p) || cheap {
+        Ok(kdf)
+    } else {
+        Err(Error::Corrupt("vault.json".into()))
+    }
+}
+
 /// Note passwords can be short, so they get the same Argon2id cost.
 pub const NOTE_KDF: KdfParams = RECOVERY_KDF;
 
@@ -415,7 +428,8 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
+    // is_ascii_hexdigit also keeps the byte slices below on char boundaries.
+    if !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::Corrupt("vault.json".into()));
     }
     (0..s.len())
@@ -555,11 +569,7 @@ pub fn note_key_from_recovery(header: &Header, lock: &NoteLock, id: &str, entrop
         return Err(Error::NoWrap);
     };
     let escrow = header.escrow.as_ref().ok_or(Error::NoEscrow)?;
-    let kdf = KdfParams {
-        m_kib: *m_kib,
-        t: *t,
-        p: *p,
-    };
+    let kdf = recovery_kdf(*m_kib, *t, *p)?;
     let wrapping = recovery_wrapping_key(entropy, &unhex(salt)?, kdf);
     let secret = open(&wrapping, &unhex(&escrow.nonce)?, b"escrow", &unhex(&escrow.sealed)?).ok_or(Error::WrongKey)?;
     let secret: [u8; 32] = secret.as_slice().try_into().map_err(|_| Error::Corrupt("vault.json".into()))?;
@@ -752,8 +762,11 @@ fn counter_mode(header: &Header, hello_wrapping: Option<&[u8; 32]>) -> Result<Co
     }
 }
 
+/// Longest wait between recovery attempts, in seconds.
+const MAX_WAIT: u64 = 300;
+
 fn backoff(count: u32, now: u64) -> (u64, u64) {
-    let delay = (1u64 << (count - 1).min(9)).min(300);
+    let delay = (1u64 << (count - 1).min(9)).min(MAX_WAIT);
     (delay, now + delay)
 }
 
@@ -774,6 +787,8 @@ pub fn recover(dir: &Path, entropy: &[u8; 32], hello_wrapping: Option<&[u8; 32]>
         Counter::Plain => header.failures.until,
         Counter::NoHello => 0,
     };
+    // A hand-edited deadline must not lock recovery out for good.
+    let until = until.min(now.saturating_add(MAX_WAIT));
     if until > now {
         return Recovery::Wait(until - now);
     }
@@ -945,11 +960,7 @@ impl Vault {
         else {
             return Err(Error::NoWrap);
         };
-        let kdf = KdfParams {
-            m_kib: *m_kib,
-            t: *t,
-            p: *p,
-        };
+        let kdf = recovery_kdf(*m_kib, *t, *p)?;
         let wrapping = recovery_wrapping_key(entropy, &unhex(salt)?, kdf);
         let key = open(&wrapping, &unhex(nonce)?, b"wrap:recovery", &unhex(sealed)?).ok_or(Error::WrongKey)?;
         let mut vault = Self::with_key(dir, header, &key)?;
@@ -2032,6 +2043,68 @@ mod tests {
         let mut value: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         value.as_object_mut().unwrap().remove("authed");
         write_sealed(&path, &vault.key, b"index", &serde_json::to_vec(&value).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn unhex_rejects_anything_but_ascii_hex_digits() {
+        assert_eq!(unhex("0aFf").unwrap(), [0x0a, 0xff]);
+        // Four bytes of two characters each: slicing at byte 2 would panic.
+        assert!(matches!(unhex("\u{e9}\u{e9}"), Err(Error::Corrupt(_))));
+        assert!(matches!(unhex("+1"), Err(Error::Corrupt(_))));
+        assert!(matches!(unhex("zz"), Err(Error::Corrupt(_))));
+        assert!(matches!(unhex("abc"), Err(Error::Corrupt(_))));
+    }
+
+    #[test]
+    fn a_non_ascii_hex_field_is_a_damaged_vault_not_a_panic() {
+        let (tmp, _vault) = vault_with_hello("hostile-hex");
+        edit_header(&tmp.0, |h| {
+            for w in &mut h.wraps {
+                match w {
+                    Wrap::Hello { challenge, .. } => *challenge = "\u{e9}\u{e9}".into(),
+                    Wrap::Recovery { salt, .. } => *salt = "\u{e9}\u{e9}".into(),
+                }
+            }
+        });
+        let header = read_header(&tmp.0).unwrap();
+        assert!(header.hello_challenge().is_none());
+        assert!(matches!(Vault::open_with_recovery(&tmp.0, header, &[1u8; 32]), Err(Error::Corrupt(_))));
+    }
+
+    #[test]
+    fn recovery_kdf_settings_other_than_the_ones_written_are_refused() {
+        let hostile = [(0, 3, 1), (256 * 1024, 3, 0), (256 * 1024, u32::MAX, 1), (u32::MAX, 3, 1), (64, 1, 2)];
+        for (m_kib, t, p) in hostile {
+            let (tmp, _vault) = vault_with_hello("hostile-kdf");
+            edit_header(&tmp.0, |h| {
+                for w in &mut h.wraps {
+                    if let Wrap::Recovery { m_kib: m, t: tt, p: pp, .. } = w {
+                        (*m, *tt, *pp) = (m_kib, t, p);
+                    }
+                }
+            });
+            let header = read_header(&tmp.0).unwrap();
+            let started = std::time::Instant::now();
+            assert!(
+                matches!(Vault::open_with_recovery(&tmp.0, header, &[1u8; 32]), Err(Error::Corrupt(_))),
+                "{m_kib} {t} {p}"
+            );
+            assert!(started.elapsed().as_secs() < 5, "Argon2 ran for {m_kib} {t} {p}");
+        }
+        assert!(recovery_kdf(RECOVERY_KDF.m_kib, RECOVERY_KDF.t, RECOVERY_KDF.p).is_ok());
+    }
+
+    #[test]
+    fn a_failure_deadline_far_in_the_future_is_capped_at_five_minutes() {
+        let (tmp, _vault) = vault_with_hello("hostile-until-sealed");
+        edit_header(&tmp.0, |h| {
+            h.counter = Some(seal_counter(&counter_key(&HELLO), &Failures { count: 1, until: u64::MAX }));
+        });
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 1000), Recovery::Wait(300)));
+
+        let (tmp, vault) = vault_with_hello("hostile-until-plain");
+        make_legacy(&tmp.0, &vault, Failures { count: 1, until: u64::MAX });
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 1000), Recovery::Wait(300)));
     }
 
     #[test]

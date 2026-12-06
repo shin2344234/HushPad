@@ -302,5 +302,8 @@ Nothing set up for testing; docs-only change. No processes started, nothing move
 
 ## HP-85 (2026-12-06)
 Nothing set up for testing. Only Cargo.lock and docs changed; no processes started, nothing moved.
+
 ## HP-90 (2026-12-06)
 - Nothing needed cleaning. The task added unit tests only. No process, port, emulator or archive was used.
+## HP-91 (2026-12-06)
+- Nothing needed cleaning. Only unit tests and a release build ran, with temp vaults the tests remove. No app was started, and no port, emulator or archive was used.
