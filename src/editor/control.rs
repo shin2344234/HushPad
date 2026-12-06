@@ -95,6 +95,12 @@ pub fn create(parent: Option<HWND>, id: u16) -> Option<HWND> {
             .and_then(|r| Document::new(r, text_width(hwnd), hook))
             .ok()?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(doc)) as isize);
+        // Text dragged in from other programs. RegisterDragDrop needs OLE on this thread.
+        if parent.is_some() && windows::Win32::System::Ole::OleInitialize(None).is_ok() {
+            if windows::Win32::System::Ole::RegisterDragDrop(hwnd, &DropTarget::new(hwnd)).is_err() {
+                windows::Win32::System::Ole::OleUninitialize();
+            }
+        }
         Some(hwnd)
     }
 }
@@ -239,8 +245,265 @@ fn point(lparam: isize) -> (i32, i32) {
 /// A mouse point in view pixels from the text area's top-left corner.
 fn mouse_pos(hwnd: HWND, lparam: isize) -> (f32, f32) {
     let (x, y) = point(lparam);
+    view_pos(hwnd, x, y)
+}
+
+/// A client point in view pixels from the text area's top-left corner.
+fn view_pos(hwnd: HWND, x: i32, y: i32) -> (f32, f32) {
     let pad = PAD * unsafe { GetDpiForWindow(hwnd) }.max(96) as i32 / 96;
     ((x - pad) as f32, y as f32)
+}
+
+/// Sent to the parent when dragged text is let go over it. lParam holds the
+/// screen point, packed like a mouse message's. The parent answers with the
+/// editor window of the tab under that point, made the current tab, or 0.
+pub const WM_EDITOR_DROP: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 10;
+
+/// Where dragged text was let go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Spot {
+    /// This editor's own text area.
+    Here,
+    /// Another editor window in this program, at a point in its view, or at
+    /// its caret when the drop was on its tab.
+    Editor(HWND, Option<(f32, f32)>),
+    /// Anywhere else, another program included. Nothing happens.
+    Nowhere,
+}
+
+/// Whether `w` is an editor window made by `create` on this thread, so its
+/// GWLP_USERDATA holds a `Document`.
+fn is_editor(w: HWND) -> bool {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId};
+    let mut name = [0u16; 16];
+    let n = unsafe { GetClassNameW(w, &mut name) } as usize;
+    let ours = unsafe { GetWindowThreadProcessId(w, None) == GetCurrentThreadId() };
+    ours && name[..n] == *unsafe { CLASS.as_wide() }
+}
+
+/// What lies under a client point of `hwnd` at the end of a drag.
+#[cfg(not(test))]
+fn drop_spot(hwnd: HWND, (x, y): (i32, i32)) -> Spot {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{GetParent, WindowFromPoint};
+    let mut at = POINT { x, y };
+    unsafe {
+        let _ = ClientToScreen(hwnd, &mut at);
+    }
+    let under = unsafe { WindowFromPoint(at) };
+    if under == hwnd {
+        let mut rc = Default::default();
+        let inside = unsafe { GetClientRect(hwnd, &mut rc) }.is_ok() && x >= 0 && y >= 0 && x < rc.right && y < rc.bottom;
+        return if inside { Spot::Here } else { Spot::Nowhere };
+    }
+    if is_editor(under) {
+        let mut p = at;
+        unsafe {
+            let _ = ScreenToClient(under, &mut p);
+        }
+        return Spot::Editor(under, Some(view_pos(under, p.x, p.y)));
+    }
+    match unsafe { GetParent(hwnd) } {
+        Ok(parent) if parent == under => {
+            let packed = (at.x as u16 as isize) | ((at.y as u16 as isize) << 16);
+            let tab = HWND(unsafe { SendMessageW(parent, WM_EDITOR_DROP, None, Some(LPARAM(packed))) }.0 as _);
+            if tab != hwnd && is_editor(tab) { Spot::Editor(tab, None) } else { Spot::Nowhere }
+        }
+        _ => Spot::Nowhere,
+    }
+}
+
+// Tests say what lies under the pointer, since their windows are not on screen.
+#[cfg(test)]
+thread_local! {
+    static SPOT: std::cell::Cell<Spot> = const { std::cell::Cell::new(Spot::Here) };
+}
+
+#[cfg(test)]
+fn drop_spot(_: HWND, _: (i32, i32)) -> Spot {
+    SPOT.with(|s| s.get())
+}
+
+/// The button came up during a drag of selected text, at a client point.
+fn end_drag(hwnd: HWND, d: &mut Document, lparam: isize) {
+    let copy = down(VK_CONTROL);
+    match drop_spot(hwnd, point(lparam)) {
+        Spot::Here => {
+            let (x, y) = mouse_pos(hwnd, lparam);
+            let _ = d.drag_drop(x, y, copy);
+        }
+        Spot::Editor(to, at) if to != hwnd => {
+            let Some(target) = doc(to) else { return d.drag_cancel() };
+            let _ = d.drag_out(copy, |text| target.drop_text(at, text));
+            sync_bar(to);
+            unsafe {
+                let _ = SetFocus(Some(to));
+            }
+        }
+        _ => d.drag_cancel(),
+    }
+}
+
+// ---- Drops from other programs (OLE) ----
+//
+// The windows crate implements IDropTarget only with its
+// Win32_System_SystemServices feature, so this target builds its own
+// vtable (D-018). It takes plain text only. Hushpad's own drags never go
+// through OLE, so no other program can receive a note's text.
+
+use std::ffi::c_void;
+use windows::Win32::Foundation::{E_NOINTERFACE, POINTL, S_OK};
+use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
+use windows::Win32::System::Ole::{CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget};
+use windows::core::{GUID, HRESULT, IUnknown, Interface};
+
+#[repr(C)]
+struct DropVtbl {
+    query_interface: unsafe extern "system" fn(*mut DropTarget, *const GUID, *mut *mut c_void) -> HRESULT,
+    add_ref: unsafe extern "system" fn(*mut DropTarget) -> u32,
+    release: unsafe extern "system" fn(*mut DropTarget) -> u32,
+    drag_enter: unsafe extern "system" fn(*mut DropTarget, *mut c_void, u32, POINTL, *mut DROPEFFECT) -> HRESULT,
+    drag_over: unsafe extern "system" fn(*mut DropTarget, u32, POINTL, *mut DROPEFFECT) -> HRESULT,
+    drag_leave: unsafe extern "system" fn(*mut DropTarget) -> HRESULT,
+    drop: unsafe extern "system" fn(*mut DropTarget, *mut c_void, u32, POINTL, *mut DROPEFFECT) -> HRESULT,
+}
+
+#[repr(C)]
+struct DropTarget {
+    vtbl: &'static DropVtbl,
+    refs: std::sync::atomic::AtomicU32,
+    hwnd: HWND,
+    /// The effect for the drag now over the window: copy when it carries text.
+    effect: std::cell::Cell<DROPEFFECT>,
+}
+
+static DROP_VTBL: DropVtbl = DropVtbl {
+    query_interface: dt_query_interface,
+    add_ref: dt_add_ref,
+    release: dt_release,
+    drag_enter: dt_drag_enter,
+    drag_over: dt_drag_over,
+    drag_leave: dt_drag_leave,
+    drop: dt_drop,
+};
+
+impl DropTarget {
+    /// A new target for `hwnd`, holding one reference.
+    fn new(hwnd: HWND) -> IDropTarget {
+        let raw = Box::into_raw(Box::new(DropTarget {
+            vtbl: &DROP_VTBL,
+            refs: std::sync::atomic::AtomicU32::new(1),
+            hwnd,
+            effect: std::cell::Cell::new(DROPEFFECT_NONE),
+        }));
+        unsafe { IDropTarget::from_raw(raw.cast()) }
+    }
+}
+
+unsafe extern "system" fn dt_query_interface(this: *mut DropTarget, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+    unsafe {
+        if *iid == IUnknown::IID || *iid == IDropTarget::IID {
+            dt_add_ref(this);
+            *out = this.cast();
+            S_OK
+        } else {
+            *out = std::ptr::null_mut();
+            E_NOINTERFACE
+        }
+    }
+}
+
+unsafe extern "system" fn dt_add_ref(this: *mut DropTarget) -> u32 {
+    unsafe { (*this).refs.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 }
+}
+
+unsafe extern "system" fn dt_release(this: *mut DropTarget) -> u32 {
+    let left = unsafe { (*this).refs.fetch_sub(1, std::sync::atomic::Ordering::Release) } - 1;
+    if left == 0 {
+        drop(unsafe { Box::from_raw(this) });
+    }
+    left
+}
+
+/// The format asked of a dragged data object: UTF-16 text in global memory.
+fn text_format() -> FORMATETC {
+    FORMATETC {
+        cfFormat: CF_UNICODETEXT.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    }
+}
+
+unsafe extern "system" fn dt_drag_enter(this: *mut DropTarget, data: *mut c_void, _: u32, _: POINTL, effect: *mut DROPEFFECT) -> HRESULT {
+    let has_text = unsafe { IDataObject::from_raw_borrowed(&data) }.is_some_and(|d| unsafe { d.QueryGetData(&text_format()) } == S_OK);
+    let e = if has_text { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+    unsafe {
+        (*this).effect.set(e);
+        *effect = e;
+    }
+    S_OK
+}
+
+unsafe extern "system" fn dt_drag_over(this: *mut DropTarget, _: u32, _: POINTL, effect: *mut DROPEFFECT) -> HRESULT {
+    unsafe { *effect = (*this).effect.get() };
+    S_OK
+}
+
+unsafe extern "system" fn dt_drag_leave(this: *mut DropTarget) -> HRESULT {
+    unsafe { (*this).effect.set(DROPEFFECT_NONE) };
+    S_OK
+}
+
+unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, _: u32, pt: POINTL, effect: *mut DROPEFFECT) -> HRESULT {
+    let hwnd = unsafe { (*this).hwnd };
+    let placed = unsafe { IDataObject::from_raw_borrowed(&data) }
+        .and_then(dropped_text)
+        .is_some_and(|text| drop_at(hwnd, pt, &text));
+    unsafe {
+        (*this).effect.set(DROPEFFECT_NONE);
+        *effect = if placed { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+    }
+    S_OK
+}
+
+/// The plain text a data object carries, with line breaks as bare newlines.
+fn dropped_text(data: &IDataObject) -> Option<Zeroizing<String>> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows::Win32::System::Ole::ReleaseStgMedium;
+    let mut medium = unsafe { data.GetData(&text_format()) }.ok()?;
+    let global: HGLOBAL = unsafe { medium.u.hGlobal };
+    let text = unsafe {
+        let p = GlobalLock(global) as *const u16;
+        if p.is_null() {
+            None
+        } else {
+            let units = std::slice::from_raw_parts(p, GlobalSize(global) / 2);
+            let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+            let text = Zeroizing::new(String::from_utf16_lossy(&units[..end]));
+            let _ = GlobalUnlock(global);
+            Some(text)
+        }
+    };
+    unsafe { ReleaseStgMedium(&mut medium) };
+    let lf = crate::secret::replace(&text?, "\r\n", "\n");
+    Some(crate::secret::replace(&lf, "\r", "\n"))
+}
+
+/// Puts text dropped from another program at a screen point.
+fn drop_at(hwnd: HWND, pt: POINTL, text: &str) -> bool {
+    let Some(d) = doc(hwnd) else { return false };
+    let mut p = windows::Win32::Foundation::POINT { x: pt.x, y: pt.y };
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut p);
+    }
+    let placed = d.drop_text(Some(view_pos(hwnd, p.x, p.y)), text).is_ok();
+    sync_bar(hwnd);
+    placed
 }
 
 #[cfg(not(test))]
@@ -551,9 +814,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             return LRESULT(0);
         }
         WM_LBUTTONUP => {
-            if let Some(d) = doc(hwnd) {
-                let (x, y) = mouse_pos(hwnd, lparam.0);
-                let _ = d.drag_drop(x, y, down(VK_CONTROL));
+            if let Some(d) = doc(hwnd)
+                && d.dragging()
+            {
+                end_drag(hwnd, d, lparam.0);
             }
             sync_bar(hwnd);
             if unsafe { GetCapture() } == hwnd {
@@ -592,6 +856,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             return unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(ime_flags(lparam.0))) };
         }
         WM_NCDESTROY => {
+            // Revoking fails for a window that never registered, which then holds no OLE count.
+            unsafe {
+                if windows::Win32::System::Ole::RevokeDragDrop(hwnd).is_ok() {
+                    windows::Win32::System::Ole::OleUninitialize();
+                }
+            }
             if let Some(d) = doc(hwnd) {
                 clip_clear(hwnd, std::mem::take(&mut d.clip_seq));
             }
@@ -760,6 +1030,178 @@ mod tests {
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
+    }
+
+    /// Selects `from` in `hwnd` and drags it, letting go wherever `SPOT` says.
+    fn drag_to(hwnd: HWND, from: std::ops::Range<usize>, spot: Spot, ctrl: bool) {
+        let pt = |x: i32, y: i32| (x & 0xFFFF) as isize | ((y as isize) << 16);
+        let cx = |col: usize| crate::editor::caret::caret_x(&doc(hwnd).unwrap().rows()[0], col) as i32 + 1;
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + cx(from.start), 4));
+        send(hwnd, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + cx(from.end), 4));
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD + cx(from.end), 4));
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(from.clone()));
+        if ctrl {
+            HELD.with(|h| h.borrow_mut().push(VK_CONTROL.0));
+        }
+        SPOT.with(|s| s.set(spot));
+        // A press away from the last one, so it is not read as a double-click.
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + cx(from.start + 1), 4));
+        send(hwnd, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + 300, 150));
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD + 300, 150));
+        SPOT.with(|s| s.set(Spot::Here));
+        HELD.with(|h| h.borrow_mut().retain(|k| *k != VK_CONTROL.0));
+    }
+
+    #[test]
+    fn text_dragged_onto_another_tab_lands_there() {
+        let (a, b) = (editor(), editor());
+        type_str(a, "one two");
+        type_str(b, "xyz");
+        // Dropped on the other note's text: it lands at the drop point, selected, and leaves this note.
+        let x = crate::editor::caret::caret_x(&doc(b).unwrap().rows()[0], 1) + 1.0;
+        drag_to(a, 0..4, Spot::Editor(b, Some((x, 4.0))), false);
+        assert_eq!(text(a), "two");
+        assert_eq!(text(b), "xone yz");
+        assert_eq!(doc(b).unwrap().selection(), Some(1..5));
+        // Dropped on the other note's tab, with Ctrl held: a copy lands at that note's caret.
+        send(b, WM_KEYDOWN, usize::from(VK_END.0), 0);
+        drag_to(a, 0..3, Spot::Editor(b, None), true);
+        assert_eq!(text(a), "two");
+        assert_eq!(text(b), "xone yztwo");
+        // Each note undoes its own half of a move.
+        HELD.with(|h| h.borrow_mut().push(VK_CONTROL.0));
+        send(a, WM_KEYDOWN, usize::from(b'Z'), 0);
+        HELD.with(|h| h.borrow_mut().retain(|k| *k != VK_CONTROL.0));
+        assert_eq!(text(a), "one two");
+        unsafe {
+            let _ = DestroyWindow(a);
+            let _ = DestroyWindow(b);
+        }
+    }
+
+    #[test]
+    fn text_dropped_outside_hushpad_changes_nothing() {
+        let hwnd = editor();
+        type_str(hwnd, "keep this");
+        drag_to(hwnd, 0..4, Spot::Nowhere, false);
+        assert_eq!(text(hwnd), "keep this");
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(0..4));
+        assert!(!doc(hwnd).unwrap().dragging());
+        drag_to(hwnd, 0..4, Spot::Nowhere, true);
+        assert_eq!(text(hwnd), "keep this");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// A data object that offers `text` as CF_UNICODETEXT, or nothing.
+    #[repr(C)]
+    struct FakeData {
+        vtbl: *const [usize; 12],
+        text: Option<Vec<u16>>,
+    }
+
+    const DV_E_FORMATETC: HRESULT = HRESULT(0x8004_0064_u32 as i32);
+
+    unsafe extern "system" fn fake_ref(_: *mut FakeData) -> u32 {
+        1
+    }
+    unsafe extern "system" fn fake_none(_: *mut FakeData) -> HRESULT {
+        windows::Win32::Foundation::E_NOTIMPL
+    }
+    unsafe extern "system" fn fake_query(this: *mut FakeData, f: *const FORMATETC) -> HRESULT {
+        if unsafe { (*this).text.is_some() && (*f).cfFormat == CF_UNICODETEXT.0 } { S_OK } else { DV_E_FORMATETC }
+    }
+    unsafe extern "system" fn fake_get(
+        this: *mut FakeData,
+        f: *const FORMATETC,
+        out: *mut windows::Win32::System::Com::STGMEDIUM,
+    ) -> HRESULT {
+        use windows::Win32::System::Com::{STGMEDIUM, STGMEDIUM_0};
+        use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+        if unsafe { fake_query(this, f) } != S_OK {
+            return DV_E_FORMATETC;
+        }
+        unsafe {
+            let units = (*this).text.as_ref().unwrap();
+            let global = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2 + 2).unwrap();
+            let p = GlobalLock(global) as *mut u16;
+            std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
+            *p.add(units.len()) = 0;
+            let _ = GlobalUnlock(global);
+            out.write(STGMEDIUM {
+                tymed: TYMED_HGLOBAL.0 as u32,
+                u: STGMEDIUM_0 { hGlobal: global },
+                pUnkForRelease: std::mem::ManuallyDrop::new(None),
+            });
+        }
+        S_OK
+    }
+
+    fn fake_vtbl() -> [usize; 12] {
+        let none = fake_none as *const () as usize; // QueryInterface and every method the target never calls
+        let r = fake_ref as *const () as usize;
+        [none, r, r, fake_get as *const () as usize, none, fake_query as *const () as usize, none, none, none, none, none, none]
+    }
+
+    #[test]
+    fn text_dragged_in_from_another_app_lands_at_the_drop_point() {
+        let hwnd = editor();
+        type_str(hwnd, "abcdef");
+        let vtbl = fake_vtbl();
+        let target = DropTarget::new(hwnd);
+        let this = target.as_raw() as *mut DropTarget;
+        let mut data = FakeData { vtbl: &vtbl, text: Some("1\r\n2".encode_utf16().collect()) };
+        let data_ptr = (&mut data as *mut FakeData).cast::<c_void>();
+        // OLE gives the drop point in screen pixels.
+        let x = crate::editor::caret::caret_x(&doc(hwnd).unwrap().rows()[0], 3) as i32 + 1 + PAD;
+        let mut screen = windows::Win32::Foundation::POINT { x, y: 4 };
+        let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut screen) };
+        let pt = POINTL { x: screen.x, y: screen.y };
+        let mut effect = DROPEFFECT_NONE;
+        unsafe {
+            assert_eq!((DROP_VTBL.drag_enter)(this, data_ptr, 0, pt, &mut effect), S_OK);
+            assert_eq!(effect, DROPEFFECT_COPY);
+            let _ = (DROP_VTBL.drag_over)(this, 0, pt, &mut effect);
+            assert_eq!(effect, DROPEFFECT_COPY);
+            let _ = (DROP_VTBL.drop)(this, data_ptr, 0, pt, &mut effect);
+        }
+        assert_eq!(effect, DROPEFFECT_COPY);
+        assert_eq!(text(hwnd), "abc1\n2def");
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(3..6));
+        // Something that is not text is refused and changes nothing.
+        let mut other = FakeData { vtbl: &vtbl, text: None };
+        let other_ptr = (&mut other as *mut FakeData).cast::<c_void>();
+        unsafe {
+            let _ = (DROP_VTBL.drag_enter)(this, other_ptr, 0, pt, &mut effect);
+            assert_eq!(effect, DROPEFFECT_NONE);
+            let _ = (DROP_VTBL.drop)(this, other_ptr, 0, pt, &mut effect);
+        }
+        assert_eq!(effect, DROPEFFECT_NONE);
+        assert_eq!(text(hwnd), "abc1\n2def");
+        drop(target);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn a_real_editor_registers_for_drops_and_revokes_on_destroy() {
+        use windows::Win32::Foundation::DRAGDROP_E_ALREADYREGISTERED;
+        use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, RegisterDragDrop, RevokeDragDrop};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WS_OVERLAPPED};
+        // OLE needs a single-threaded apartment, so this runs on its own thread.
+        std::thread::spawn(|| unsafe {
+            OleInitialize(None).unwrap();
+            let parent = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), PCWSTR::null(), WS_OVERLAPPED, 0, 0, 100, 100, None, None, None, None).unwrap();
+            let hwnd = create(Some(parent), 7).unwrap();
+            assert_eq!(RegisterDragDrop(hwnd, &DropTarget::new(hwnd)).unwrap_err().code(), DRAGDROP_E_ALREADYREGISTERED);
+            let _ = DestroyWindow(parent);
+            assert!(RevokeDragDrop(hwnd).is_err());
+            OleUninitialize();
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

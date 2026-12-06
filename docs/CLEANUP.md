@@ -145,3 +145,6 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-30 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-22 (2026-12-06)
+Nothing needed cleaning. The task added code and tests only, started no process and left no files outside the repo.

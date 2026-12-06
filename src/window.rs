@@ -932,6 +932,27 @@ fn activate(app: &mut App, index: usize) {
     invalidate();
 }
 
+/// Text dragged out of a note was let go at a screen point (packed in
+/// `lparam`) over the window. Over a tab, that tab becomes current and its
+/// editor takes the text at its caret (F31, HP-22).
+fn drop_tab(hwnd: HWND, lparam: isize) -> Option<HWND> {
+    let mut at = POINT {
+        x: i32::from(lparam as u16 as i16),
+        y: i32::from((lparam >> 16) as u16 as i16),
+    };
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut at);
+    }
+    with_app(|app| match strip_hit(hwnd, app, at.x, at.y) {
+        Hit::Tab(i) | Hit::Close(i) => {
+            activate(app, i);
+            app.tabs.get(i).map(|t| t.hwnd)
+        }
+        _ => None,
+    })
+    .flatten()
+}
+
 /// An editor for a new, empty note, able to show images pasted into it.
 fn new_editor(hwnd: HWND) -> Option<Editor> {
     let id = crate::vault::new_note_id();
@@ -2089,6 +2110,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DEBUG_LOCK => {
             session::lock();
             return LRESULT(0);
+        }
+        editor::control::WM_EDITOR_DROP => {
+            return LRESULT(drop_tab(hwnd, lparam.0).map_or(0, |t| t.0 as isize));
         }
         WM_TRAY => {
             match (lparam.0 & 0xFFFF) as u32 {

@@ -4,6 +4,7 @@ title: 'F31: rerun the F6 to F11, F22 and F30 criteria on the new control'
 status: To Do
 assignee: []
 created_date: '2026-12-06T05:26:13Z'
+updated_date: '2026-12-06T15:05:50Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -32,3 +33,9 @@ Files: tests and checks only.
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+HP-22: once the control is on, also run the F31 drag checks live: drag selected text onto another tab (it lands at that tab's caret and the tab becomes current), let go over another program (nothing happens), and drag text in from another program such as Notepad (it lands at the drop point). Tests cover these through a stubbed pointer lookup and a fake data object only.
+<!-- SECTION:NOTES:END -->

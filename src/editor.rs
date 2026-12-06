@@ -29,7 +29,7 @@ use windows::core::{BSTR, Interface, PCWSTR, w};
 
 mod buffer;
 mod caret;
-mod control;
+pub(crate) mod control;
 mod doc;
 mod image;
 mod inline;

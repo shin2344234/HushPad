@@ -876,6 +876,44 @@ impl Document {
         Ok(())
     }
 
+    /// The button came up outside this text area. Ends the drag with nothing
+    /// changed, and the selection stays.
+    pub fn drag_cancel(&mut self) {
+        self.drag = None;
+    }
+
+    /// The button came up over another note. Ends the drag and hands the
+    /// dragged text to `put`, unless the press never moved. When `put`
+    /// succeeds and `copy` is false, the text leaves this note as one
+    /// undoable step.
+    pub fn drag_out(&mut self, copy: bool, put: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+        let Some((r, true)) = self.drag.take() else { return Ok(()) };
+        let text = Zeroizing::new(self.buf.as_str()[r.clone()].to_owned());
+        put(&text)?;
+        if !copy {
+            let before = self.offset();
+            self.buf.delete(r.clone());
+            self.history.record(Kind::Other, vec![Edit::remove(r.start, &text)], before, r.start);
+            self.changed(r.start)?;
+        }
+        Ok(())
+    }
+
+    /// Puts dropped text at a point in view pixels, or at the caret when
+    /// `at` is None, as one undoable step. The placed text ends up selected.
+    pub fn drop_text(&mut self, at: Option<(f32, f32)>, text: &str) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let before = self.offset();
+        let at = at.map_or(before, |(x, y)| self.hit(x, y));
+        self.buf.insert(at, text);
+        self.history.record(Kind::Other, vec![Edit::insert(at, text)], before, at + text.len());
+        self.changed(at + text.len())?;
+        self.anchor = Some(at);
+        Ok(())
+    }
+
     /// Ctrl+Z: undoes the newest step and puts the caret where it began.
     /// Returns whether there was a step.
     pub fn undo(&mut self) -> Result<bool> {
