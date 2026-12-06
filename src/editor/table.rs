@@ -81,9 +81,33 @@ fn rect(l: f32, t: f32, r: f32, b: f32) -> D2D_RECT_F {
     D2D_RECT_F { left: l, top: t, right: r, bottom: b }
 }
 
+/// The top and bottom of each grid row, from those of the source rows. The
+/// delimiter row takes no height: its row is split at the middle between the
+/// row above and the row below, so they touch there. The grid's total height
+/// is unchanged, and so is every source row's place in the text.
+pub fn layout(table: &Table, rows: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let mut out = rows.to_vec();
+    for (k, row) in table.rows.iter().enumerate().take(rows.len()) {
+        if !row.delimiter {
+            continue;
+        }
+        let (t, b) = rows[k];
+        let mid = if k + 1 < rows.len() { (t + b) / 2.0 } else { b };
+        out[k] = (mid, mid);
+        if k > 0 {
+            out[k - 1].1 = mid;
+        }
+        if k + 1 < rows.len() {
+            out[k + 1].0 = mid;
+        }
+    }
+    out
+}
+
 /// Draws the grid with its left edge at `x`. `rows` holds the top and bottom of
 /// each source row in the same pixels as `x`, from `Document::table_rows`.
 pub fn draw(target: &ID2D1RenderTarget, renderer: &Renderer, x: f32, table: &Table, rows: &[(f32, f32)], b: &GridBrushes) {
+    let rows = &layout(table, rows)[..];
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return };
     let (top, bottom) = (first.0, last.1);
     let right = x + table.width();
@@ -96,10 +120,8 @@ pub fn draw(target: &ID2D1RenderTarget, renderer: &Renderer, x: f32, table: &Tab
         target.FillRectangle(&rect(x, top, right, bottom), b.bg);
         for (i, (row, &(t, bt))) in table.rows.iter().zip(rows).enumerate() {
             if row.delimiter {
-                // A rule through the middle of the row.
-                let mid = (t + bt) / 2.0;
-                target.FillRectangle(&rect(x, mid - 1.0, right, mid + 1.0), b.line);
-                continue;
+                // A rule on the seam between the rows above and below.
+                target.FillRectangle(&rect(x, t - 1.0, right, t + 1.0), b.line);                continue;
             }
             if i == 0 {
                 target.FillRectangle(&rect(x, t, right, bt), b.header);
@@ -206,6 +228,24 @@ mod tests {
             lock.GetDataPointer(&mut size, &mut p).unwrap();
             std::slice::from_raw_parts(p, size as usize).chunks(4).filter(|c| c[0] < 128).count()
         }
+    }
+
+    #[test]
+    fn delimiter_row_takes_no_height_and_neighbours_touch() {
+        let r = renderer();
+        let lh = r.line_height();
+        let t = &tables(&r, SRC)[0];
+        let src = [(0.0, lh), (lh, 2.0 * lh), (2.0 * lh, 3.0 * lh)];
+        let g = layout(t, &src);
+        assert_eq!(g[1].0, g[1].1);
+        assert_eq!(g[0].1, g[1].0);
+        assert_eq!(g[1].1, g[2].0);
+        assert_eq!((g[0].0, g[2].1), (0.0, 3.0 * lh));
+        assert_eq!(g[1].0, 1.5 * lh);
+        // A table with nothing under the delimiter gives its height to the header.
+        let head = &tables(&r, "| a |\n|---|")[0];
+        let g = layout(head, &[(0.0, lh), (lh, 2.0 * lh)]);
+        assert_eq!(g, [(0.0, 2.0 * lh), (2.0 * lh, 2.0 * lh)]);
     }
 
     #[test]
