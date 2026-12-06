@@ -173,3 +173,7 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran. No process sta
 ## HP-72 (2026-12-06)
 
 Nothing needed cleaning. No code changed and no process started. A search of src/ found no open_url, on_editor_click, wants_hand_cursor, paint_overlays or grid.rs left in window.rs; HP-32 removed them. The remaining open_url is in src/editor/control.rs, which HP-31 put there. The EM_SETSEL and EN_CHANGE constants in window.rs serve the plain edit boxes (find, note lock), not the editor.
+
+## HP-56 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. No process started and no file moved. The app was not run, so a live theme switch is untested by hand; it is listed in `docs/manual-checks.md`.

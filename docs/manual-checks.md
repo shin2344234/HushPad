@@ -144,3 +144,9 @@ Once the new editor is on screen (HP-32), check by hand what the scripted tests 
 1. Drag a PNG from Explorer onto the middle of a note's text. The image should appear on its own line at the drop point.
 2. Drag a PNG and a text file together. The PNG should go in, and a warning should say the other file was skipped, without freezing Explorer.
 3. Drag two PNGs together. Both should go in, one after the other.
+
+## High contrast in the editor (F32, HP-56)
+
+1. Turn on a high-contrast theme (Alt+Left Shift+PrintScreen). The editor background, text, links, dim marks and table lines should switch to the theme colors at once, in the visible note and in the other tabs.
+2. Select some text. The selection should be the solid highlight color, with the selected text in the highlight text color.
+3. Switch to a different high-contrast theme, then turn high contrast off. The editor should follow each change without a restart.

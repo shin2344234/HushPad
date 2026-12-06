@@ -486,6 +486,13 @@ fn toggle_maximized(hwnd: HWND) {
     }
 }
 
+unsafe extern "system" fn repaint_child(child: HWND, _: LPARAM) -> windows::core::BOOL {
+    unsafe {
+        let _ = InvalidateRect(Some(child), None, false);
+    }
+    windows::core::BOOL(1)
+}
+
 /// Re-reads the Windows high-contrast setting and the system colors, then
 /// rebuilds what holds a color: the two brushes and the DWM border.
 fn apply_theme(hwnd: HWND) {
@@ -506,6 +513,10 @@ fn apply_theme(hwnd: HWND) {
     }
     unsafe {
         let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+    // Every editor repaints with the new colors, the hidden tabs too.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::EnumChildWindows(Some(hwnd), Some(repaint_child), LPARAM(0));
     }
     // The find bar and the lock-screen fields are child controls.
     let (find, recovery, pw, pw2) = H.with(|h| (h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()));
