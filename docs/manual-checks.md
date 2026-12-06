@@ -8,7 +8,7 @@
 powershell -ExecutionPolicy Bypass -File tools\checks.ps1
 ```
 
-`-Only capture,winlock,clipboard,tasks,library,locktimer,passwords,recovery,wrap,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
+`-Only capture,winlock,clipboard,tasks,library,panel,locktimer,passwords,recovery,wrap,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
 
 Each section below says which of its steps the script covers. The sample vault has no Windows Hello, so the script drives Windows messages and the sample's own screens, and whatever needs real Hello, a sign-in, another app or the installer stays on a human list. The Hello and sign-in part is the next section.
 
@@ -162,3 +162,7 @@ Once the new editor is on screen (HP-32), check by hand what the scripted tests 
 1. Turn on a high-contrast theme (Alt+Left Shift+PrintScreen). The editor background, text, links, dim marks and table lines should switch to the theme colors at once, in the visible note and in the other tabs.
 2. Select some text. The selection should be the solid highlight color, with the selected text in the highlight text color.
 3. Switch to a different high-contrast theme, then turn high contrast off. The editor should follow each change without a restart.
+
+## Library panel (F33, HP-49)
+
+Scripted as `panel`, nothing left by hand. Ctrl+O and the open-book button (just left of the gear) each open and close the panel, and the editor loses and regains the panel's width. An empty library shows the message about the tab's right-click menu. After two notes are put away, the tree shows the shelf with both notes by name. Resting the pointer on a note shows a tooltip with the date it was put away, read through UI Automation. Opening a note from the panel is HP-50, and clearing the panel at lock is HP-54.

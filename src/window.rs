@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_OK, MB_YESNO, MB_YESNOCANCEL, MB_ICONQUESTION, MB_DEFBUTTON1, IDNO, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
+    WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_NOTIFY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
     WM_NCLBUTTONDBLCLK, WM_EXITSIZEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
@@ -57,6 +57,7 @@ use crate::{clipboard, images, tray};
 mod export;
 mod find_all;
 mod library_dialog;
+mod library_panel;
 mod note_lock;
 mod placement;
 mod session;
@@ -365,6 +366,7 @@ pub fn create() -> Option<HWND> {
             H.with(|h| if slot == 0 { h.pw_edit.set(edit) } else { h.pw_confirm.set(edit) });
         }
         note_lock::init_fields();
+        library_panel::create(hwnd, instance);
 
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
@@ -411,6 +413,7 @@ pub fn create() -> Option<HWND> {
 
 const TIP_SETTINGS: usize = 1;
 const TIP_MAXIMIZE: usize = 2;
+const TIP_LIBRARY: usize = 3;
 
 /// Hover text naming each strip button and its shortcut.
 unsafe fn create_tooltips(hwnd: HWND, instance: HINSTANCE) {
@@ -437,7 +440,11 @@ unsafe fn create_tooltips(hwnd: HWND, instance: HINSTANCE) {
             return;
         };
         H.with(|h| h.tooltips.set(tips));
-        for (id, text) in [(TIP_SETTINGS, w!("Settings (Ctrl+,)")), (TIP_MAXIMIZE, w!("Maximize (F11)"))] {
+        for (id, text) in [
+            (TIP_LIBRARY, w!("Library (Ctrl+O)")),
+            (TIP_SETTINGS, w!("Settings (Ctrl+,)")),
+            (TIP_MAXIMIZE, w!("Maximize (F11)")),
+        ] {
             let info = TTTOOLINFOW {
                 cbSize: size_of::<TTTOOLINFOW>() as u32,
                 uFlags: TTF_SUBCLASS,
@@ -459,7 +466,11 @@ fn place_tooltips(hwnd: HWND) {
     }
     let unlocked = with_app(|app| app.screen.is_none()).unwrap_or(false);
     let geo = geometry(hwnd, with_app(|app| app.tabs.len()).unwrap_or(0));
-    for (id, button) in [(TIP_SETTINGS, tabs::SETTINGS_BUTTON), (TIP_MAXIMIZE, tabs::MAXIMIZE_BUTTON)] {
+    for (id, button) in [
+        (TIP_LIBRARY, tabs::LIBRARY_BUTTON),
+        (TIP_SETTINGS, tabs::SETTINGS_BUTTON),
+        (TIP_MAXIMIZE, tabs::MAXIMIZE_BUTTON),
+    ] {
         let info = TTTOOLINFOW {
             cbSize: size_of::<TTTOOLINFOW>() as u32,
             hwnd,
@@ -519,6 +530,7 @@ fn apply_theme(hwnd: HWND) {
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::EnumChildWindows(Some(hwnd), Some(repaint_child), LPARAM(0));
     }
+    library_panel::apply_theme();
     // The find bar and the lock-screen fields are child controls.
     let (find, recovery, pw, pw2) = H.with(|h| (h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()));
     for edit in [find, recovery, pw, pw2] {
@@ -646,6 +658,7 @@ fn update_fonts(hwnd: HWND) {
         for edit in [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()] {
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(field.0 as usize)), Some(LPARAM(1)));
         }
+        library_panel::set_font(ui);
     });
 }
 
@@ -695,12 +708,13 @@ fn layout(hwnd: HWND) {
     let pad = scale(PAD, dpi);
     let top = scale(STRIP_H, dpi);
     let find_open = with_app(|app| app.find_open).unwrap_or(false);
+    let panel = library_panel::reserved(dpi);
     let bottom = rc.bottom - pad - if find_open { scale(BAR_H, dpi) } else { 0 } - save_bar_h(dpi);
 
     with_app(|app| {
         for ed in &app.tabs {
             unsafe {
-                let _ = MoveWindow(ed.hwnd, pad, top, (rc.right - pad * 2).max(0), (bottom - top).max(0), true);
+                let _ = MoveWindow(ed.hwnd, pad, top, (rc.right - pad * 2 - panel).max(0), (bottom - top).max(0), true);
             }
         }
         // Search results and password panels take the editor's place.
@@ -726,6 +740,7 @@ fn layout(hwnd: HWND) {
             true,
         );
     }
+    library_panel::place(hwnd, top, bottom);
     session::place_recovery_edit(hwnd);
     note_lock::place_fields(hwnd);
     place_tooltips(hwnd);
@@ -1147,6 +1162,7 @@ fn move_to_library(index: usize) {
             MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
         }
     }
+    library_panel::refresh();
     layout(hwnd);
 }
 
@@ -1386,6 +1402,8 @@ fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         if let Some(i) = with_app(|app| app.active) {
             close_tab(i);
         }
+    } else if letter(b'O') {
+        library_panel::toggle();
     } else if letter(b'F') && shift {
         find_all::open();
     } else if letter(b'F') {
@@ -1665,6 +1683,7 @@ fn on_left_down(hwnd: HWND, x: i32, y: i32) {
             }
         }
         Hit::Plus => new_tab(),
+        Hit::Button(tabs::LIBRARY_BUTTON) => library_panel::toggle(),
         Hit::Button(tabs::SETTINGS_BUTTON) => {
             if settings::is_open() {
                 settings::close();
@@ -1982,6 +2001,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             apply_theme(hwnd);
+        }
+        WM_NOTIFY if library_panel::on_notify(lparam) => return LRESULT(0),
+        WM_CTLCOLORSTATIC => {
+            if let Some(brush) = library_panel::ctl_color(HDC(wparam.0 as _), HWND(lparam.0 as _)) {
+                return brush;
+            }
         }
         WM_CTLCOLOREDIT
             if H.with(|h| [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()])

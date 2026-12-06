@@ -202,3 +202,61 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 10:18:47 | PASS | close.yes-moves | Yes opens the Move to library dialog
 - 2026-12-06 10:18:48 | PASS | close.library-cancel | Cancel in that dialog leaves the tab (tabs 3)
 - 2026-12-06 10:18:49 | PASS | close.no-deletes | No deletes the note (tabs 2, files 3 to 2)
+
+## Run 2026-12-06 10:23, 9a435ec
+- 2026-12-06 10:23:36 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 10:23:36 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 10:23:37 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 10:23:37 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 10:23:38 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 10:23:46 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 10:23:46 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 10:23:59 | FAIL | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Hushpad', want 2026-12-06)
+
+## Run 2026-12-06 10:26, 9a435ec
+- 2026-12-06 10:26:37 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 10:26:37 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 10:26:38 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 10:26:38 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 10:26:39 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 10:26:47 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 10:26:47 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 10:26:59 | FAIL | panel.tooltip-date | a note's tooltip shows its put-away date (saw '', want 2026-12-06)
+
+## Run 2026-12-06 10:27, 9a435ec
+- 2026-12-06 10:27:11 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 10:27:11 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 10:27:11 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 10:27:12 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 10:27:12 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 10:27:20 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 10:27:20 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 10:27:26 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+
+## Run 2026-12-06 10:27, 9a435ec
+- 2026-12-06 10:27:34 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 10:27:35 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 10:27:35 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 10:27:36 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 10:27:36 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 10:27:37 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 10:27:39 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 10:27:39 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 10:27:40 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 10:27:41 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 10:27:42 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 10:27:46 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 10:27:49 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 10:27:49 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+- 2026-12-06 10:27:52 | PASS | close.setup | the sample opens with 3 tabs (saw 3)
+- 2026-12-06 10:27:54 | PASS | close.empty-no-question | Ctrl+W on a new empty note closes it with no question (tabs before 4, asked False, after 3)
+- 2026-12-06 10:27:55 | PASS | close.text-asks | Ctrl+W on a note with text asks about the library (text ' Move this note to the library?
+
+Yes moves it to the library.
+No deletes it, and that can't be undone.
+Cancel keeps it open.', buttons &Yes,&No,Cancel)
+- 2026-12-06 10:27:56 | PASS | close.cancel | Cancel keeps the tab (tabs 3)
+- 2026-12-06 10:27:56 | PASS | close.x-same-path | the x button on the tab asks the same question
+- 2026-12-06 10:27:57 | PASS | close.yes-moves | Yes opens the Move to library dialog
+- 2026-12-06 10:27:57 | PASS | close.library-cancel | Cancel in that dialog leaves the tab (tabs 3)
+- 2026-12-06 10:27:59 | PASS | close.no-deletes | No deletes the note (tabs 2, files 3 to 2)

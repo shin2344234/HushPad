@@ -1095,6 +1095,95 @@ $checks["close"] = {
     Expect "close.no-deletes" ((Tab-Count) -eq 2 -and $after -eq ($files - 1)) ("No deletes the note (tabs {0}, files {1} to {2})" -f (Tab-Count), $files, $after)
 }
 
+# ---- Library panel (F33, HP-49) ----
+
+function Panel-Tree { ([Hp]::Children($script:hwnd, "SysTreeView", $true)) | Select-Object -First 1 }
+function Panel-Rows {
+    $t = Panel-Tree
+    if (-not $t) { return @() }
+    @([Hp]::TreeRows($t) | ForEach-Object { $p = $_.Split("|"); [pscustomobject]@{ Depth = [int]$p[0]; Name = $p[1] } })
+}
+function Panel-Message { ([Hp]::Children($script:hwnd, "Static", $true) | ForEach-Object { [Hp]::Text($_) } | Where-Object { $_ }) -join " " }
+function Rows-Text($rows) { ($rows | ForEach-Object { ("-" * $_.Depth) + $_.Name }) -join "," }
+function Tooltip-Text {
+    # The tree's tooltip is a top-level tooltips_class32 window of this process; UI Automation reads its text.
+    $names = foreach ($d in [Hp]::Dialogs([uint32]$script:proc.Id, $script:hwnd)) {
+        $p = $d.Split("|")
+        if ($p[1] -eq "tooltips_class32") { [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$p[0]).Current.Name }
+    }
+    ($names | Where-Object { $_ }) -join "|"
+}
+
+$checks["panel"] = {
+    Start-App
+    [Hp]::SetClientSize($script:hwnd, (Scale 900), (Scale 500))
+    Start-Sleep -Milliseconds 500
+    $notes = Join-Path (Join-Path $env:TEMP "Hushpad-sample") "notes"
+
+    # Ctrl+O opens it, and the empty library says how to put a note here.
+    Focus-App
+    $editor = (Editors | Select-Object -First 1)
+    $w0 = ([Hp]::ClientSize($editor))[0]
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 600
+    $w1 = ([Hp]::ClientSize($editor))[0]
+    $msg = Panel-Message
+    Expect "panel.ctrl-o-opens" ($w1 -lt $w0 -and $msg -match "right-click" -and $msg -match "Move to library") ("Ctrl+O narrows the editor ({0} to {1}) and the empty panel says how to add a note ('{2}')" -f $w0, $w1, $msg)
+    Expect "panel.right-side" ($w1 -le $w0 - (Scale 250)) ("the panel takes the right side of the window (editor {0} to {1})" -f $w0, $w1)
+
+    # Ctrl+O closes it again, from the panel's own focus too.
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 600
+    Expect "panel.ctrl-o-closes" (([Hp]::ClientSize($editor))[0] -eq $w0 -and -not (Panel-Message)) "Ctrl+O again closes the panel and gives the editor its width back"
+
+    # The open-book button just left of the gear does the same.
+    $cw = [int](([Hp]::ClientSize($script:hwnd))[0] * 96 / [Hp]::GetDpiForWindow($script:hwnd))
+    Click-At ($cw - 97) 19
+    Expect "panel.button-opens" (([Hp]::ClientSize($editor))[0] -lt $w0) "the open-book button opens the panel"
+    Click-At ($cw - 97) 19
+    Expect "panel.button-closes" (([Hp]::ClientSize($editor))[0] -eq $w0) "the same button closes it"
+
+    # Put two notes away, then look at the tree.
+    Tab-Menu 2 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "panel.setup" "FAIL" "the Move to library dialog did not open"; return }
+    [Hp]::SetForegroundWindow($dlg) | Out-Null
+    Lib-Click $dlg "New shelf"
+    $label = @([Hp]::Children(([Hp]::Children($dlg, "SysTreeView", $true))[0], "Edit", $true))
+    if ($label.Count -eq 1) { Type-Text $label[0] "Work"; [Hp]::Key(0x0D); Start-Sleep -Milliseconds 500 }
+    [Hp]::SetText((Lib-Edit $dlg), "Plans")
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 800
+    Tab-Menu 0 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "panel.setup" "FAIL" "the dialog did not open for the second note"; return }
+    [Hp]::SetText((Lib-Edit $dlg), "Budget")
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 800
+    Focus-App
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 700
+    $rows = @(Panel-Rows)
+    $text = Rows-Text $rows
+    Expect "panel.tree" ($text -eq "Work,-Budget,-Plans") ("the panel shows the shelf with its two notes by name only (rows: {0})" -f $text)
+    Expect "panel.empty-message-gone" (-not (Panel-Message)) "the empty message is gone once the library holds notes"
+
+    # Resting the pointer on a note shows the date it was put away.
+    $found = ""
+    $origin = [Hp]::ClientOrigin($script:hwnd)
+    $today = (Get-Date).ToString("yyyy-MM-dd")
+    $treeWnd = Panel-Tree
+    $tx = ([Hp]::ClientSize($script:hwnd))[0] - (Scale 214)
+    foreach ($dy in 0..8) {
+        $y = (Scale 36) + (Scale 6) + $dy * (Scale 6)
+        [Hp]::CursorToClient($script:hwnd, $tx, $y)
+        Start-Sleep -Milliseconds 1400
+        $found = Tooltip-Text
+        if ($found -match "Put away") { break }
+    }
+    Expect "panel.tooltip-date" ($found -match ("Put away on " + $today)) ("a note's tooltip shows its put-away date (saw '{0}', want {1})" -f $found, $today)
+}
+
 # ---- Run ----
 
 if ($NoRun) { return }

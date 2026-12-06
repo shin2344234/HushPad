@@ -23,9 +23,10 @@ const ICON_W: i32 = 18;
 const BUTTON_W: i32 = 30;
 
 /// Buttons right of the tabs, left to right.
-pub const SETTINGS_BUTTON: usize = 0;
-pub const MAXIMIZE_BUTTON: usize = 1;
-const BUTTONS: usize = 2;
+pub const LIBRARY_BUTTON: usize = 0;
+pub const SETTINGS_BUTTON: usize = 1;
+pub const MAXIMIZE_BUTTON: usize = 2;
+const BUTTONS: usize = 3;
 
 /// Strip width the buttons take, for sizing the tab area beside them.
 pub fn buttons_width(dpi: u32) -> i32 {
@@ -222,9 +223,9 @@ pub fn paint(
         }
         draw_text(hdc, "+", plus, if hover == Hit::Plus { theme::text() } else { theme::muted() }, true);
 
-        // Segoe Fluent Icons: Settings, and Maximize or Restore.
+        // Segoe Fluent Icons: Library, Settings, and Maximize or Restore.
         SelectObject(hdc, icon_font.into());
-        let glyphs = ['\u{E713}', if maximized { '\u{E923}' } else { '\u{E922}' }];
+        let glyphs = ['\u{E8F1}', '\u{E713}', if maximized { '\u{E923}' } else { '\u{E922}' }];
         for (i, glyph) in glyphs.into_iter().enumerate() {
             let r = geo.button_rect(i);
             let hovered = hover == Hit::Button(i);

@@ -219,3 +219,10 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - Debug Hushpad, started by `tools/checks.ps1 -Only close`, was stopped by the script's Stop-App, by PID. No hushpad process is left.
 - The sample vault in %TEMP%\Hushpad-sample lost one note to the No case. Every run of `checks.ps1` recreates the sample, so it stays.
 - No other files, emulators or ports were used.
+
+## HP-49 (2026-12-06)
+
+- Debug Hushpad, started by `tools/checks.ps1 -Only panel` and by the probe script, was stopped each time by the script's Stop-App, by PID. No hushpad process is left.
+- The sample vault in %TEMP%\Hushpad-sample now holds two put-away notes on a shelf. Every run of `checks.ps1` recreates the sample, so it stays.
+- The probe script and a temporary trace file in %TEMP% (notify49.txt) were scratch work; the trace code was removed from the source and the file is in the temp folder only.
+- No other files, emulators or ports were used.
