@@ -1,9 +1,11 @@
 ---
 id: HP-5
 title: 'F14: verify Hello unlock and a cancelled prompt'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-06T05:26:05Z'
+updated_date: '2026-12-06T13:03:49Z'
 labels: []
 milestone: m-0
 dependencies: []
