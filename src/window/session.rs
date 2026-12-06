@@ -2,6 +2,7 @@
 //! inactivity timer. A child of `window` so it can use the window's state.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::*;
 use crate::hello::{self, HelloError};
+use crate::editor::Sealed;
 use crate::screens::{Action, Status};
 use crate::vault::{self, Error as VaultError, Key32, LOCK_STEPS, RECOVERY_KDF};
 
@@ -25,6 +27,9 @@ thread_local! {
     static DIR: RefCell<PathBuf> = RefCell::new(vault::default_dir());
     /// Hello is waiting for the window to come to the foreground.
     static HELLO_ON_ACTIVATE: Cell<bool> = const { Cell::new(false) };
+    /// Each note's undo history, sealed under the vault key at a lock (D-314). It lives outside the
+    /// tabs because unlock builds new editors. Ciphertext only, never written to disk.
+    static SEALED_HISTORY: RefCell<HashMap<String, Sealed>> = RefCell::new(HashMap::new());
 }
 
 fn dir() -> PathBuf {
@@ -564,13 +569,19 @@ fn unlock(mut v: Vault) {
             return;
         }
     };
+    let wrap = v.header.settings.wrap_long_lines;
     let mut editors = Vec::new();
+    // A history for a note that is gone, or that does not open, is dropped here.
+    let mut sealed = SEALED_HISTORY.with(|m| std::mem::take(&mut *m.borrow_mut()));
     for (id, text) in &loaded.notes {
-        if let Some(mut ed) = Editor::new(hwnd, id.clone()) {
+        if let Some(mut ed) = Editor::new(hwnd, id.clone(), wrap) {
             match text {
                 Some(text) => {
                     ed.set_images(v.image_source(id));
                     ed.set_text(text);
+                    if let Some(sealed) = sealed.remove(id) {
+                        ed.restore_history(&v, sealed);
+                    }
                 }
                 None => ed.set_locked(),
             }
@@ -583,7 +594,7 @@ fn unlock(mut v: Vault) {
     let fresh = editors.is_empty();
     if fresh {
         let id = vault::new_note_id();
-        if let Some(mut ed) = Editor::new(hwnd, id.clone()) {
+        if let Some(mut ed) = Editor::new(hwnd, id.clone(), wrap) {
             ed.set_images(v.image_source(&id));
             ed.unsaved = true;
             editors.push(ed);
@@ -681,6 +692,11 @@ fn lock_with(forced: bool) {
     let Some((tabs, vault)) = taken else {
         return;
     };
+    let histories: HashMap<String, Sealed> = match &vault {
+        Some(v) => tabs.iter().filter_map(|ed| Some((ed.note_id.clone(), ed.seal_history(v)?))).collect(),
+        None => HashMap::new(),
+    };
+    SEALED_HISTORY.with(|m| *m.borrow_mut() = histories);
     for ed in tabs {
         ed.wipe();
     }

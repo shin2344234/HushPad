@@ -19,13 +19,19 @@ mod table;
 mod undo;
 
 use crate::markdown;
-use crate::vault::ImageSource;
+use crate::vault::{ImageSource, Vault};
+
+pub use undo::Sealed;
 
 /// The body font's size in points.
 const BODY_PT: f32 = 11.0;
 
 /// The id every editor window sends with its EN_CHANGE notice. The window finds the tab by handle.
 const CONTROL_ID: u16 = 1;
+
+fn history_aad(note_id: &str) -> String {
+    format!("undo:{note_id}")
+}
 
 pub struct Editor {
     pub hwnd: HWND,
@@ -43,8 +49,9 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(parent: HWND, note_id: String) -> Option<Self> {
+    pub fn new(parent: HWND, note_id: String, wrap: bool) -> Option<Self> {
         let hwnd = control::create(Some(parent), CONTROL_ID)?;
+        control::set_wrap(hwnd, wrap);
         // The window shows the active tab's editor and hides the rest.
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -91,6 +98,25 @@ impl Editor {
             d.load(text);
         }
         self.format();
+    }
+
+    /// Locking: seals the undo and redo steps under the vault key and drops the plaintext. The
+    /// note's id is the associated data, so a history opens only for its own note. None when the
+    /// note has nothing to undo or redo, or no text loaded.
+    pub fn seal_history(&self, vault: &Vault) -> Option<Sealed> {
+        if self.locked {
+            return None;
+        }
+        let aad = history_aad(&self.note_id);
+        self.doc()?.seal_history(|plain| vault.seal_blob(aad.as_bytes(), plain))
+    }
+
+    /// Unlocking: puts a sealed history back, after `set_text`. One that does not open leaves it empty.
+    pub fn restore_history(&self, vault: &Vault, sealed: Sealed) {
+        let aad = history_aad(&self.note_id);
+        if let Some(d) = self.doc() {
+            d.restore_history(sealed, |blob| vault.open_blob(aad.as_bytes(), blob));
+        }
     }
 
     pub fn is_locked(&self) -> bool {
@@ -184,10 +210,25 @@ mod tests {
     }
 
     #[test]
+    fn wrap_setting_decides_the_horizontal_scrollbar() {
+        use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, WS_HSCROLL};
+        let p = parent();
+        let bar = |h: HWND| unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_HSCROLL.0 != 0 };
+        let ed = Editor::new(p, "t".into(), false).unwrap();
+        assert!(bar(ed.hwnd));
+        control::set_wrap(ed.hwnd, true);
+        assert!(!bar(ed.hwnd));
+        ed.wipe();
+        let ed = Editor::new(p, "t".into(), true).unwrap();
+        assert!(!bar(ed.hwnd));
+        ed.wipe();
+    }
+
+    #[test]
     fn text_survives_save_and_load_unchanged() {
         let p = parent();
         for original in ["", "a", "a\n", "line one\n\n- item\n", "😀 **x**\n| a | b |"] {
-            let mut ed = Editor::new(p, "t".into()).unwrap();
+            let mut ed = Editor::new(p, "t".into(), true).unwrap();
             ed.set_text(original);
             let saved = ed.text_for_save();
             assert_eq!(saved.as_str(), original);
@@ -199,7 +240,7 @@ mod tests {
 
     #[test]
     fn loading_a_note_leaves_nothing_to_undo_and_sets_the_title() {
-        let mut ed = Editor::new(parent(), "t".into()).unwrap();
+        let mut ed = Editor::new(parent(), "t".into(), true).unwrap();
         ed.set_text("# loaded\r\nline two");
         assert_eq!(ed.text_for_save().as_str(), "# loaded\nline two");
         assert_eq!(ed.title, "loaded");
@@ -211,7 +252,7 @@ mod tests {
 
     #[test]
     fn find_and_selection_use_the_search_units() {
-        let mut ed = Editor::new(parent(), "t".into()).unwrap();
+        let mut ed = Editor::new(parent(), "t".into(), true).unwrap();
         ed.set_text("one two\nthree two");
         let needle: Vec<u16> = "two".encode_utf16().collect();
         assert_eq!(ed.find(&needle, 0, true), Some((4, 7)));
@@ -224,7 +265,7 @@ mod tests {
 
     #[test]
     fn an_image_goes_on_its_own_line_and_marks_the_note_unsaved() {
-        let mut ed = Editor::new(parent(), "t".into()).unwrap();
+        let mut ed = Editor::new(parent(), "t".into(), true).unwrap();
         ed.set_text("abc");
         ed.select_and_reveal(3, 3);
         ed.insert_image("0123456789abcdef");

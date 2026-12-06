@@ -279,6 +279,11 @@ pub const WM_EDITOR_KEY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP +
 /// held an image and it took it, so the editor pastes no text.
 pub const WM_EDITOR_PASTE_IMAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
 
+/// Sent to the parent when files are let go over the text area. lParam points to
+/// a `Vec<PathBuf>` that lives only for the call. The editor has already put the
+/// caret at the drop point.
+pub const WM_EDITOR_DROP_FILES: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 13;
+
 /// Asks the parent window a yes or no question. A window with no parent answers no.
 fn ask_parent(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> bool {
     unsafe {
@@ -383,13 +388,13 @@ fn end_drag(hwnd: HWND, d: &mut Document, lparam: isize) {
 //
 // The windows crate implements IDropTarget only with its
 // Win32_System_SystemServices feature, so this target builds its own
-// vtable (D-018). It takes plain text only. Hushpad's own drags never go
+// vtable (D-018). It takes plain text and files. Hushpad's own drags never go
 // through OLE, so no other program can receive a note's text.
 
 use std::ffi::c_void;
 use windows::Win32::Foundation::{E_NOINTERFACE, POINTL, S_OK};
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
-use windows::Win32::System::Ole::{CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget};
+use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget};
 use windows::core::{GUID, HRESULT, IUnknown, Interface};
 
 #[repr(C)]
@@ -408,7 +413,7 @@ struct DropTarget {
     vtbl: &'static DropVtbl,
     refs: std::sync::atomic::AtomicU32,
     hwnd: HWND,
-    /// The effect for the drag now over the window: copy when it carries text.
+    /// The effect for the drag now over the window: copy when it carries text or files.
     effect: std::cell::Cell<DROPEFFECT>,
 }
 
@@ -471,9 +476,14 @@ fn text_format() -> FORMATETC {
     }
 }
 
+/// The format asked for dropped files: a list of paths in global memory.
+fn files_format() -> FORMATETC {
+    FORMATETC { cfFormat: CF_HDROP.0, ..text_format() }
+}
+
 unsafe extern "system" fn dt_drag_enter(this: *mut DropTarget, data: *mut c_void, _: u32, _: POINTL, effect: *mut DROPEFFECT) -> HRESULT {
-    let has_text = unsafe { IDataObject::from_raw_borrowed(&data) }.is_some_and(|d| unsafe { d.QueryGetData(&text_format()) } == S_OK);
-    let e = if has_text { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+    let has = |f: FORMATETC| unsafe { IDataObject::from_raw_borrowed(&data) }.is_some_and(|d| unsafe { d.QueryGetData(&f) } == S_OK);
+    let e = if has(text_format()) || has(files_format()) { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
     unsafe {
         (*this).effect.set(e);
         *effect = e;
@@ -493,9 +503,11 @@ unsafe extern "system" fn dt_drag_leave(this: *mut DropTarget) -> HRESULT {
 
 unsafe extern "system" fn dt_drop(this: *mut DropTarget, data: *mut c_void, _: u32, pt: POINTL, effect: *mut DROPEFFECT) -> HRESULT {
     let hwnd = unsafe { (*this).hwnd };
-    let placed = unsafe { IDataObject::from_raw_borrowed(&data) }
-        .and_then(dropped_text)
-        .is_some_and(|text| drop_at(hwnd, pt, &text));
+    let data = unsafe { IDataObject::from_raw_borrowed(&data) };
+    let placed = match data.and_then(dropped_text) {
+        Some(text) => drop_at(hwnd, pt, &text),
+        None => data.and_then(dropped_files).is_some_and(|files| drop_files_at(hwnd, pt, &files)),
+    };
     unsafe {
         (*this).effect.set(DROPEFFECT_NONE);
         *effect = if placed { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
@@ -525,6 +537,41 @@ fn dropped_text(data: &IDataObject) -> Option<Zeroizing<String>> {
     unsafe { ReleaseStgMedium(&mut medium) };
     let lf = crate::secret::replace(&text?, "\r\n", "\n");
     Some(crate::secret::replace(&lf, "\r", "\n"))
+}
+
+/// The paths of the files a data object carries.
+fn dropped_files(data: &IDataObject) -> Option<Vec<std::path::PathBuf>> {
+    use windows::Win32::System::Ole::ReleaseStgMedium;
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    let mut medium = unsafe { data.GetData(&files_format()) }.ok()?;
+    let hdrop = HDROP(unsafe { medium.u.hGlobal }.0);
+    let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+    let files = (0..count)
+        .map(|i| {
+            let len = unsafe { DragQueryFileW(hdrop, i, None) };
+            let mut buf = vec![0u16; len as usize + 1];
+            unsafe { DragQueryFileW(hdrop, i, Some(&mut buf)) };
+            std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]))
+        })
+        .collect::<Vec<_>>();
+    unsafe { ReleaseStgMedium(&mut medium) };
+    (!files.is_empty()).then_some(files)
+}
+
+/// Puts the caret at the drop point, then has the window add the files as images.
+fn drop_files_at(hwnd: HWND, pt: POINTL, files: &[std::path::PathBuf]) -> bool {
+    {
+        let Some(d) = doc(hwnd) else { return false };
+        let mut p = windows::Win32::Foundation::POINT { x: pt.x, y: pt.y };
+        unsafe {
+            let _ = ScreenToClient(hwnd, &mut p);
+        }
+        let (x, y) = view_pos(hwnd, p.x, p.y);
+        d.mouse_down(x, y, false, 1);
+    }
+    sync_bar(hwnd);
+    let files = files.to_vec();
+    ask_parent(hwnd, WM_EDITOR_DROP_FILES, 0, std::ptr::from_ref(&files) as isize)
 }
 
 /// Puts text dropped from another program at a screen point.

@@ -439,7 +439,7 @@ pub(super) fn relock(index: usize) {
     let Some(id) = with_app(|app| app.tabs.get(index).map(|e| e.note_id.clone())).flatten() else {
         return;
     };
-    let Some(mut placeholder) = Editor::new(main_hwnd(), id.clone()) else {
+    let Some(mut placeholder) = Editor::new(main_hwnd(), id.clone(), with_app(|app| app.settings.wrap_long_lines).unwrap_or(true)) else {
         return;
     };
     placeholder.set_locked();

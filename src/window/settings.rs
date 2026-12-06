@@ -307,7 +307,14 @@ fn on_action(action: Action) {
             update_settings(|s| s.hide_from_capture = !s.hide_from_capture);
             apply_capture();
         }
-        Action::ToggleWrap => update_settings(|s| s.wrap_long_lines = !s.wrap_long_lines),
+        Action::ToggleWrap => {
+            update_settings(|s| s.wrap_long_lines = !s.wrap_long_lines);
+            let wrap = with_app(|app| app.settings.wrap_long_lines).unwrap_or(true);
+            let tabs: Vec<HWND> = with_app(|app| app.tabs.iter().map(|e| e.hwnd).collect()).unwrap_or_default();
+            for h in tabs {
+                crate::editor::control::set_wrap(h, wrap);
+            }
+        }
         Action::ToggleStartup => {
             let want = !starts_at_login();
             if !set_start_at_login(want) {

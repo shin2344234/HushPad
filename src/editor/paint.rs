@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1CreateFactory, ID2D1Brush, ID2D1Factory,
     ID2D1HwndRenderTarget, ID2D1RenderTarget,
 };
@@ -40,37 +40,84 @@ fn rect(l: f32, t: f32, r: f32, b: f32) -> D2D_RECT_F {
     D2D_RECT_F { left: l, top: t, right: r, bottom: b }
 }
 
+/// The colors a paint uses. `current` reads the theme, which follows the
+/// Windows high-contrast scheme, so a theme change shows on the next paint.
+pub struct Palette {
+    pub bg: COLORREF,
+    pub text: COLORREF,
+    pub dim: COLORREF,
+    pub link: COLORREF,
+    pub field: COLORREF,
+    pub line: COLORREF,
+    pub selection: COLORREF,
+    /// The text color over the selection when high contrast is on. Normal
+    /// mode tints the selection faintly and keeps the text color.
+    pub selected_text: Option<COLORREF>,
+}
+
+impl Palette {
+    pub fn current() -> Self {
+        Self {
+            bg: theme::bg(),
+            text: theme::text(),
+            dim: theme::muted(),
+            link: theme::link(),
+            field: theme::field_bg(),
+            line: theme::border(),
+            selection: theme::accent(),
+            selected_text: theme::high_contrast().then(|| theme::on_accent(false)),
+        }
+    }
+}
+
+/// Paints the whole view into `target` with the theme's colors.
+pub fn draw(target: &ID2D1RenderTarget, doc: &Document, pad: f32, height: f32, caret: bool) -> Result<()> {
+    draw_with(target, doc, pad, height, caret, &Palette::current())
+}
+
 /// Paints the whole view into `target`. `pad` is the left margin in pixels,
 /// `height` the view's height, and `caret` whether the caret shows
-/// in this frame. Colors come from the theme on every call, so a switch to
-/// high contrast shows on the next paint.
-pub fn draw(target: &ID2D1RenderTarget, doc: &Document, pad: f32, height: f32, caret: bool) -> Result<()> {
-    let text = solid(target, theme::text())?;
-    let dim = solid(target, theme::muted())?;
-    let link = solid(target, theme::link())?;
-    let field = solid(target, theme::field_bg())?;
-    let line = solid(target, theme::border())?;
-    let selection = solid(target, theme::accent())?;
+/// in this frame.
+pub fn draw_with(target: &ID2D1RenderTarget, doc: &Document, pad: f32, height: f32, caret: bool, pal: &Palette) -> Result<()> {
+    let text = solid(target, pal.text)?;
+    let dim = solid(target, pal.dim)?;
+    let link = solid(target, pal.link)?;
+    let field = solid(target, pal.field)?;
+    let line = solid(target, pal.line)?;
+    let selection = solid(target, pal.selection)?;
     let r = doc.renderer();
     let lh = r.line_height();
     let (top, left) = (doc.top(), doc.left());
     let x = pad - left;
     unsafe {
         target.BeginDraw();
-        target.Clear(Some(&color(theme::bg())));
-        // The selection sits under the text, in a faint accent.
-        selection.SetOpacity(0.35);
-        for (l, t, rt, b) in doc.selection_rects() {
-            let (t, b) = (t - top, b - top);
-            if b >= 0.0 && t <= height {
-                target.FillRectangle(&rect(x + l, t, x + rt, b), &selection);
-            }
+        target.Clear(Some(&color(pal.bg)));
+        // The selection sits under the text, in a faint accent. High contrast
+        // fills it solid and redraws the text over it in the highlight color.
+        if pal.selected_text.is_none() {
+            selection.SetOpacity(0.35);
+        }
+        let shown: Vec<(f32, f32, f32, f32)> =
+            doc.selection_rects().into_iter().map(|(l, t, rt, b)| (x + l, t - top, x + rt, b - top)).filter(|r| r.3 >= 0.0 && r.1 <= height).collect();
+        for &(l, t, rt, b) in &shown {
+            target.FillRectangle(&rect(l, t, rt, b), &selection);
         }
         // Only the rows in view are drawn.
         let rows = doc.rows();
         let first = ((top / lh).floor().max(0.0) as usize).min(rows.len());
         let last = (((top + height) / lh).ceil() as usize + 1).min(rows.len());
-        r.draw(target, x, first as f32 * lh - top, &rows[first..last], &super::render::Brushes { text: &text, dim: &dim, link: &link });
+        let at_y = first as f32 * lh - top;
+        r.draw(target, x, at_y, &rows[first..last], &super::render::Brushes { text: &text, dim: &dim, link: &link });
+        if let Some(sel_text) = pal.selected_text {
+            let on = solid(target, sel_text)?;
+            for &(l, t, rt, b) in &shown {
+                let clip = rect(l, t, rt, b);
+                target.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                target.FillRectangle(&clip, &selection);
+                r.draw(target, x, at_y, &rows[first..last], &super::render::Brushes { text: &on, dim: &on, link: &on });
+                target.PopAxisAlignedClip();
+            }
+        }
         for (i, t) in doc.tables().iter().enumerate().filter(|(_, t)| t.grid) {
             let rows: Vec<(f32, f32)> = doc.table_rows(i).into_iter().map(|(a, b)| (a - top, b - top)).collect();
             table::draw(target, r, x, t, &rows, &table::GridBrushes { text: &text, bg: &field, header: &field, line: &line });
@@ -181,6 +228,10 @@ mod tests {
 
     /// Paints `doc` into a bitmap and returns its pixels as BGRA rows.
     fn paint_to_pixels(doc: &Document, caret: bool) -> Vec<[u8; 4]> {
+        paint_with_palette(doc, caret, &Palette::current())
+    }
+
+    fn paint_with_palette(doc: &Document, caret: bool, pal: &Palette) -> Vec<[u8; 4]> {
         unsafe {
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
@@ -194,7 +245,7 @@ mod tests {
                 minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
             let rt = d2d.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
-            draw(&rt, doc, 8.0, H as f32, caret).unwrap();
+            draw_with(&rt, doc, 8.0, H as f32, caret, pal).unwrap();
             let rect = WICRect { X: 0, Y: 0, Width: W as i32, Height: H as i32 };
             let lock = bmp.Lock(&rect, WICBitmapLockRead.0 as u32).unwrap();
             let (mut size, mut p) = (0u32, std::ptr::null_mut());
@@ -226,6 +277,42 @@ mod tests {
         let off = ink(&paint_to_pixels(&d, false));
         let on = ink(&paint_to_pixels(&d, true));
         assert!(on > off);
+    }
+
+    fn bgra(c: COLORREF) -> [u8; 4] {
+        [(c.0 >> 16) as u8, (c.0 >> 8) as u8, c.0 as u8, 255]
+    }
+
+    /// A white-on-black scheme with a yellow highlight and blue highlight text.
+    fn contrast_palette() -> Palette {
+        let rgb = |r: u32, g: u32, b: u32| COLORREF(r | g << 8 | b << 16);
+        Palette {
+            bg: rgb(0, 0, 0),
+            text: rgb(255, 255, 255),
+            dim: rgb(192, 192, 192),
+            link: rgb(255, 255, 0),
+            field: rgb(0, 0, 0),
+            line: rgb(255, 255, 255),
+            selection: rgb(255, 255, 0),
+            selected_text: Some(rgb(0, 0, 255)),
+        }
+    }
+
+    #[test]
+    fn high_contrast_uses_the_palette_colors_and_a_solid_selection() {
+        let pal = contrast_palette();
+        let mut d = document("Hello world");
+        let plain = paint_with_palette(&d, false, &pal);
+        assert_eq!(plain[0], bgra(pal.bg));
+        assert!(plain.iter().any(|p| *p == bgra(pal.text)), "text draws in the window text color");
+        d.set_selection_for_test(0, 5);
+        let sel = paint_with_palette(&d, false, &pal);
+        let (l, t, rt, b) = d.selection_rects()[0];
+        // The selection is the opaque highlight color, not a faint tint.
+        let at = |x: f32, y: f32| sel[(y as usize) * W as usize + (x as usize)];
+        assert_eq!(at(8.0 + rt - 1.0, t + 1.0), bgra(pal.selection));
+        let _ = (l, b);
+        assert!(sel.iter().any(|p| *p == bgra(pal.selected_text.unwrap())), "selected text draws in the highlight text color");
     }
 
     #[test]

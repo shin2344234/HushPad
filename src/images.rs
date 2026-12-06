@@ -27,8 +27,6 @@ pub const KEEP_ORIGINAL_MAX: usize = 20 * 1024 * 1024;
 /// The longest side a re-encoded image keeps.
 const REENCODE_MAX_SIDE: u32 = 4096;
 /// Files bigger than this aren't read at all.
-// Nothing reads the drop limits until HP-70 routes file drops into the new control.
-#[allow(dead_code)]
 pub const DROP_MAX: u64 = 200 * 1024 * 1024;
 /// Decoded pixels never exceed this on their longest side. The editor shows
 /// images at most window-sized, so more would only cost memory.
@@ -184,14 +182,12 @@ pub fn prepare(bytes: Vec<u8>) -> Option<Vec<u8>> {
 
 /// Why a dropped file was not added.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-#[allow(dead_code)]
 pub enum Skip {
     TooBig,
     NotImage,
 }
 
 /// Reads a dropped file and prepares it for the vault, or says why not.
-#[allow(dead_code)]
 pub fn load_drop(path: &std::path::Path) -> Result<Vec<u8>, Skip> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_file() && m.len() > DROP_MAX => return Err(Skip::TooBig),
@@ -202,7 +198,6 @@ pub fn load_drop(path: &std::path::Path) -> Result<Vec<u8>, Skip> {
 }
 
 /// The warning for a drop that skipped files, or None when nothing was skipped.
-#[allow(dead_code)]
 pub fn skip_message(too_big: usize, not_image: usize) -> Option<String> {
     let big = match too_big {
         0 => None,

@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, GetWindowTextLengthW, GetWindowTextW, HTBOTTOM,
     HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    IDC_ARROW, IDYES, IsChild, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONWARNING,
+    IDC_ARROW, IDYES, IsChild, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONWARNING, PostMessageW,
     MB_OK, MB_YESNO, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
@@ -79,6 +79,9 @@ pub const WM_SHOW_REQUEST: u32 = WM_APP + 2;
 const WM_TRAY: u32 = WM_APP + 1;
 /// A background job (Argon2, Windows Hello) finished.
 const WM_WORK_DONE: u32 = WM_APP + 3;
+/// Files were dropped on the editor and some were skipped. lParam owns a boxed
+/// `String` with the warning. Posted so the drag source isn't held up by the box.
+const WM_SKIP_NOTICE: u32 = WM_APP + 14;
 /// Debug builds: lock now, for scripts that check what locking leaves behind.
 #[cfg(debug_assertions)]
 const WM_DEBUG_LOCK: u32 = WM_APP + 9;
@@ -483,6 +486,13 @@ fn toggle_maximized(hwnd: HWND) {
     }
 }
 
+unsafe extern "system" fn repaint_child(child: HWND, _: LPARAM) -> windows::core::BOOL {
+    unsafe {
+        let _ = InvalidateRect(Some(child), None, false);
+    }
+    windows::core::BOOL(1)
+}
+
 /// Re-reads the Windows high-contrast setting and the system colors, then
 /// rebuilds what holds a color: the two brushes and the DWM border.
 fn apply_theme(hwnd: HWND) {
@@ -503,6 +513,10 @@ fn apply_theme(hwnd: HWND) {
     }
     unsafe {
         let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+    // Every editor repaints with the new colors, the hidden tabs too.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::EnumChildWindows(Some(hwnd), Some(repaint_child), LPARAM(0));
     }
     // The find bar and the lock-screen fields are child controls.
     let (find, recovery, pw, pw2) = H.with(|h| (h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()));
@@ -942,7 +956,8 @@ fn drop_tab(hwnd: HWND, lparam: isize) -> Option<HWND> {
 fn new_editor(hwnd: HWND) -> Option<Editor> {
     let id = crate::vault::new_note_id();
     let source = with_app(|app| app.vault.as_ref().and_then(|v| v.image_source(&id))).flatten();
-    let mut ed = Editor::new(hwnd, id)?;
+    let wrap = with_app(|app| app.settings.wrap_long_lines).unwrap_or(true);
+    let mut ed = Editor::new(hwnd, id, wrap)?;
     ed.set_images(source);
     ed.unsaved = true;
     Some(ed)
@@ -1220,6 +1235,26 @@ fn insert_image(bytes: &[u8]) {
     .flatten();
     if inserted.is_some() {
         schedule_format();
+    }
+}
+
+/// Image files dropped on the editor go in as images, in order, at the caret.
+/// Files that aren't images, or are over the limit, are skipped with a warning.
+fn on_drop_files(files: &[std::path::PathBuf]) {
+    let (mut too_big, mut not_image) = (0, 0);
+    for path in files {
+        match images::load_drop(path) {
+            Ok(bytes) => insert_image(&bytes),
+            Err(images::Skip::TooBig) => too_big += 1,
+            Err(images::Skip::NotImage) => not_image += 1,
+        }
+    }
+    if let Some(text) = images::skip_message(too_big, not_image) {
+        let notice = Box::into_raw(Box::new(text));
+        let posted = unsafe { PostMessageW(Some(main_hwnd()), WM_SKIP_NOTICE, WPARAM(0), LPARAM(notice as isize)) };
+        if posted.is_err() {
+            drop(unsafe { Box::from_raw(notice) });
+        }
     }
 }
 
@@ -1856,6 +1891,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         editor::control::WM_EDITOR_PASTE_IMAGE => {
             let focus = with_app(|app| app.tabs.get(app.active).map(|e| e.hwnd)).flatten().unwrap_or(hwnd);
             return LRESULT(isize::from(paste_image(focus)));
+        }
+        editor::control::WM_EDITOR_DROP_FILES => {
+            on_drop_files(unsafe { &*(lparam.0 as *const Vec<std::path::PathBuf>) });
+            return LRESULT(1);
+        }
+        WM_SKIP_NOTICE => {
+            let text = unsafe { Box::from_raw(lparam.0 as *mut String) };
+            let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+            unsafe {
+                MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
+            }
+            return LRESULT(0);
         }
         editor::control::WM_EDITOR_DROP => {
             return LRESULT(drop_tab(hwnd, lparam.0).map_or(0, |t| t.0 as isize));
