@@ -75,6 +75,25 @@ pub(super) enum Work {
 
 static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
 
+/// A vault made at first run whose Windows Hello step failed. It stays here,
+/// closed, until Hello enrolls.
+static PENDING: Mutex<Option<Vault>> = Mutex::new(None);
+
+/// What first-run setup does once Hello has answered.
+#[derive(Debug, PartialEq)]
+enum SetupNext {
+    Unlock,
+    NeedsHello(String),
+}
+
+fn setup_next(hello: Result<(), HelloError>) -> SetupNext {
+    match hello {
+        Ok(()) => SetupNext::Unlock,
+        Err(HelloError::Canceled) => SetupNext::NeedsHello("Windows Hello was cancelled.".into()),
+        Err(e) => SetupNext::NeedsHello(e.to_string()),
+    }
+}
+
 /// Runs `job` on its own thread and hands the result back through
 /// WM_WORK_DONE. Argon2 takes about a second, and Windows Hello blocks
 /// until the person answers its prompt.
@@ -111,19 +130,22 @@ pub(super) fn on_work_done() {
     let jobs = std::mem::take(&mut *WORK.lock().expect("no thread panics while holding this lock"));
     for job in jobs {
         match job {
-            Work::Setup { vault: Ok(mut v), hello } => {
-                // Settings picked from the tray during setup apply now.
-                if let Some(settings) = with_app(|app| app.settings.clone()) {
-                    v.header.settings = settings;
-                    let _ = v.write_header();
+            Work::Setup { vault: Ok(mut v), hello } => match setup_next(hello) {
+                SetupNext::Unlock => {
+                    // Settings picked from the tray during setup apply now.
+                    if let Some(settings) = with_app(|app| app.settings.clone()) {
+                        v.header.settings = settings;
+                        let _ = v.write_header();
+                    }
+                    unlock(v);
                 }
-                unlock(v);
-                if let Err(e) = hello {
-                    info_box(&format!(
-                        "Your notes are encrypted and ready.\n\n{e}\n\nUntil Windows Hello is set up, unlock with your recovery key."
-                    ));
+                SetupNext::NeedsHello(message) => {
+                    *PENDING.lock().expect("no thread panics while holding this lock") = Some(v);
+                    with_app(|app| app.screen = Some(Screen::NeedsHello { busy: false, status: Status::error(message) }));
+                    layout(main_hwnd());
+                    invalidate();
                 }
-            }
+            },
             Work::Setup { vault: Err(e), .. } => fail(Status::error(format!("The vault couldn't be created: {e}"))),
             Work::Hello(Ok(v)) => unlock(v),
             Work::Hello(Err(f)) => {
@@ -387,6 +409,26 @@ fn hello_unlock(dir: &std::path::Path, owner: Option<usize>) -> Result<Vault, He
         ),
         other => failure(other.to_string(), false),
     })
+}
+
+fn retry_hello() {
+    let Some(mut vault) = PENDING.lock().expect("no thread panics while holding this lock").take() else {
+        return;
+    };
+    set_busy(true, Status::info("Windows Hello will ask you to confirm it's you."));
+    let owner = prompt_owner();
+    spawn(move || {
+        let hello = hello::enroll(owner).and_then(|(key, challenge)| {
+            vault.set_hello(&key, &challenge).map_err(|e| HelloError::Failed(e.to_string()))
+        });
+        Work::Setup { vault: Ok(vault), hello }
+    });
+}
+
+fn open_sign_in_settings() {
+    unsafe {
+        ShellExecuteW(None, w!("open"), w!("ms-settings:signinoptions"), None, None, SW_SHOWNORMAL);
+    }
 }
 
 fn begin_setup() {
@@ -802,6 +844,8 @@ fn on_action(action: Action) {
             });
         }
         Action::Continue => begin_setup(),
+        Action::RetryHello => retry_hello(),
+        Action::OpenSignInSettings => open_sign_in_settings(),
         Action::Hello => begin_hello(),
         Action::ShowRecovery => set_recovery_mode(true),
         Action::Back => set_recovery_mode(false),
@@ -889,4 +933,21 @@ pub(super) unsafe extern "system" fn recovery_proc(
         _ => {}
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrolled_hello_unlocks() {
+        assert_eq!(setup_next(Ok(())), SetupNext::Unlock);
+    }
+
+    #[test]
+    fn failed_or_cancelled_hello_keeps_notes_closed() {
+        for e in [HelloError::Unsupported, HelloError::Canceled, HelloError::DeviceLocked, HelloError::Failed("x".into())] {
+            assert!(matches!(setup_next(Err(e)), SetupNext::NeedsHello(m) if !m.is_empty()));
+        }
+    }
 }
