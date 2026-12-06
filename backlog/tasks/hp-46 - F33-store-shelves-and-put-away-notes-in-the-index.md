@@ -1,9 +1,10 @@
 ---
 id: HP-46
 title: 'F33: store shelves and put-away notes in the index'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:17Z'
+updated_date: '2026-12-06T15:22:04Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -35,3 +36,14 @@ Files: src/vault.rs.
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add Shelf, LibraryEntry and Placement to the index (shelves, library, last_shelf, was).
+2. Vault methods: add_shelf, move_to_library, move_from_library, each one write_index with in-memory rollback on failure.
+3. Load library from the index; library notes count for orphan image cleanup and delete_note.
+4. Tests: move in, move out, reload, nesting, failed write.
+
+Files: src/vault.rs
+<!-- SECTION:PLAN:END -->
