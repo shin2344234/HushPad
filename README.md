@@ -74,6 +74,7 @@ These are the limits:
 - Copied text carries the formats that keep it out of Windows clipboard history and cloud clipboard, and Hushpad clears it after 30 seconds. Third-party clipboard managers may ignore those formats.
 - The erase-after-wrong-keys setting stops guessing inside Hushpad only. Someone who copied the vault files can keep guessing on their own machine. The recovery key's 256 bits make that hopeless. A short note password is the weak point, and Argon2id only slows guessing down.
 - The Windows Hello copy of the vault key is only as strong as the Hello PIN or biometric on this PC. Anyone who can sign in to your Windows account with your PIN can unlock Hushpad too.
+- While a save is failing, Hushpad skips locking, because locking would wipe edits that exist only in memory. The idle timer, Windows locking and sleep all wait until a save succeeds, so an unlocked vault can stay open in that time. Ctrl+L and Lock now ask first, and Stay open is the default.
 - Exported files aren't encrypted. The export dialog says so before writing anything.
 - The Windows Hello key belongs to this PC's TPM. A new PC, or a reset Hello PIN, needs the recovery key once, and Hushpad then sets Hello up again.
 

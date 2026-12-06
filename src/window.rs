@@ -1335,7 +1335,7 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
             schedule_format();
         }
     } else if letter(b'L') {
-        session::lock();
+        session::lock_asking();
     } else if ctrl && vk == VK_OEM_COMMA {
         settings::open();
     } else {
@@ -2070,7 +2070,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             show(hwnd);
                             settings::open();
                         }
-                        tray::CMD_LOCK => session::lock(),
+                        tray::CMD_LOCK => session::lock_asking(),
                         tray::CMD_LOCK_ON_SLEEP => session::toggle_lock_on_sleep(),
                         tray::CMD_EXIT => unsafe {
                             let _ = DestroyWindow(hwnd);

@@ -13,7 +13,7 @@ use windows::Win32::System::RemoteDesktop::{
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, PostMessageW, SetWindowTextW};
+use windows::Win32::UI::WindowsAndMessaging::{MB_DEFBUTTON2, MB_ICONINFORMATION, PostMessageW, SetWindowTextW};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::*;
@@ -621,10 +621,48 @@ fn unlock(mut v: Vault) {
 /// Saves, wipes every open note from memory, drops the vault key, and
 /// shows the lock screen.
 pub fn lock() {
+    lock_with(false);
+}
+
+/// Whether a lock goes ahead. A failing save holds every lock unless the
+/// person chose to lose the unsaved edits.
+pub(super) fn lock_allowed(save_failing: bool, forced: bool) -> bool {
+    forced || !save_failing
+}
+
+/// Ctrl+L and the tray's Lock now. While a save is failing it asks first,
+/// with Stay open as the default button.
+pub fn lock_asking() {
     if with_app(|app| app.vault.is_none()).unwrap_or(true) {
         return;
     }
     save_all();
+    if H.with(|h| h.save_failing.get()) {
+        let answer = unsafe {
+            MessageBoxW(
+                Some(main_hwnd()),
+                w!("Your notes aren't saved yet. Lock anyway and lose the unsaved edits, or stay open and keep trying to save?\n\nYes locks and loses the edits. No stays open."),
+                w!("Hushpad"),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+            )
+        };
+        if answer != IDYES {
+            return;
+        }
+        lock_with(true);
+        return;
+    }
+    lock_with(false);
+}
+
+fn lock_with(forced: bool) {
+    if with_app(|app| app.vault.is_none()).unwrap_or(true) {
+        return;
+    }
+    save_all();
+    if !lock_allowed(H.with(|h| h.save_failing.get()), forced) {
+        return;
+    }
     if with_app(|app| app.find_open).unwrap_or(false) {
         close_find();
     }
@@ -981,6 +1019,13 @@ pub(super) unsafe extern "system" fn recovery_proc(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failing_saves_hold_locks_unless_forced() {
+        assert!(super::lock_allowed(false, false));
+        assert!(!super::lock_allowed(true, false));
+        assert!(super::lock_allowed(true, true));
+    }
+
     use super::*;
 
     #[test]
