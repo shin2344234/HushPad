@@ -13,14 +13,15 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{SetScrollInfo, ShowScrollBar};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT,
-    VK_SHIFT, VK_UP,
+    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT,
+    VK_SHIFT, VK_UP, GetCapture, GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetScrollInfo, GetWindowLongPtrW, HMENU, SB_HORZ, SCROLLINFO,
     SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SB_LEFT, SB_LINELEFT, SB_LINERIGHT, SB_PAGELEFT,
     SB_PAGERIGHT, SB_RIGHT, SB_THUMBPOSITION, SB_THUMBTRACK, GWL_STYLE, WM_HSCROLL, WS_HSCROLL,
-    GetWindowLongW, HWND_MESSAGE,
+    GetWindowLongW, HWND_MESSAGE, GetMessageTime, GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     RegisterClassExW, SPI_GETWHEELSCROLLLINES, SendMessageW, SystemParametersInfoW, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND, WM_IME_CHAR, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CHILD,
     WS_VISIBLE,
@@ -198,8 +199,37 @@ fn hscroll(hwnd: HWND, code: u32) {
     sync_bar(hwnd);
 }
 
+/// MK_SHIFT and MK_LBUTTON in a mouse message's wParam.
+const MK_SHIFT: usize = 0x0004;
+const MK_LBUTTON: usize = 0x0001;
+
+/// The signed client point in a mouse message's lParam.
+fn point(lparam: isize) -> (i32, i32) {
+    (i32::from(lparam as u16 as i16), i32::from((lparam >> 16) as u16 as i16))
+}
+
+/// A mouse point in view pixels from the text area's top-left corner.
+fn mouse_pos(hwnd: HWND, lparam: isize) -> (f32, f32) {
+    let (x, y) = point(lparam);
+    let pad = PAD * unsafe { GetDpiForWindow(hwnd) }.max(96) as i32 / 96;
+    ((x - pad) as f32, y as f32)
+}
+
+#[cfg(not(test))]
 fn down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
-    unsafe { GetKeyState(i32::from(vk.0)) < 0 }
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(i32::from(vk.0)) < 0 }
+}
+
+// Tests hold keys in this table, so a key held in another program or by another
+// test thread never changes what they see.
+#[cfg(test)]
+thread_local! {
+    static HELD: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    HELD.with(|h| h.borrow().contains(&vk.0))
 }
 
 fn caret_key(vk: u16) -> Option<CaretKey> {
@@ -277,6 +307,38 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_MOUSEWHEEL => {
             if let Some(d) = doc(hwnd) {
                 d.wheel(wheel_delta(wparam.0), wheel_lines());
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            if let Some(d) = doc(hwnd) {
+                let (x, y) = mouse_pos(hwnd, lparam.0);
+                let (px, py) = point(lparam.0);
+                let (dx, dy) = unsafe { (GetSystemMetrics(SM_CXDOUBLECLK), GetSystemMetrics(SM_CYDOUBLECLK)) };
+                let time = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
+                let clicks = d.count_click(time.0, px, py, time.1, dx.max(dy) / 2);
+                unsafe {
+                    let _ = SetFocus(Some(hwnd));
+                    SetCapture(hwnd);
+                }
+                d.mouse_down(x, y, wparam.0 & MK_SHIFT != 0, clicks);
+            }
+            sync_bar(hwnd);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            if wparam.0 & MK_LBUTTON != 0 && unsafe { GetCapture() } == hwnd {
+                if let Some(d) = doc(hwnd) {
+                    let (x, y) = mouse_pos(hwnd, lparam.0);
+                    d.mouse_drag(x, y);
+                }
+                sync_bar(hwnd);
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            if unsafe { GetCapture() } == hwnd {
+                let _ = unsafe { ReleaseCapture() };
             }
             return LRESULT(0);
         }
@@ -367,17 +429,17 @@ mod tests {
 
     #[test]
     fn shift_arrows_ctrl_shift_arrows_shift_home_end_and_ctrl_a_select() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{SetKeyboardState, GetKeyboardState};
         let hwnd = editor();
-        type_str(hwnd, "one two
-three");
+        type_str(hwnd, "one two\nthree");
         let sel = |h: HWND| doc(h).unwrap().selection();
-        // GetKeyState reads the thread's key table, which a test can set.
-        let hold = |vk: u16, on: bool| unsafe {
-            let mut t = [0u8; 256];
-            let _ = GetKeyboardState(&mut t);
-            t[usize::from(vk)] = if on { 0x80 } else { 0 };
-            let _ = SetKeyboardState(&t);
+        let hold = |vk: u16, on: bool| {
+            HELD.with(|h| {
+                let mut h = h.borrow_mut();
+                h.retain(|k| *k != vk);
+                if on {
+                    h.push(vk);
+                }
+            })
         };
         hold(VK_SHIFT.0, true);
         send(hwnd, WM_KEYDOWN, usize::from(VK_LEFT.0), 0);
@@ -395,6 +457,36 @@ three");
         hold(VK_CONTROL.0, false);
         send(hwnd, WM_KEYDOWN, usize::from(VK_LEFT.0), 0);
         assert_eq!(sel(hwnd), None);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn the_mouse_drags_shift_clicks_and_double_and_triple_clicks_select() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
+        type_str(hwnd, "one two\nthree");
+        let sel = |h: HWND| doc(h).unwrap().selection();
+        let pt = |x: i32, y: i32| (x & 0xFFFF) as isize | ((y as isize) << 16);
+        let lh = doc(hwnd).unwrap().renderer().line_height() as i32;
+        // Drag from the start of the text past its end, then onto the second row.
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD, 4));
+        send(hwnd, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + 300, 4));
+        assert_eq!(sel(hwnd), Some(0..7));
+        send(hwnd, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + 300, lh + 4));
+        assert_eq!(sel(hwnd), Some(0..13));
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD + 300, lh + 4));
+        // Moving without the button does nothing.
+        send(hwnd, WM_MOUSEMOVE, 0, pt(PAD, 4));
+        assert_eq!(sel(hwnd), Some(0..13));
+        // A click far from the last one puts the caret there, and Shift+click extends from it.
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + 300, lh + 40));
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD + 300, lh + 40));
+        assert_eq!(sel(hwnd), None);
+        send(hwnd, WM_LBUTTONDOWN, MK_SHIFT | MK_LBUTTON, pt(PAD, 4));
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD, 4));
+        assert_eq!(sel(hwnd), Some(0..13));
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
@@ -469,7 +561,7 @@ three");
             )
             .unwrap();
             let hwnd = create(Some(parent), 7).unwrap();
-            NOTICES.with(|n| n.set(0));
+                NOTICES.with(|n| n.set(0));
             type_str(hwnd, "ab");
             send(hwnd, WM_CHAR, 0x08, 0);
             // A caret move is not an edit.

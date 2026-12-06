@@ -74,3 +74,7 @@ Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in t
 ## HP-17 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end, and set Shift and Ctrl in their own thread key table, which they clear. No processes were started and no files were moved.
+
+## HP-18 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end, and a press in the mouse test takes mouse capture that the following release gives back. No processes were started and no files were moved.
