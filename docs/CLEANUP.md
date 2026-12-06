@@ -36,3 +36,6 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktr
 
 ## HP-40 (2026-12-06)
 Built a copy of the source with a temporary panic trigger in the session scratchpad (`hp40` and `hp40-target`), ran its debug exe once on the sample vault (PID stopped by itself, it panicked) and left the repo source untouched. The scratch copy stays in the scratchpad. No hushpad process was left and the installed Hushpad was not touched. The test crash file in %TEMP% was left in place.
+
+## HP-7 (2026-12-06)
+Started one debug sample process (PID 9028) and stopped it by PID, no hushpad process left. To fail saves I added a deny-write ACE for my user on the sample vault folder in %TEMP%\Hushpad-sample, then removed it with `icacls <dir> /remove:d <user>` and confirmed no deny entry remains. The installed Hushpad and the real vault were not touched. The check script is in the session scratchpad.

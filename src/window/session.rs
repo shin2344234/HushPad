@@ -688,12 +688,52 @@ pub(super) fn check_inactivity() {
 
 // ---- Saving ----
 
-pub(super) fn report_save_error(app: &mut App, e: &VaultError) {
-    if app.save_error_shown {
-        return;
+/// What the window does after a save attempt.
+#[derive(Debug, PartialEq)]
+pub(super) struct SaveNext {
+    /// The red not-saved bar shows.
+    pub bar: bool,
+    /// Milliseconds until the next try, or None when nothing is left to retry.
+    pub retry_ms: Option<u32>,
+}
+
+pub(super) fn save_next(ok: bool) -> SaveNext {
+    if ok {
+        SaveNext { bar: false, retry_ms: None }
+    } else {
+        SaveNext { bar: true, retry_ms: Some(SAVE_RETRY_MS) }
     }
-    app.save_error_shown = true;
-    info_box(&format!("Hushpad couldn't save to disk: {e}\n\nYour notes stay open. It will keep trying."));
+}
+
+/// A write failed. Show the bar. `save_all` keeps retrying.
+pub(super) fn report_save_error(_app: &mut App, _e: &VaultError) {
+    H.with(|h| h.save_failing.set(true));
+    invalidate();
+}
+
+/// Rebuilds the layout when the bar appeared or went away.
+fn sync_save_bar() {
+    let on = H.with(|h| h.save_failing.get());
+    if H.with(|h| h.save_bar_laid_out.replace(on)) != on {
+        layout(main_hwnd());
+    }
+}
+
+pub(super) fn paint_save_bar(hwnd: HWND, hdc: HDC, rc: RECT, font: HFONT) {
+    let dpi = dpi_of(hwnd);
+    let bar = RECT { top: rc.bottom - scale(BAR_H, dpi), ..rc };
+    let brush = unsafe { CreateSolidBrush(SAVE_BAR_BG) };
+    let mut text: Vec<u16> = "Your notes aren't saved yet. Hushpad will keep trying every 5 seconds.".encode_utf16().collect();
+    let mut r = RECT { left: bar.left + scale(PAD, dpi), right: bar.right - scale(PAD, dpi), ..bar };
+    unsafe {
+        FillRect(hdc, &bar, brush);
+        let _ = DeleteObject(brush.into());
+        let old = SelectObject(hdc, font.into());
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+        DrawTextW(hdc, &mut text, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, old);
+    }
 }
 
 /// Writes every changed note, then the note list.
@@ -717,14 +757,18 @@ pub fn save_all() {
             }
             Ok(())
         })();
-        match outcome {
-            Ok(()) => app.save_error_shown = false,
-            Err(e) => {
-                report_save_error(app, &e);
-                schedule_save();
+        match save_next(outcome.is_ok()) {
+            SaveNext { bar: false, .. } => H.with(|h| h.save_failing.set(false)),
+            SaveNext { retry_ms: Some(_), .. } => {
+                if let Err(e) = &outcome {
+                    report_save_error(app, e);
+                }
+                schedule_save_retry();
             }
+            SaveNext { .. } => {}
         }
     });
+    sync_save_bar();
     if result.is_none() {
         // The state was busy. Try again shortly.
         schedule_save();
@@ -949,5 +993,23 @@ mod tests {
         for e in [HelloError::Unsupported, HelloError::Canceled, HelloError::DeviceLocked, HelloError::Failed("x".into())] {
             assert!(matches!(setup_next(Err(e)), SetupNext::NeedsHello(m) if !m.is_empty()));
         }
+    }
+    #[test]
+    fn failing_saves_show_the_bar_and_retry_every_5_s_until_one_works() {
+        // Two failed saves, then a good one.
+        let attempts = [false, false, true];
+        let mut bar = false;
+        let mut delays = Vec::new();
+        for ok in attempts {
+            let next = save_next(ok);
+            bar = next.bar;
+            if let Some(ms) = next.retry_ms {
+                delays.push(ms);
+                assert!(bar, "the bar stays up while saves fail");
+            }
+        }
+        assert_eq!(delays, [5000, 5000]);
+        assert!(!bar, "a save that works removes the bar");
+        assert_eq!(save_next(true), SaveNext { bar: false, retry_ms: None });
     }
 }
