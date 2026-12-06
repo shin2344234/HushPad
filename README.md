@@ -2,7 +2,7 @@
 
 Hushpad is a small Windows 11 notes app. A global shortcut shows and hides it. Notes are markdown that renders as you type, they live in tabs, and they're encrypted on disk until Windows Hello or a 24-word recovery key unlocks them.
 
-It's one native executable of about 920 KB with no webview. A release build sitting in the tray uses about 3.5 MB of private memory.
+It's one native executable of about 1.1 MB with no webview. A release build sitting in the tray uses about 2.6 MB of private memory.
 
 ## Installing
 
@@ -69,7 +69,7 @@ Hushpad protects notes at rest. Someone who gets the vault folder from a stolen 
 These are the limits:
 
 - While Hushpad is unlocked, anything running as your Windows account can read its memory, its window, or your keystrokes. Hushpad can't defend against malware once you've unlocked it. Lock when you step away, or set a short timer.
-- The editor is the Windows RichEdit control. It frees its own buffers without wiping them, so fragments of note text can stay in freed memory until Windows reuses it. In `tools\memscan.ps1` runs, Hushpad's own code left no note text behind after locking, while typing into a note left RichEdit holding up to three copies of the text after the caret. Windows can also write process memory to the page file or the hibernation file. BitLocker on the system drive covers both.
+- The editor is Hushpad's own control, not a Windows one. It keeps note text in buffers that are overwritten before they are freed, and draws it through DirectWrite without keeping a copy. In `tools\memscan.ps1` runs, locking left no copy of the typed text or of other notes in Hushpad's private memory. Windows can also write process memory to the page file or the hibernation file. BitLocker on the system drive covers both.
 - Screenshot hiding uses `WDA_EXCLUDEFROMCAPTURE`. Snipping Tool, screen recorders and the screen sharing in Teams and Discord honor it. A phone camera doesn't, and neither do capture tools that run with driver access.
 - Copied text carries the formats that keep it out of Windows clipboard history and cloud clipboard, and Hushpad clears it after 30 seconds. Third-party clipboard managers may ignore those formats.
 - The erase-after-wrong-keys setting stops guessing inside Hushpad only. Someone who copied the vault files can keep guessing on their own machine. The recovery key's 256 bits make that hopeless. A short note password is the weak point, and Argon2id only slows guessing down.

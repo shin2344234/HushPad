@@ -284,3 +284,6 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - Debug Hushpad, started by `tools/checks.ps1 -Only clipboard,wrap,tasks,findpaint,panel,open`, was stopped each time by Stop-App, by PID. No hushpad process is left. The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
 - README line 72 still describes RichEdit; HP-60 owns the README numbers and text.
 - No other files, emulators or ports were used.
+
+## HP-60 (2026-12-06)
+- Nothing needed cleaning. The release exe was started from `target/release` against a scratch `APPDATA` folder (`%TEMP%\hp60-appdata`, left in place, holds an empty first-run vault) and stopped by its PID. No hushpad process is left. No emulator, port or archive was used.
