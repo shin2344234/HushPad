@@ -193,6 +193,11 @@ struct App {
 }
 
 thread_local! {
+    /// Skip notices waiting to be shown by `WM_SKIP_NOTICE`, oldest first.
+    static NOTICES: RefCell<std::collections::VecDeque<String>> = const { RefCell::new(std::collections::VecDeque::new()) };
+}
+
+thread_local! {
     static H: Handles = Handles {
         hwnd: Cell::new(HWND::default()),
         find_edit: Cell::new(HWND::default()),
@@ -1442,10 +1447,11 @@ fn on_drop_files(files: &[std::path::PathBuf]) {
         }
     }
     if let Some(text) = images::skip_message(too_big, not_image) {
-        let notice = Box::into_raw(Box::new(text));
-        let posted = unsafe { PostMessageW(Some(main_hwnd()), WM_SKIP_NOTICE, WPARAM(0), LPARAM(notice as isize)) };
-        if posted.is_err() {
-            drop(unsafe { Box::from_raw(notice) });
+        NOTICES.with(|n| n.borrow_mut().push_back(text));
+        // The message carries no data. A copy posted from another program finds
+        // the queue empty and does nothing.
+        if unsafe { PostMessageW(Some(main_hwnd()), WM_SKIP_NOTICE, WPARAM(0), LPARAM(0)) }.is_err() {
+            NOTICES.with(|n| n.borrow_mut().pop_back());
         }
     }
 }
@@ -2111,11 +2117,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(isize::from(paste_image(focus)));
         }
         editor::control::WM_EDITOR_DROP_FILES => {
-            on_drop_files(unsafe { &*(lparam.0 as *const Vec<std::path::PathBuf>) });
+            let Some(files) = editor::control::take_dropped_files() else { return LRESULT(0) };
+            on_drop_files(&files);
             return LRESULT(1);
         }
         WM_SKIP_NOTICE => {
-            let text = unsafe { Box::from_raw(lparam.0 as *mut String) };
+            let Some(text) = NOTICES.with(|n| n.borrow_mut().pop_front()) else { return LRESULT(0) };
             let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
             unsafe {
                 MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);

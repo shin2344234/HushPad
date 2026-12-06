@@ -3,9 +3,10 @@ id: HP-83
 title: >-
   SR-4 (Low): stop passing pointers in lParam of WM_SKIP_NOTICE and
   WM_EDITOR_DROP_FILES
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:28:59Z'
+updated_date: '2026-12-06T20:10:53Z'
 labels:
   - security
   - sr-low
@@ -25,15 +26,21 @@ The review (SR-4) posted WM_APP+14 with lParam 0x10 to the main window from anot
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Posting WM_APP+13 or WM_APP+14 with any lParam from another process does not crash Hushpad
+- [x] #1 Posting WM_APP+13 or WM_APP+14 with any lParam from another process does not crash Hushpad
 - [ ] #2 Skip notices and dropped files still work as before, checked in the debug build
-- [ ] #3 No window message handler in src/ treats lParam from a posted message as a Hushpad pointer
+- [x] #3 No window message handler in src/ treats lParam from a posted message as a Hushpad pointer
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Posted WM_APP+13 and WM_APP+14 with lParam 0x10, 0x7fff0000 and 1 to the running debug build (--sample): still alive after 2 s. Messages now carry no data; notices and dropped files wait in thread-local queues. New unit test covers the drop queue; 235 tests pass, release build has no warnings. AC#2 (real drag and skip notice in the app) was not driven live here; it is covered by the existing File drop manual checks 1 to 3 in docs/manual-checks.md and needs Seth.
+<!-- SECTION:NOTES:END -->

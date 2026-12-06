@@ -285,10 +285,21 @@ pub const WM_EDITOR_KEY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP +
 /// held an image and it took it, so the editor pastes no text.
 pub const WM_EDITOR_PASTE_IMAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
 
-/// Sent to the parent when files are let go over the text area. lParam points to
-/// a `Vec<PathBuf>` that lives only for the call. The editor has already put the
-/// caret at the drop point.
+/// Sent to the parent when files are let go over the text area. The message
+/// carries no data, since a posted message from another process can hold any
+/// value. The paths wait in `DROPPED_FILES` and the parent takes them with
+/// `take_dropped_files`. The editor has already put the caret at the drop point.
 pub const WM_EDITOR_DROP_FILES: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 13;
+
+thread_local! {
+    static DROPPED_FILES: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The files of the drop in progress, once. `None` when no drop is waiting, as
+/// when another program sent `WM_EDITOR_DROP_FILES` on its own.
+pub fn take_dropped_files() -> Option<Vec<std::path::PathBuf>> {
+    DROPPED_FILES.with(|d| d.borrow_mut().take())
+}
 
 /// Asks the parent window a yes or no question. A window with no parent answers no.
 fn ask_parent(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> bool {
@@ -577,8 +588,11 @@ fn drop_files_at(hwnd: HWND, pt: POINTL, files: &[std::path::PathBuf]) -> bool {
         d.mouse_down(x, y, false, 1);
     }
     sync_bar(hwnd);
-    let files = files.to_vec();
-    ask_parent(hwnd, WM_EDITOR_DROP_FILES, 0, std::ptr::from_ref(&files) as isize)
+    DROPPED_FILES.with(|d| *d.borrow_mut() = Some(files.to_vec()));
+    let taken = ask_parent(hwnd, WM_EDITOR_DROP_FILES, 0, 0);
+    // A parent that never took them (no parent, or it ignored the message) leaves none behind.
+    DROPPED_FILES.with(|d| d.borrow_mut().take());
+    taken
 }
 
 /// Puts text dropped from another program at a screen point.
@@ -1875,6 +1889,20 @@ some text");
         select(hwnd, 0, 4);
         chord(hwnd, &[VK_CONTROL.0], u16::from(b'B'));
         assert!(text(hwnd).starts_with("**\u{1F600}** x"), "{:?}", text(hwnd));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// A message from another program carries no files, and a drop with no parent
+    /// to take the files leaves none queued.
+    #[test]
+    fn dropped_files_reach_the_parent_only_through_the_queue() {
+        assert!(take_dropped_files().is_none());
+        let hwnd = editor();
+        let pt = POINTL { x: 0, y: 0 };
+        assert!(!drop_files_at(hwnd, pt, &[std::path::PathBuf::from("a.png")]));
+        assert!(take_dropped_files().is_none());
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
