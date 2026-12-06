@@ -1,9 +1,10 @@
 ---
 id: HP-61
 title: v1 release check
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:21Z'
+updated_date: '2026-12-06T17:49:53Z'
 labels: []
 milestone: m-0
 dependencies:

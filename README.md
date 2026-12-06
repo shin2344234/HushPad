@@ -64,6 +64,8 @@ Saves happen half a second after typing stops. Every write goes to a temporary f
 
 ## Threat model
 
+Hushpad has had no outside security review. No independent person or firm has audited its code or its encryption. Treat the limits below as the full list of what it does and does not defend against, and keep notes you can't afford to expose out of it.
+
 Hushpad protects notes at rest. Someone who gets the vault folder from a stolen laptop, a backup, a sync service or a copied drive sees only ciphertext. Without the vault key, Windows Hello on this PC, or the recovery key, the notes stay sealed. Locking drops the vault key and every note key from memory, overwrites the editor text, and destroys the editor controls.
 
 These are the limits:
