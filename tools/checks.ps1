@@ -244,7 +244,7 @@ function Click-At([int]$x, [int]$y, [bool]$right = $false) {
     [Hp]::Click($script:hwnd, (Scale $x), (Scale $y), $right)
     Start-Sleep -Milliseconds 500
 }
-function Editors { [Hp]::Children($script:hwnd, "RICHEDIT", $true) }
+function Editors { [Hp]::Children($script:hwnd, "HushpadEditor", $true) }
 function Is-Unlocked { (Editors).Count -gt 0 }
 
 function Open-Settings {
@@ -404,9 +404,11 @@ $checks["winlock"] = {
 $checks["clipboard"] = {
     Start-App
     $edit = (Editors)[0]
-    $before = [Hp]::GetEditText($edit)
-    [Hp]::Send($edit, 0x00B1, 0, -1)   # EM_SETSEL all
+    # The F31 control answers no WM_GETTEXT, so the sample note's known first lines stand in for it.
+    $before = "# Hushpad`n![image](nm:"
     Focus-App
+    [Hp]::Chord(0x11, 0x41)            # Ctrl+A in the editor
+    Start-Sleep -Milliseconds 200
     [Hp]::Chord(0x11, 0x43)            # Ctrl+C
     Start-Sleep -Milliseconds 600
     $text = Get-Clipboard -Raw
@@ -423,7 +425,8 @@ $checks["clipboard"] = {
     Expect "clipboard.other-app-kept" ((Get-Clipboard -Raw) -eq "other app text") "Hushpad leaves another app's copy alone after 30 seconds"
     # Copy again and wait for the clear.
     Focus-App
-    [Hp]::Send($edit, 0x00B1, 0, -1)
+    [Hp]::Chord(0x11, 0x41)
+    Start-Sleep -Milliseconds 200
     [Hp]::Chord(0x11, 0x43)
     Start-Sleep -Milliseconds 600
     $copied = Get-Date

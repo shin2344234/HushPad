@@ -161,3 +161,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-33 (2026-12-06)
 
 Nothing needed cleaning. `tools\memscan.ps1` started a debug `hushpad.exe --sample` and stopped it by its PID at the end of its own run. No files were moved.
+
+## HP-34 (2026-12-06)
+
+Nothing needed cleaning. Each live run started a debug `hushpad.exe --sample` and stopped it by its PID. Screenshots and the driver scripts sat in the session scratchpad, outside the repo, so nothing moved. No emulator was running.

@@ -139,3 +139,19 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 ## Run 2026-12-06 08:21, eae565f
 - 2026-12-06 08:21:32 | PASS | wrap.default-on | a fresh sample vault has Wrap long lines on
 - 2026-12-06 08:21:35 | PASS | wrap.saved-off | turning the switch off is saved in the vault settings
+
+## Run 2026-12-06 09:32, acb22c3
+- 2026-12-06 09:31:46 | FAIL | clipboard.paste | the copied note text is on the clipboard as plain text
+- 2026-12-06 09:31:46 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
+- 2026-12-06 09:32:17 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
+- 2026-12-06 09:32:49 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
+- 2026-12-06 09:32:53 | PASS | capture.sample-off | the sample opens with hiding off, affinity 0x0
+- 2026-12-06 09:32:54 | PASS | capture.on | hiding on sets display affinity 0x11 (read 0x11)
+- 2026-12-06 09:32:54 | PASS | capture.grab-hides-window | a screen grab with hiding on no longer shows the settings page, 58% of sampled pixels differ from the grab with hiding off
+- 2026-12-06 09:32:56 | PASS | capture.off-again | hiding off again sets affinity 0x0 (read 0x0)
+
+## Run 2026-12-06 09:34, acb22c3
+- 2026-12-06 09:33:18 | PASS | clipboard.paste | the copied note text is on the clipboard as plain text
+- 2026-12-06 09:33:18 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
+- 2026-12-06 09:33:49 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
+- 2026-12-06 09:34:21 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
