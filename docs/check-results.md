@@ -1973,3 +1973,19 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 16:29:34 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
 - 2026-12-06 16:29:36 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 249,249,249)
 - 2026-12-06 16:29:36 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png
+
+## Run 2026-12-06 17:13, 2f2e7b3, release build, by hand
+
+Seth ran the human list in docs/manual-checks.md on the release build and on the installer built from 2f2e7b3 by tools\build-installer.ps1.
+
+- 2026-12-06 17:13:57 | PASS | human.hello-unlock | the Hello prompt opened on Hushpad's monitor in front of it, and the notes opened
+- 2026-12-06 17:13:57 | PASS | human.hello-cancel | after cancelling the prompt Hushpad stayed locked with the reason in red and both buttons, and Hello unlocked it afterward
+- 2026-12-06 17:13:57 | PASS | human.password-hello | on a fresh vault: the old vault predated note passwords and refused one until a recovery-key unlock, so it was archived (docs/CLEANUP.md) and setup made a new one. The tab kept its padlock after a Hello unlock
+- 2026-12-06 17:13:57 | PASS | human.win-l | Win+L locked with a timer set. With the timer on Never and "Lock when Windows locks or sleeps" off, Hushpad stayed unlocked. The checklist wording was fixed, since the row shows only with the timer on Never
+- 2026-12-06 17:13:57 | PASS | human.sleep | sleep from the Start menu locked Hushpad, and Hello unlocked it
+- 2026-12-06 17:13:57 | PASS | human.signin | after sign-out and sign-in Hushpad was in the tray, hidden and locked, and Hello unlocked it
+- 2026-12-06 17:13:57 | PASS | human.installer-1 | installer-1 passed by hand
+- 2026-12-06 17:13:57 | PASS | human.installer-2 | installer-2 passed by hand
+- 2026-12-06 17:13:57 | PASS | human.installer-3 | installer-3 passed by hand
+- 2026-12-06 17:13:57 | PASS | human.installer-4 | installer-4 passed by hand
+- 2026-12-06 17:13:57 | PASS | human.installer-5 | the Yes uninstall removed the vault folder. The first restore brought back an October vault because the backup copy nested inside an old Desktop\Hushpad-backup folder. That was a mistake in the given command, not the app. With today's vault restored, Hushpad opened with Hello

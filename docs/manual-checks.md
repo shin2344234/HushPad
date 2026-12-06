@@ -22,9 +22,9 @@ Build with `cargo build --release`, then start `target\release\hushpad.exe` from
 
 1. `human.hello-unlock`. Lock with Ctrl+L and choose Unlock with Windows Hello. The prompt should open on the same monitor as Hushpad and in front of it, and the notes should open. If you have a second monitor, move Hushpad there and repeat.
 2. `human.hello-cancel`. Lock, start the unlock and cancel the Hello prompt. Hushpad should stay on the locked screen, show Windows' reason in red and still offer both buttons. Unlock with Windows Hello afterward and check it works.
-3. `human.win-l`. With "Lock when Windows locks or sleeps" on, press Win+L, sign back in and show Hushpad. It should be locked. Then turn the setting off, set the timer to Never, press Win+L again and sign in. Hushpad should still be unlocked. Turn the setting back on.
-4. `human.sleep`. With the setting on, put the PC to sleep from the Start menu and wake it. Hushpad should be locked. Unlock with Windows Hello.
-5. `human.password-hello`. Set a password on a throwaway tab, lock with Ctrl+L and unlock with Windows Hello. That tab should show a padlock and stay locked. Remove its password from the tab menu when you are done.
+3. `human.win-l`. With the lock timer on anything but Never, press Win+L, sign back in and show Hushpad. It should be locked. Then set the timer to Never. The row "Lock when Windows locks or sleeps" shows only then. Turn it off, press Win+L again and sign in. Hushpad should still be unlocked. Turn the setting back on.
+4. `human.sleep`. With the timer on Never and "Lock when Windows locks or sleeps" on, put the PC to sleep from the Start menu and wake it. Hushpad should be locked. Unlock with Windows Hello.
+5. `human.password-hello`. Set a password on a throwaway tab, lock with Ctrl+L and unlock with Windows Hello. That tab should show a padlock and stay locked. Remove its password from the tab menu when you are done. A vault made before note passwords existed refuses the password until you lock it and unlock it once with the recovery key.
 6. `human.signin`. Turn on starting at sign-in, sign out and sign back in. Hushpad should be in the tray, hidden and locked. Show it and unlock with Windows Hello. Turn the setting off again if you don't want it.
 
 The Installer section needs Hello too, in its steps 2 and 4. Run that section on the release installer in the same sitting and record each step it has as `human.installer-1` to `human.installer-5`.
@@ -65,9 +65,11 @@ The timer counts from your last key press or click in Hushpad. Using other apps 
 
 Scripted as `winlock`: steps 1 to 3, by posting the messages Windows sends for a lock and for sleep. By hand: a real Win+L and a real sleep once, and step 4, which needs real Windows Hello (human list steps 1 to 4).
 
-1. With "Lock when Windows locks or sleeps" on, press Win+L, sign back in, and show Hushpad. It should be locked.
-2. Turn the setting off, set the timer to Never, and press Win+L again. Hushpad should still be unlocked after you sign in.
-3. With the setting on, put the PC to sleep from the Start menu and wake it. Hushpad should be locked.
+With a lock timer set, Hushpad always locks on Win+L and on sleep. The row "Lock when Windows locks or sleeps" shows in settings only when the timer is Never.
+
+1. With the timer on anything but Never, press Win+L, sign back in, and show Hushpad. It should be locked.
+2. Set the timer to Never, turn "Lock when Windows locks or sleeps" off, and press Win+L again. Hushpad should still be unlocked after you sign in.
+3. Turn the setting back on, put the PC to sleep from the Start menu and wake it. Hushpad should be locked.
 4. Unlock with Windows Hello each time and check the prompt opens on the same monitor as Hushpad and in front of it.
 
 ## Task box and links
@@ -110,7 +112,9 @@ Scripted as `export`: both steps, with the image check done by reading the expor
 
 ## Recovery key delay and erase
 
-Scripted as `recovery`: all six steps, on a copy of the sample vault started with `--vault`, so a restart keeps the count. It compares `%APPDATA%\Hushpad` before and after. The instructions below are for doing it by hand on a real debug vault.
+Scripted as `recovery`, for a vault without Windows Hello (D-031), on a copy of the sample vault started with `--vault` so a restart keeps the count. Two wrong keys set the count in `vault.json` to 1 and 2 with no wait, the count survives a restart, and the third wrong key erases the vault. It compares `%APPDATA%\Hushpad` before and after. The script never enters the right key, because on a vault without Hello that enrolls Hello again and raises a real prompt. The unit test `right_recovery_key_opens_without_hello` covers that reset.
+
+The steps below are for a vault with Windows Hello (D-030), where the count is sealed and the waits apply. Nothing scripted covers them, and they raise real Hello prompts.
 
 Use a debug build for these, since a wrong key here can erase the vault. Start with `target\debug\hushpad.exe` and set up a vault with a few notes you don't need. Keep the recovery key it shows.
 
