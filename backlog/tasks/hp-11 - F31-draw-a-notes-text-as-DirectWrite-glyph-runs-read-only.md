@@ -1,9 +1,10 @@
 ---
 id: HP-11
 title: 'F31: draw a note''s text as DirectWrite glyph runs, read only'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06T05:26:06Z'
+updated_date: '2026-12-06T05:52:57Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -23,14 +24,22 @@ Files: src/editor.rs, new module under src/editor.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Given a note is open in the new control, then its text is shaped with IDWriteTextAnalyzer and drawn as Direct2D glyph runs
-- [ ] #2 The renderer receives glyph indices only, never the note text string
+- [x] #1 Given a note is open in the new control, then its text is shaped with IDWriteTextAnalyzer and drawn as Direct2D glyph runs
+- [x] #2 The renderer receives glyph indices only, never the note text string
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Files: Cargo.toml, Cargo.lock, src/editor.rs, src/editor/render.rs. Plan: move D2D/DWrite features to [dependencies] (Seth approved in chat 2026-12-06); add src/editor/render.rs with Renderer (shape lines through IDWriteTextAnalyzer, wipe the UTF-16 copy, ShapedLine holds glyph data only) and draw() that takes ShapedLine only; test by drawing onto a WIC bitmap.
+
+Verified with cargo build (no warnings) and cargo test (92 pass): the renderer test shapes through IDWriteTextAnalyzer and draws glyph runs onto a WIC bitmap; Renderer::draw takes only ShapedLine (glyph indices, advances, offsets). Default script analysis, see D-301.
+<!-- SECTION:NOTES:END -->

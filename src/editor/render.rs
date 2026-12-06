@@ -1,0 +1,411 @@
+//! Read-only text drawing for the new editor (F31, D-015). Text is shaped
+//! with IDWriteTextAnalyzer and drawn as Direct2D glyph runs. Shaping is the
+//! only step that sees the note text, and it works on a UTF-16 copy that is
+//! overwritten before it is freed. `draw` takes `ShapedLine` values, which hold
+//! glyph indices and metrics and no text, so the renderer never receives the
+//! note string.
+
+// Nothing calls this until the editor control is switched on (HP-32).
+#![allow(dead_code)]
+
+use std::mem::{ManuallyDrop, size_of};
+
+use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY};
+use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1RenderTarget};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES,
+    DWRITE_SHAPING_TEXT_PROPERTIES, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    IDWriteFontFace, IDWriteTextAnalyzer,
+};
+use windows::core::{BOOL, Error, HRESULT, PCWSTR, Result, w};
+use zeroize::Zeroizing;
+
+/// ERROR_INSUFFICIENT_BUFFER as an HRESULT: GetGlyphs wants a larger glyph array.
+const E_NOT_SUFFICIENT_BUFFER: HRESULT = HRESULT(0x8007007A_u32 as i32);
+
+/// One line of a note after shaping. Glyph data only, no text.
+#[derive(Default)]
+pub struct ShapedLine {
+    pub glyphs: Vec<u16>,
+    pub advances: Vec<f32>,
+    pub offsets: Vec<DWRITE_GLYPH_OFFSET>,
+    /// True where the glyph is a blank, so a wrap may break after it.
+    pub blank: Vec<bool>,
+    /// True when the line continues on the next row because of a wrap.
+    pub wrapped: bool,
+    /// Byte offset in the note of the text each glyph starts at. Offsets, not text.
+    pub starts: Vec<u32>,
+    /// Byte offset one past the row's last character, or the line's start when the row is empty.
+    pub end: u32,
+}
+
+impl ShapedLine {
+    pub fn width(&self) -> f32 {
+        self.advances.iter().sum()
+    }
+
+    fn slice(&self, a: usize, b: usize) -> ShapedLine {
+        ShapedLine {
+            glyphs: self.glyphs[a..b].to_vec(),
+            advances: self.advances[a..b].to_vec(),
+            offsets: self.offsets[a..b].to_vec(),
+            blank: self.blank[a..b].to_vec(),
+            wrapped: false,
+            starts: self.starts[a..b].to_vec(),
+            end: if b < self.starts.len() { self.starts[b] } else { self.end },
+        }
+    }
+
+    /// The byte offset where the row's text begins.
+    pub fn first(&self) -> u32 {
+        self.starts.first().copied().unwrap_or(self.end)
+    }
+
+    /// Splits the line into rows no wider than `width`. A row breaks after the
+    /// last blank that fits, or inside a word when the word is wider than the
+    /// row. Every row holds at least one glyph, so the loop always ends.
+    pub fn wrap(&self, width: f32) -> Vec<ShapedLine> {
+        if self.glyphs.is_empty() || self.width() <= width {
+            return vec![self.slice(0, self.glyphs.len())];
+        }
+        let mut rows = Vec::new();
+        let mut start = 0;
+        while start < self.glyphs.len() {
+            let mut used = 0.0;
+            let mut end = start;
+            let mut last_blank = None;
+            while end < self.glyphs.len() && (end == start || used + self.advances[end] <= width) {
+                used += self.advances[end];
+                if self.blank[end] {
+                    last_blank = Some(end + 1);
+                }
+                end += 1;
+            }
+            // Break after the last blank unless the row ran to the end of the line.
+            if end < self.glyphs.len() && !self.blank[end - 1] {
+                if let Some(b) = last_blank {
+                    end = b;
+                }
+            }
+            rows.push(self.slice(start, end));
+            start = end;
+        }
+        let last = rows.len() - 1;
+        for row in &mut rows[..last] {
+            row.wrapped = true;
+        }
+        rows
+    }
+}
+
+pub struct Renderer {
+    analyzer: IDWriteTextAnalyzer,
+    face: IDWriteFontFace,
+    em: f32,
+    ascent: f32,
+    line_height: f32,
+}
+
+impl Renderer {
+    /// Opens `family` (for example "Segoe UI") at `em` device-independent pixels.
+    pub fn new(family: PCWSTR, em: f32) -> Result<Self> {
+        unsafe {
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let mut coll: Option<IDWriteFontCollection> = None;
+            dwrite.GetSystemFontCollection(&mut coll, false)?;
+            let coll = coll.ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
+            let mut index = 0u32;
+            let mut exists = BOOL(0);
+            coll.FindFamilyName(family, &mut index, &mut exists)?;
+            if !exists.as_bool() {
+                return Err(Error::from(E_FAIL));
+            }
+            let font = coll.GetFontFamily(index)?.GetFirstMatchingFont(
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+            )?;
+            let face = font.CreateFontFace()?;
+            let analyzer = dwrite.CreateTextAnalyzer()?;
+            let mut m = DWRITE_FONT_METRICS::default();
+            face.GetMetrics(&mut m);
+            let scale = em / f32::from(m.designUnitsPerEm);
+            let ascent = f32::from(m.ascent) * scale;
+            let line_height = (f32::from(m.ascent) + f32::from(m.descent) + f32::from(m.lineGap)) * scale;
+            Ok(Renderer { analyzer, face, em, ascent, line_height })
+        }
+    }
+
+    pub fn line_height(&self) -> f32 {
+        self.line_height
+    }
+
+    /// Splits `text` at line feeds and shapes each line. The UTF-16 copy the
+    /// analyzer reads is zeroed before it is freed.
+    pub fn shape(&self, text: &str) -> Result<Vec<ShapedLine>> {
+        let mut base = 0;
+        text.split('\n')
+            .map(|l| {
+                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base);
+                base += l.len() + 1;
+                line
+            })
+            .collect()
+    }
+
+    /// Like `shape`, then wraps every line to `width`. Rewrapping on a resize
+    /// means calling `ShapedLine::wrap` again with the new width.
+    pub fn shape_wrapped(&self, text: &str, width: f32) -> Result<Vec<ShapedLine>> {
+        Ok(self.shape(text)?.iter().flat_map(|l| l.wrap(width)).collect())
+    }
+
+    fn shape_line(&self, line: &str, base: usize) -> Result<ShapedLine> {
+        let utf16: Zeroizing<Vec<u16>> = Zeroizing::new(line.encode_utf16().collect());
+        let len = utf16.len();
+        if len == 0 {
+            return Ok(ShapedLine { end: base as u32, ..ShapedLine::default() });
+        }
+        // The default script analysis suits Latin text. AnalyzeScript needs a COM
+        // callback object, which needs a new crate (P9.14); see D-301.
+        let analysis = DWRITE_SCRIPT_ANALYSIS::default();
+        let mut cluster = vec![0u16; len];
+        let mut tprops = vec![DWRITE_SHAPING_TEXT_PROPERTIES::default(); len];
+        let mut max = len * 3 / 2 + 16;
+        loop {
+            let mut glyphs = vec![0u16; max];
+            let mut gprops = vec![DWRITE_SHAPING_GLYPH_PROPERTIES::default(); max];
+            let mut count = 0u32;
+            let r = unsafe {
+                self.analyzer.GetGlyphs(
+                    PCWSTR(utf16.as_ptr()),
+                    len as u32,
+                    &self.face,
+                    false,
+                    false,
+                    &analysis,
+                    w!("en-US"),
+                    None,
+                    None,
+                    None,
+                    0,
+                    max as u32,
+                    cluster.as_mut_ptr(),
+                    tprops.as_mut_ptr(),
+                    glyphs.as_mut_ptr(),
+                    gprops.as_mut_ptr(),
+                    &mut count,
+                )
+            };
+            match r {
+                Err(e) if e.code() == E_NOT_SUFFICIENT_BUFFER => {
+                    max *= 2;
+                    continue;
+                }
+                other => other?,
+            }
+            let n = count as usize;
+            glyphs.truncate(n);
+            gprops.truncate(n);
+            let mut advances = vec![0f32; n];
+            let mut offsets = vec![DWRITE_GLYPH_OFFSET::default(); n];
+            unsafe {
+                self.analyzer.GetGlyphPlacements(
+                    PCWSTR(utf16.as_ptr()),
+                    cluster.as_ptr(),
+                    tprops.as_mut_ptr(),
+                    len as u32,
+                    glyphs.as_ptr(),
+                    gprops.as_ptr(),
+                    count,
+                    &self.face,
+                    self.em,
+                    false,
+                    false,
+                    &analysis,
+                    w!("en-US"),
+                    None,
+                    None,
+                    0,
+                    advances.as_mut_ptr(),
+                    offsets.as_mut_ptr(),
+                )?;
+            }
+            // The cluster map gives the first glyph of each UTF-16 unit. A glyph is
+            // a blank when a space or tab unit starts it.
+            let mut blank = vec![false; n];
+            for (i, u) in utf16.iter().enumerate() {
+                if *u == 0x20 || *u == 0x09 {
+                    if let Some(b) = blank.get_mut(usize::from(cluster[i])) {
+                        *b = true;
+                    }
+                }
+            }
+            // Byte offset of every UTF-16 unit, then of every glyph's first unit.
+            let mut unit_byte = Vec::with_capacity(len);
+            for (at, c) in line.char_indices() {
+                for _ in 0..c.len_utf16() {
+                    unit_byte.push((base + at) as u32);
+                }
+            }
+            let mut starts = vec![u32::MAX; n];
+            for (i, b) in unit_byte.iter().enumerate() {
+                let g = usize::from(cluster[i]).min(n - 1);
+                if starts[g] == u32::MAX {
+                    starts[g] = *b;
+                }
+            }
+            let mut prev = base as u32;
+            for s in &mut starts {
+                if *s == u32::MAX {
+                    *s = prev;
+                }
+                prev = *s;
+            }
+            let end = (base + line.len()) as u32;
+            return Ok(ShapedLine { glyphs, advances, offsets, blank, wrapped: false, starts, end });
+        }
+    }
+
+    /// Draws the lines top to bottom with the top-left corner at (`x`, `y`).
+    /// The only note-derived input is glyph data.
+    pub fn draw(&self, target: &ID2D1RenderTarget, x: f32, y: f32, lines: &[ShapedLine], brush: &ID2D1Brush) {
+        for (i, line) in lines.iter().enumerate() {
+            if line.glyphs.is_empty() {
+                continue;
+            }
+            let run = DWRITE_GLYPH_RUN {
+                fontFace: ManuallyDrop::new(Some(self.face.clone())),
+                fontEmSize: self.em,
+                glyphCount: line.glyphs.len() as u32,
+                glyphIndices: line.glyphs.as_ptr(),
+                glyphAdvances: line.advances.as_ptr(),
+                glyphOffsets: line.offsets.as_ptr(),
+                isSideways: BOOL(0),
+                bidiLevel: 0,
+            };
+            let baseline = y + self.ascent + i as f32 * self.line_height;
+            unsafe {
+                target.DrawGlyphRun(vector2(x, baseline), &run, brush, DWRITE_MEASURING_MODE_NATURAL);
+            }
+            drop(ManuallyDrop::into_inner(run.fontFace));
+        }
+    }
+}
+
+/// DrawGlyphRun takes a `windows_numerics::Vector2`, which the `windows` crate
+/// does not re-export and which would be a new dependency. It is two f32 in a row.
+fn vector2<T>(x: f32, y: f32) -> T {
+    assert_eq!(size_of::<T>(), size_of::<[f32; 2]>());
+    unsafe { std::mem::transmute_copy(&[x, y]) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1CreateFactory, ID2D1Factory,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapCacheOnDemand,
+        WICBitmapLockRead, WICRect,
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+
+    const W: u32 = 300;
+    const H: u32 = 80;
+
+    /// Shapes `text`, draws it black on white into a WIC bitmap, returns the
+    /// count of dark pixels.
+    fn ink(text: &str) -> usize {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+            let lines = r.shape(text).unwrap();
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+            let bmp = wic.CreateBitmap(W, H, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand).unwrap();
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            let rt = d2d.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
+            let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+            let black = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+            let brush = rt.CreateSolidColorBrush(&black, None).unwrap();
+            rt.BeginDraw();
+            rt.Clear(Some(&white));
+            r.draw(&rt, 4.0, 4.0, &lines, &brush.cast().unwrap());
+            rt.EndDraw(None, None).unwrap();
+            let rect = WICRect { X: 0, Y: 0, Width: W as i32, Height: H as i32 };
+            let lock = bmp.Lock(&rect, WICBitmapLockRead.0 as u32).unwrap();
+            let mut size = 0u32;
+            let mut p: *mut u8 = std::ptr::null_mut();
+            lock.GetDataPointer(&mut size, &mut p).unwrap();
+            std::slice::from_raw_parts(p, size as usize).chunks(4).filter(|c| c[0] < 128).count()
+        }
+    }
+
+    #[test]
+    fn shapes_one_glyph_per_latin_letter() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let lines = r.shape("Hello\n\nworld\r\n").unwrap();
+        let counts: Vec<usize> = lines.iter().map(|l| l.glyphs.len()).collect();
+        assert_eq!(counts, [5, 0, 5, 0]);
+        assert!(lines[0].advances.iter().all(|a| *a > 0.0));
+        assert!(r.line_height() > 20.0);
+    }
+
+    #[test]
+    fn wraps_at_the_width_and_rewraps_on_resize() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let text = "alpha beta gamma delta epsilon zeta";
+        let full = r.shape(text).unwrap();
+        let total: f32 = full[0].advances.iter().sum();
+        // Wide enough: one row. Narrower: more rows, none wider than the width.
+        assert_eq!(r.shape_wrapped(text, total + 1.0).unwrap().len(), 1);
+        let mut prev = 1;
+        for w in [total * 0.6, total * 0.4, total * 0.25] {
+            let rows = r.shape_wrapped(text, w).unwrap();
+            assert!(rows.len() > prev, "{w}: {}", rows.len());
+            prev = rows.len();
+            for row in &rows {
+                assert!(row.advances.iter().sum::<f32>() <= w || row.glyphs.len() == 1);
+            }
+            let glyphs: usize = rows.iter().map(|l| l.glyphs.len()).sum();
+            assert_eq!(glyphs, full[0].glyphs.len());
+        }
+        // Breaks fall after blanks while a word still fits.
+        let rows = r.shape_wrapped(text, total * 0.6).unwrap();
+        assert!(rows.iter().take(rows.len() - 1).all(|l| *l.blank.last().unwrap()));
+        // A word wider than the row breaks inside the word.
+        let long = r.shape_wrapped("abcdefghijklmnopqrstuvwxyz", 50.0).unwrap();
+        assert!(long.len() > 1);
+        // Blank lines stay one row.
+        assert_eq!(r.shape_wrapped("a
+
+b", 100.0).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn draws_glyph_runs_and_blank_text_draws_nothing() {
+        assert!(ink("Hello world") > 50);
+        assert_eq!(ink(""), 0);
+        assert!(ink("one\ntwo") > ink("one"));
+    }
+}

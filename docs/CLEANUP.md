@@ -49,3 +49,31 @@ ote master\HP-2\examples\` and delete the `[dev-dependencies.windows]` block fro
 
 ## HP-57 (2026-12-06)
 The script started one debug Hushpad at a time (sample vault, or a copy of it with `--vault`) and stopped each by PID; no hushpad process was left. The installed Hushpad and `%APPDATA%\Hushpad` were not touched (the recovery check compares the folder before and after). The script left these in `%TEMP%`, all disposable: `hushpad-checks-recovery-<time>` (the sample copy that the erase step emptied) and `hushpad-checks-export-<time>` (the exported markdown and its images). The run put test text on the clipboard. Nothing was deleted or moved. To clear the folders later, move them to `C:\working\_archive\note master\HP-57\`.
+
+## HP-11 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-12 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-13 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-14 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end. No processes were started and no files were moved.
+
+## HP-15 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end. No processes were started and no files were moved.
+
+## HP-16 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end. No processes were started and no files were moved.
+
+## HP-17 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end, and set Shift and Ctrl in their own thread key table, which they clear. No processes were started and no files were moved.

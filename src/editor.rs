@@ -28,6 +28,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BSTR, Interface, PCWSTR, w};
 
 mod buffer;
+mod caret;
+mod control;
+mod doc;
+mod render;
+mod scroll;
 
 use zeroize::{Zeroize, Zeroizing};
 

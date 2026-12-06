@@ -1,0 +1,580 @@
+//! Typing into the new editor (F31, D-015). A `Document` owns the text buffer,
+//! the shaped rows and the caret. Characters arrive as finished WM_CHAR units,
+//! so there is no composition state. After every edit it reshapes, puts the
+//! caret back, and calls the change hook. The control points the hook at the
+//! parent's EN_CHANGE, which marks the note unsaved and starts the autosave.
+
+// Nothing calls this until the editor control is switched on (HP-32).
+#![allow(dead_code)]
+
+use windows::core::Result;
+
+use super::buffer::Buffer;
+use super::caret::{Caret, CaretKey, CaretState, caret_x};
+use super::render::{Renderer, ShapedLine};
+use super::scroll::Scroll;
+
+/// Joins the UTF-16 units of WM_CHAR into characters. A character outside the
+/// basic plane, such as an emoji from the Win+. panel, arrives as two units.
+#[derive(Default)]
+pub struct CharDecoder {
+    high: Option<u16>,
+}
+
+impl CharDecoder {
+    /// Returns the character once it is complete. A lone surrogate is dropped.
+    pub fn feed(&mut self, unit: u16) -> Option<char> {
+        match unit {
+            0xD800..=0xDBFF => {
+                self.high = Some(unit);
+                None
+            }
+            0xDC00..=0xDFFF => {
+                let high = self.high.take()?;
+                char::decode_utf16([high, unit]).next()?.ok()
+            }
+            _ => {
+                self.high = None;
+                char::from_u32(u32::from(unit))
+            }
+        }
+    }
+}
+
+pub struct Document {
+    buf: Buffer,
+    rows: Vec<ShapedLine>,
+    caret: CaretState,
+    scroll: Scroll,
+    view_h: f32,
+    view_w: f32,
+    wrap: bool,
+    renderer: Renderer,
+    width: f32,
+    decoder: CharDecoder,
+    /// The fixed end of a selection, as a byte offset. The caret is the other end.
+    anchor: Option<usize>,
+    on_change: Box<dyn FnMut()>,
+}
+
+impl Document {
+    pub fn new(renderer: Renderer, width: f32, on_change: Box<dyn FnMut()>) -> Result<Self> {
+        let rows = renderer.shape_wrapped("", width)?;
+        Ok(Document {
+            buf: Buffer::new(),
+            rows,
+            caret: CaretState::default(),
+            scroll: Scroll::default(),
+            view_h: 0.0,
+            view_w: width,
+            wrap: true,
+            renderer,
+            width,
+            decoder: CharDecoder::default(),
+            anchor: None,
+            on_change,
+        })
+    }
+
+    pub fn text(&self) -> &str {
+        self.buf.as_str()
+    }
+
+    pub fn rows(&self) -> &[ShapedLine] {
+        &self.rows
+    }
+
+    pub fn renderer(&self) -> &Renderer {
+        &self.renderer
+    }
+
+    /// Pixels of text above the top of the view.
+    pub fn top(&self) -> f32 {
+        self.scroll.top
+    }
+
+    /// Pixels of text left of the view's left edge. Always 0 while lines wrap.
+    pub fn left(&self) -> f32 {
+        self.scroll.left
+    }
+
+    /// The scrollable width when wrap is off: the widest row plus one pixel,
+    /// so the caret after its last glyph fits in the view.
+    pub fn content_w(&self) -> f32 {
+        self.rows.iter().map(ShapedLine::width).fold(0.0, f32::max) + 1.0
+    }
+
+    pub fn view_w(&self) -> f32 {
+        self.view_w
+    }
+
+    pub fn wraps(&self) -> bool {
+        self.wrap
+    }
+
+    /// Turns wrapping on or off and reshapes. Off, a line stays one row and the
+    /// view scrolls sideways.
+    pub fn set_wrap(&mut self, wrap: bool) -> Result<()> {
+        if wrap != self.wrap {
+            self.wrap = wrap;
+            let at = self.offset();
+            self.reshape(at)?;
+        }
+        Ok(())
+    }
+
+    /// Scrolls sideways to `left` pixels, within the text. Does nothing while lines wrap.
+    pub fn scroll_to_x(&mut self, left: f32) {
+        if !self.wrap {
+            self.scroll.left = left;
+            self.scroll.clamp_x(self.content_w(), self.view_w);
+        }
+    }
+
+    fn content_h(&self) -> f32 {
+        self.rows.len() as f32 * self.renderer.line_height()
+    }
+
+    /// Sets the view's height and keeps the caret in view.
+    pub fn set_view_height(&mut self, h: f32) {
+        self.view_h = h;
+        self.reveal();
+    }
+
+    /// Scrolls the least that shows the caret.
+    fn reveal(&mut self) {
+        let lh = self.renderer.line_height();
+        self.scroll.reveal(self.caret.caret.row as f32 * lh, lh, self.content_h(), self.view_h);
+        if self.wrap {
+            self.scroll.left = 0.0;
+        } else {
+            let x = caret_x(&self.rows[self.caret.caret.row], self.caret.caret.col);
+            self.scroll.reveal_x(x, 1.0, self.content_w(), self.view_w);
+        }
+    }
+
+    /// Turns the wheel by `delta` (WM_MOUSEWHEEL units) at `lines` per notch.
+    pub fn wheel(&mut self, delta: i32, lines: u32) {
+        self.scroll.wheel(delta, lines, self.renderer.line_height(), self.content_h(), self.view_h);
+    }
+
+    /// The caret as a byte offset into the text.
+    pub fn offset(&self) -> usize {
+        let Caret { row, col } = self.caret.caret;
+        let r = &self.rows[row];
+        r.starts.get(col).copied().unwrap_or(r.end) as usize
+    }
+
+    /// The row and column that show byte offset `at`.
+    fn locate(&self, at: usize) -> Caret {
+        let at = at as u32;
+        let row = self.rows.partition_point(|r| r.first() <= at).saturating_sub(1);
+        let col = self.rows[row].starts.partition_point(|s| *s < at);
+        Caret { row, col }
+    }
+
+    /// Rewraps to a new width, keeping the caret on the same text.
+    pub fn resize(&mut self, width: f32) -> Result<()> {
+        let at = self.offset();
+        self.width = width;
+        self.view_w = width;
+        self.reshape(at)
+    }
+
+    fn reshape(&mut self, caret_at: usize) -> Result<()> {
+        self.rows = if self.wrap {
+            self.renderer.shape_wrapped(self.buf.as_str(), self.width)?
+        } else {
+            self.renderer.shape(self.buf.as_str())?
+        };
+        self.caret = CaretState::at(self.locate(caret_at));
+        self.anchor = None;
+        self.reveal();
+        Ok(())
+    }
+
+    fn changed(&mut self, caret_at: usize) -> Result<()> {
+        self.reshape(caret_at)?;
+        (self.on_change)();
+        Ok(())
+    }
+
+    /// Handles one WM_CHAR unit: text, Tab, Backspace and Enter. Other control
+    /// characters do nothing.
+    pub fn char(&mut self, unit: u16) -> Result<()> {
+        match unit {
+            0x08 => return self.backspace(),
+            0x0D | 0x0A => return self.insert("\n"),
+            _ => {}
+        }
+        match self.decoder.feed(unit) {
+            Some(c) if c == '\t' || !c.is_control() => {
+                let mut tmp = [0u8; 4];
+                self.insert(c.encode_utf8(&mut tmp))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn insert(&mut self, text: &str) -> Result<()> {
+        let at = self.offset();
+        self.buf.insert(at, text);
+        self.changed(at + text.len())
+    }
+
+    pub fn backspace(&mut self) -> Result<()> {
+        let at = self.offset();
+        let before = &self.buf.as_str()[..at];
+        let n = if before.ends_with("\r\n") { 2 } else { before.chars().next_back().map_or(0, char::len_utf8) };
+        if n == 0 {
+            return Ok(());
+        }
+        self.buf.delete(at - n..at);
+        self.changed(at - n)
+    }
+
+    pub fn delete(&mut self) -> Result<()> {
+        let at = self.offset();
+        let after = &self.buf.as_str()[at..];
+        let n = if after.starts_with("\r\n") { 2 } else { after.chars().next().map_or(0, char::len_utf8) };
+        if n == 0 {
+            return Ok(());
+        }
+        self.buf.delete(at..at + n);
+        self.changed(at)
+    }
+
+    /// Moves the caret. `page_rows` is how many rows fit in the view.
+    pub fn key(&mut self, key: CaretKey, page_rows: usize) {
+        self.anchor = None;
+        self.caret.press(&self.rows, key, page_rows);
+        self.reveal();
+    }
+
+    /// The selected byte range, if any.
+    pub fn selection(&self) -> Option<std::ops::Range<usize>> {
+        let a = self.anchor?;
+        let c = self.offset();
+        (a != c).then(|| a.min(c)..a.max(c))
+    }
+
+    /// Moves the caret with Shift held: the selection grows from where the caret was.
+    pub fn select_key(&mut self, key: CaretKey, page_rows: usize) {
+        let from = self.anchor.unwrap_or_else(|| self.offset());
+        self.caret.press(&self.rows, key, page_rows);
+        self.anchor = Some(from);
+        self.reveal();
+    }
+
+    /// Ctrl+Left or Ctrl+Right: moves by word. With `extend` (Shift held) it selects.
+    pub fn word_key(&mut self, forward: bool, extend: bool) {
+        let from = self.anchor.filter(|_| extend).unwrap_or_else(|| self.offset());
+        let to = word_edge(self.buf.as_str(), self.offset(), forward);
+        self.caret = CaretState::at(self.locate(to));
+        self.anchor = extend.then_some(from);
+        self.reveal();
+    }
+
+    /// Ctrl+A: selects the whole note.
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.caret = CaretState::at(self.locate(self.buf.as_str().len()));
+        self.reveal();
+    }
+
+    /// Wipes the text and the shaped rows' offsets, as the note closes or locks.
+    pub fn wipe(&mut self) {
+        self.buf.clear();
+        self.rows = vec![ShapedLine::default()];
+        self.caret = CaretState::default();
+        self.scroll = Scroll::default();
+    }
+}
+
+#[derive(PartialEq)]
+enum Class {
+    Space,
+    Word,
+    Other,
+}
+
+fn class(c: char) -> Class {
+    if c.is_whitespace() {
+        Class::Space
+    } else if c.is_alphanumeric() || c == '_' {
+        Class::Word
+    } else {
+        Class::Other
+    }
+}
+
+/// The byte offset a word jump from `at` lands on. Forward skips the rest of
+/// the current word, then the spaces after it. Backward skips the spaces
+/// before the caret, then the word.
+fn word_edge(text: &str, at: usize, forward: bool) -> usize {
+    if forward {
+        let mut it = text[at..].char_indices().peekable();
+        let first = it.peek().map(|&(_, c)| class(c));
+        if first.is_none() {
+            return at;
+        }
+        if first != Some(Class::Space) {
+            while it.next_if(|&(_, c)| Some(class(c)) == first).is_some() {}
+        }
+        while it.next_if(|&(_, c)| class(c) == Class::Space).is_some() {}
+        at + it.peek().map_or(text.len() - at, |&(i, _)| i)
+    } else {
+        let mut it = text[..at].char_indices().rev().peekable();
+        while it.next_if(|&(_, c)| class(c) == Class::Space).is_some() {}
+        let kind = it.peek().map(|&(_, c)| class(c));
+        while it.next_if(|&(_, c)| Some(class(c)) == kind).is_some() {}
+        it.peek().map_or(0, |&(i, c)| i + c.len_utf8())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+    use windows::core::w;
+
+    thread_local! {
+        static CHANGES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn bump() {
+        CHANGES.with(|c| c.set(c.get() + 1));
+    }
+
+    fn doc(width: f32) -> Document {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        CHANGES.with(|c| c.set(0));
+        Document::new(Renderer::new(w!("Segoe UI"), 20.0).unwrap(), width, Box::new(bump)).unwrap()
+    }
+
+    fn type_str(d: &mut Document, s: &str) {
+        for u in s.encode_utf16() {
+            d.char(u).unwrap();
+        }
+    }
+
+    #[test]
+    fn decoder_joins_surrogate_pairs_and_drops_strays() {
+        let mut d = CharDecoder::default();
+        let units: Vec<u16> = "😀".encode_utf16().collect();
+        assert_eq!(d.feed(units[0]), None);
+        assert_eq!(d.feed(units[1]), Some('😀'));
+        assert_eq!(d.feed(0xDC00), None);
+        assert_eq!(d.feed(0xD83D), None);
+        assert_eq!(d.feed(u16::from(b'a')), Some('a'));
+        assert_eq!(d.feed(0xDE00), None);
+    }
+
+    #[test]
+    fn typing_backspace_delete_and_enter_edit_the_text() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "helo");
+        d.key(CaretKey::Left, 10);
+        d.char(u16::from(b'l')).unwrap();
+        assert_eq!(d.text(), "hello");
+        assert_eq!(d.offset(), 4);
+        d.char(0x08).unwrap();
+        assert_eq!(d.text(), "helo");
+        d.delete().unwrap();
+        assert_eq!(d.text(), "hel");
+        d.char(0x0D).unwrap();
+        type_str(&mut d, "x");
+        assert_eq!(d.text(), "hel\nx");
+        assert_eq!(d.rows().len(), 2);
+        assert_eq!(d.offset(), 5);
+        // Backspace at the start of a row joins the lines; at the very start it does nothing.
+        d.char(0x08).unwrap();
+        d.char(0x08).unwrap();
+        assert_eq!(d.text(), "hel");
+        for _ in 0..5 {
+            d.char(0x08).unwrap();
+        }
+        assert_eq!(d.text(), "");
+        d.delete().unwrap();
+        assert_eq!(d.text(), "");
+    }
+
+    #[test]
+    fn emoji_and_other_non_ascii_go_into_the_note() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "a😀é");
+        assert_eq!(d.text(), "a😀é");
+        assert_eq!(d.offset(), d.text().len());
+        // One Backspace removes the whole emoji, not half of it.
+        d.key(CaretKey::Left, 10);
+        d.char(0x08).unwrap();
+        assert_eq!(d.text(), "aé");
+        // Control characters other than Tab, Backspace and Enter are ignored.
+        d.char(0x01).unwrap();
+        d.char(0x7F).unwrap();
+        d.char(0x09).unwrap();
+        assert_eq!(d.text(), "a\té");
+    }
+
+    #[test]
+    fn every_edit_calls_the_save_hook_and_moves_nothing_else() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "ab");
+        d.char(0x08).unwrap();
+        d.delete().unwrap();
+        assert_eq!(CHANGES.with(Cell::get), 3);
+        // A key that changes nothing, or a caret move, does not call it.
+        d.char(0x08).unwrap();
+        d.char(0x08).unwrap();
+        let before = CHANGES.with(Cell::get);
+        d.char(0x08).unwrap();
+        d.key(CaretKey::Home, 10);
+        assert_eq!(CHANGES.with(Cell::get), before);
+    }
+
+    #[test]
+    fn the_caret_stays_on_its_text_across_wraps_and_resizes() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "alpha beta gamma delta epsilon zeta eta theta");
+        assert_eq!(d.offset(), d.text().len());
+        d.resize(120.0).unwrap();
+        assert!(d.rows().len() > 2);
+        assert_eq!(d.offset(), d.text().len());
+        // Click-free navigation: Home then typing lands at the start of the last row.
+        d.key(CaretKey::Home, 10);
+        let at = d.offset();
+        d.char(u16::from(b'#')).unwrap();
+        assert_eq!(d.text().as_bytes()[at], b'#');
+        assert_eq!(d.offset(), at + 1);
+        d.resize(400.0).unwrap();
+        assert_eq!(d.offset(), at + 1);
+        // Wrapped text maps every column to an offset that is a char boundary.
+        d.resize(100.0).unwrap();
+        for row in 0..d.rows().len() {
+            d.caret = CaretState::at(Caret { row, col: 0 });
+            assert!(d.text().is_char_boundary(d.offset()));
+        }
+    }
+
+    #[test]
+    fn offsets_follow_multibyte_text_and_crlf() {
+        let mut d = doc(400.0);
+        d.insert("é😀b\r\nline two").unwrap();
+        assert_eq!(d.offset(), d.text().len());
+        d.key(CaretKey::Up, 10);
+        d.key(CaretKey::End, 10);
+        assert_eq!(d.offset(), "é😀b".len());
+        d.key(CaretKey::Left, 10);
+        assert_eq!(d.offset(), "é😀".len());
+        d.key(CaretKey::Left, 10);
+        assert_eq!(d.offset(), "é".len());
+        // Delete and Backspace take a CRLF pair as one.
+        d.key(CaretKey::End, 10);
+        d.delete().unwrap();
+        assert_eq!(d.text(), "é😀bline two");
+    }
+
+    #[test]
+    fn typing_past_the_bottom_scrolls_and_the_wheel_moves_by_lines() {
+        let mut d = doc(300.0);
+        let lh = d.renderer().line_height();
+        d.set_view_height(lh * 3.0);
+        for _ in 0..10 {
+            type_str(&mut d, "x\r");
+        }
+        // 11 rows, caret on the last, so the view ends at the last row.
+        assert_eq!(d.rows().len(), 11);
+        assert!((d.top() - lh * 8.0).abs() < 0.01);
+        d.wheel(120, 3);
+        assert!((d.top() - lh * 5.0).abs() < 0.01);
+        // Typing again brings the caret back into view.
+        type_str(&mut d, "y");
+        assert!((d.top() - lh * 8.0).abs() < 0.01);
+        d.wipe();
+        assert_eq!(d.top(), 0.0);
+    }
+
+    #[test]
+    fn wrap_off_keeps_one_row_per_line_and_scrolls_sideways_to_the_caret() {
+        let mut d = doc(120.0);
+        type_str(&mut d, "alpha beta gamma delta epsilon zeta eta theta");
+        assert!(d.rows().len() > 1);
+        d.set_wrap(false).unwrap();
+        assert_eq!(d.rows().len(), 1);
+        assert!(d.content_w() > 120.0);
+        // The caret is at the end, so the view moved right to show it.
+        assert!(d.left() > 0.0);
+        assert!((d.left() + d.view_w() - d.content_w()).abs() < 0.01);
+        assert_eq!(d.offset(), d.text().len());
+        // Home brings the caret and the view back to the start.
+        d.key(CaretKey::Home, 10);
+        assert_eq!(d.left(), 0.0);
+        // Typing at the end scrolls right again.
+        d.key(CaretKey::End, 10);
+        type_str(&mut d, "!");
+        assert!(d.left() > 0.0);
+        // The scrollbar sets the offset, kept inside the text.
+        d.scroll_to_x(10_000.0);
+        assert!((d.left() - (d.content_w() - d.view_w())).abs() < 0.01);
+        // Wrap on again: rows wrap, and the view is back at the left edge.
+        d.set_wrap(true).unwrap();
+        assert!(d.rows().len() > 1);
+        assert_eq!(d.left(), 0.0);
+        assert_eq!(d.offset(), d.text().len());
+    }
+
+    #[test]
+    fn wipe_clears_the_text() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "secret");
+        d.wipe();
+        assert_eq!(d.text(), "");
+        assert_eq!(d.offset(), 0);
+    }
+
+    #[test]
+    fn word_jumps_skip_a_word_and_its_trailing_spaces() {
+        let t = "one  two.three\nfour";
+        assert_eq!(word_edge(t, 0, true), 5);
+        assert_eq!(word_edge(t, 5, true), 8);
+        assert_eq!(word_edge(t, 8, true), 9);
+        assert_eq!(word_edge(t, 9, true), 15);
+        assert_eq!(word_edge(t, 19, true), 19);
+        assert_eq!(word_edge(t, 19, false), 15);
+        assert_eq!(word_edge(t, 15, false), 9);
+        assert_eq!(word_edge(t, 9, false), 8);
+        assert_eq!(word_edge(t, 5, false), 0);
+        assert_eq!(word_edge(t, 0, false), 0);
+    }
+
+    #[test]
+    fn shift_keys_and_ctrl_a_extend_the_selection() {
+        let mut d = doc(600.0);
+        type_str(&mut d, "alpha beta\ngamma");
+        assert_eq!(d.selection(), None);
+        d.select_key(CaretKey::Left, 5);
+        d.select_key(CaretKey::Left, 5);
+        assert_eq!(d.selection(), Some(14..16));
+        d.select_key(CaretKey::Home, 5);
+        assert_eq!(d.selection(), Some(11..16));
+        d.select_key(CaretKey::End, 5);
+        assert_eq!(d.selection(), None);
+        d.word_key(false, true);
+        assert_eq!(d.selection(), Some(11..16));
+        d.select_key(CaretKey::Up, 5);
+        assert_eq!(d.selection(), Some(0..16));
+        d.key(CaretKey::Right, 5);
+        assert_eq!(d.selection(), None);
+        d.select_all();
+        assert_eq!(d.selection(), Some(0..16));
+        d.word_key(false, false);
+        assert_eq!(d.selection(), None);
+        assert_eq!(d.offset(), 11);
+        d.select_all();
+        type_str(&mut d, "x");
+        assert_eq!(d.selection(), None);
+    }
+}
