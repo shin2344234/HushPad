@@ -1,10 +1,10 @@
 ---
 id: HP-31
 title: 'F31: task-box click and Ctrl+click links in the new control'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T05:26:12Z'
-updated_date: '2026-12-06T14:37:11Z'
+updated_date: '2026-12-06T14:40:50Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -23,15 +23,15 @@ Files: src/window.rs (on_editor_click, open_url), src/editor.rs (toggle_task_at,
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every F30 criterion passes in the new control
+- [x] #1 Every F30 criterion passes in the new control
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -48,3 +48,9 @@ Files: src/window.rs (on_editor_click, open_url), src/editor.rs (toggle_task_at,
 <!-- SECTION:NOTES:BEGIN -->
 Files: src/editor/doc.rs, src/editor/control.rs, src/editor/caret.rs
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The new control now flips a task box on a plain click (one undoable edit, caret unchanged) and opens http, https and mailto links on Ctrl+click, with the hand cursor over each. Verified by three control tests and a full cargo test (165 pass); release build has no warnings. Control is not switched on until HP-32, so no live run. D-312 records the duplicated open_url.
+<!-- SECTION:FINAL_SUMMARY:END -->
