@@ -17,3 +17,6 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran, no app, vault 
 
 ## HP-45 (2026-12-05)
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, no app, vault or processes.
+
+## HP-3 (2026-12-05)
+Started two debug processes (PIDs 37236 and 44692). The second exited on its own. Stopped 37236 by PID and confirmed no hushpad process was left. The debug sample vault was used and the installed Hushpad was not running or touched. Nothing else to clean.
