@@ -331,3 +331,6 @@ ote master\HP-81\_hp81-base`, then `git worktree prune`. Bring it back with `git
 
 ## HP-87 (2026-12-06)
 - Nothing set up outside the build. The `rollback` unit test writes one value under `HKCU\Software\Hushpad.Debug` and deletes it. No process, port or file was left behind.
+
+## HP-95 (2026-12-06)
+- Started debug `hushpad.exe` through `tools\checks.ps1` twice (one `-Only` run of five checks, one full run). Each run stopped its own process by PID and no hushpad process was left. The script left its usual throwaway folders in `%TEMP%` (`Hushpad-sample`, `hushpad-checks-recovery-<time>`, `hushpad-checks-export-<time>`) and the `hp79-*.png` screenshots, in place under the archive-never-delete rule. No real Hello prompt was raised: the recovery check no longer enters the right key, which re-enrolls Hello. No port, emulator or container was used.

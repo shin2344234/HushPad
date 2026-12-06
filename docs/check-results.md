@@ -1824,3 +1824,152 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 16:16:43 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
 - 2026-12-06 16:16:44 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 249,249,249)
 - 2026-12-06 16:16:44 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png
+
+## Run 2026-12-06 16:29, 357b988
+- 2026-12-06 16:17:04 | PASS | capture.sample-off | the sample opens with hiding off, affinity 0x0
+- 2026-12-06 16:17:06 | PASS | capture.on | hiding on sets display affinity 0x11 (read 0x11)
+- 2026-12-06 16:17:06 | PASS | capture.grab-hides-window | a screen grab with hiding on no longer shows the settings page, 52% of sampled pixels differ from the grab with hiding off
+- 2026-12-06 16:17:08 | PASS | capture.off-again | hiding off again sets affinity 0x0 (read 0x0)
+- 2026-12-06 16:17:11 | PASS | winlock.start-unlocked | the sample starts unlocked
+- 2026-12-06 16:17:11 | PASS | winlock.session-lock | a Windows session lock locks Hushpad when the timer is on
+- 2026-12-06 16:17:15 | PASS | winlock.sleep | sleep (suspend) locks Hushpad when the timer is on
+- 2026-12-06 16:17:23 | PASS | winlock.never-on | with Never and Lock when Windows locks or sleeps on (the default), a session lock locks Hushpad
+- 2026-12-06 16:17:31 | PASS | winlock.never-off | with Never and the setting off, a session lock leaves Hushpad unlocked
+- 2026-12-06 16:17:36 | PASS | clipboard.paste | the copied note text is on the clipboard as plain text
+- 2026-12-06 16:17:36 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
+- 2026-12-06 16:18:07 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
+- 2026-12-06 16:18:39 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
+- 2026-12-06 16:18:46 | PASS | tasks.setup | the link and the open task are the note's first two lines (read '[hp38](http://127.0.0.1:63641/hp38) / - [ ] hp38 box / - [ ] # Hushpad')
+- 2026-12-06 16:18:56 | PASS | tasks.hand | the hand shows over the task box (at 8,21) and over the link only with Ctrl (at 8,1)
+- 2026-12-06 16:19:02 | PASS | tasks.click-checks | a plain click on the task box turned [ ] into [x]
+- 2026-12-06 16:19:02 | PASS | tasks.click-autosaves | the autosave wrote the note within 2 seconds of the click (1 file(s) in notes\ changed)
+- 2026-12-06 16:19:06 | PASS | tasks.click-clears | a second plain click turned [x] back into [ ]
+- 2026-12-06 16:19:21 | PASS | tasks.ctrl-click-opens | Ctrl+click on the http link opened it in the default browser (1 request(s) for /hp38 reached the listener)
+- 2026-12-06 16:19:30 | PASS | tasks.plain-click-caret | a plain click on the link opened nothing (0 request(s)) and placed the caret in it (first line now '[Qhp38](http://127.0.0.1:63641/hp38)')
+- 2026-12-06 16:20:06 | PASS | locktimer.30s | locked 30.4 s after the last input, expected 30 to 31
+- 2026-12-06 16:21:13 | PASS | locktimer.1min | locked 60.6 s after the last input, expected 60 to 61
+- 2026-12-06 16:23:19 | PASS | locktimer.never | with Never, Hushpad stays unlocked after 120 seconds
+- 2026-12-06 16:24:15 | PASS | locktimer.typing-restarts | still unlocked 25 s after typing, then locked 30.4 s after the key press (still unlocked: True)
+- 2026-12-06 16:24:15 | SKIP | locktimer.5min | run with -Long to spot-check 5 minutes
+- 2026-12-06 16:24:18 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 16:24:20 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 16:24:28 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 16:24:30 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 16:24:36 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 16:24:38 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 16:24:42 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 16:24:59 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 16:25:05 | PASS | passwords.set-opens | the password just set opens the note
+- 2026-12-06 16:25:13 | PASS | recovery.erase-setting | erase after 5 wrong keys is saved in the vault settings
+- 2026-12-06 16:25:17 | PASS | recovery.no-hello-count | two wrong recovery keys without Hello set counts 1, 2 and no wait (until 0, 0)
+- 2026-12-06 16:25:20 | PASS | recovery.restart-keeps-count | after a restart vault.json still holds count 2
+- 2026-12-06 16:25:21 | PASS | recovery.erases-on-third | the third wrong key without Hello erased the vault (notes left: 0, vault.json present: False)
+- 2026-12-06 16:25:21 | PASS | recovery.real-vault-untouched | the real vault folder %APPDATA%\Hushpad is unchanged by the run
+- 2026-12-06 16:25:25 | PASS | wrap.default-on | a fresh sample vault has Wrap long lines on
+- 2026-12-06 16:25:28 | PASS | wrap.saved-off | turning the switch off is saved in the vault settings
+- 2026-12-06 16:25:35 | PASS | shortcut.visible-before | the window is showing before the new shortcut is pressed
+- 2026-12-06 16:25:36 | PASS | shortcut.new-hides | Ctrl+Alt+F9, set in settings, hides the window with one press
+- 2026-12-06 16:25:37 | PASS | shortcut.new-shows | the hotkey message shows the window again
+- 2026-12-06 16:25:41 | PASS | tooltips.gear | hovering the gear button shows a tooltip: 'Settings (Ctrl+,)'
+- 2026-12-06 16:25:42 | PASS | tooltips.maximize | hovering the maximize button shows a tooltip: 'Maximize (F11)'
+- 2026-12-06 16:25:47 | PASS | export.warns | the dialog warns the file isn't encrypted
+- 2026-12-06 16:25:47 | PASS | export.nothing-before-ok | nothing is written before the warning is accepted
+- 2026-12-06 16:25:50 | PASS | export.file | the markdown file was written
+- 2026-12-06 16:25:50 | PASS | export.image-link | the image link points at a file beside the markdown (Sample%20note%20images/image-1.png)
+- 2026-12-06 16:25:50 | PASS | export.image-png | the image file is a PNG
+- 2026-12-06 16:25:54 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 16:25:55 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 16:25:55 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 16:25:55 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 16:25:56 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 16:25:57 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 16:25:59 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 16:25:59 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 16:26:00 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 16:26:01 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 16:26:02 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 16:26:05 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 16:26:13 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 16:26:13 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+- 2026-12-06 16:26:16 | PASS | close.setup | the sample opens with 3 tabs (saw 3)
+- 2026-12-06 16:26:18 | PASS | close.empty-no-question | Ctrl+W on a new empty note closes it with no question (tabs before 4, asked False, after 3)
+- 2026-12-06 16:26:19 | PASS | close.text-asks | Ctrl+W on a note with text asks about the library (text ' Move this note to the library?
+
+Yes moves it to the library.
+No deletes it, and that can't be undone.
+Cancel keeps it open.', buttons &Yes,&No,Cancel)
+- 2026-12-06 16:26:20 | PASS | close.cancel | Cancel keeps the tab (tabs 3)
+- 2026-12-06 16:26:21 | PASS | close.x-same-path | the x button on the tab asks the same question
+- 2026-12-06 16:26:21 | PASS | close.yes-moves | Yes opens the Move to library dialog
+- 2026-12-06 16:26:22 | PASS | close.library-cancel | Cancel in that dialog leaves the tab (tabs 3)
+- 2026-12-06 16:26:23 | PASS | close.no-deletes | No deletes the note (tabs 2, files 3 to 2)
+- 2026-12-06 16:26:27 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 16:26:27 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 16:26:28 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 16:26:28 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 16:26:29 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 16:26:37 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 16:26:37 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 16:26:48 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+- 2026-12-06 16:26:59 | PASS | open.setup | two notes are in the library and one tab is open (rows Plans,Secret, tabs 1)
+- 2026-12-06 16:26:59 | PASS | open.arrows | Down and Up move the selection (saw Plans, Secret, Plans)
+- 2026-12-06 16:27:00 | PASS | open.enter | Enter on Plans opens it as a second tab and the library keeps one note (tabs 2, rows Secret, visible editors 1)
+- 2026-12-06 16:27:01 | PASS | open.double-click | a double-click opens the other note (tabs 3, rows )
+- 2026-12-06 16:27:01 | PASS | open.password-asked | the password note opens locked and asks for its password
+- 2026-12-06 16:27:05 | PASS | open.password-opens | its own password opens it
+- 2026-12-06 16:27:07 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')
+- 2026-12-06 16:27:14 | PASS | manage.new-shelf-empty | Ctrl+Shift+N in an empty library adds a shelf and opens its name (rows Work)
+- 2026-12-06 16:27:16 | PASS | manage.new-shelf-inside | Ctrl+Shift+N inside Work adds Deep under it (rows Work,-Deep)
+- 2026-12-06 16:27:24 | PASS | manage.setup | three notes are put away (rows Work,-Deep,-Extra,Plans,Secret)
+- 2026-12-06 16:27:26 | PASS | manage.rename-note | F2 on Plans renames it to Notes (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 16:27:30 | PASS | manage.rename-taken | a taken name is refused (' That name is already used on this shelf. Pick another.', rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 16:27:32 | PASS | manage.rename-empty | an empty name changes nothing (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 16:27:34 | PASS | manage.rename-shelf | F2 on a shelf renames it (rows Work,-Deeper,-Extra,Notes,Secret)
+- 2026-12-06 16:27:36 | PASS | manage.delete-note-asks | Del on a note asks (' Delete "Secret"? This can't be undone.') and No keeps it
+- 2026-12-06 16:27:37 | PASS | manage.delete-note | Yes deletes the note and its file (rows Work,-Deeper,-Extra,Notes, files 4 to 3)
+- 2026-12-06 16:27:39 | PASS | manage.delete-shelf-asks | Del on Work asks with a count (' Delete Work and its 1 note and 1 shelf? This can't be undone.') and No keeps it
+- 2026-12-06 16:27:40 | PASS | manage.delete-shelf | Yes deletes the shelf, its shelf and its note (rows Notes, files 3 to 2)
+- 2026-12-06 16:27:43 | PASS | manage.menu-new-shelf | the menu's New shelf adds a shelf (rows Menu,Notes)
+- 2026-12-06 16:27:45 | PASS | manage.menu-rename | the menu's Rename on the row under the pointer renames it (rows Menu2,Notes)
+- 2026-12-06 16:27:46 | PASS | manage.menu-delete | the menu's Delete removes the empty shelf (rows Notes)
+- 2026-12-06 16:27:46 | PASS | manage.files | the note files left match the notes kept (files 2)
+- 2026-12-06 16:28:03 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 16:28:05 | PASS | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 16:28:07 | PASS | move.name-asks | the same name asks (' Work already holds a note with that name. Move it and rename it?') and No leaves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 16:28:11 | PASS | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 16:28:14 | PASS | move.loop-drag | Work onto Deep is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 16:28:17 | PASS | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,--Other,-Plans,-Same)
+- 2026-12-06 16:28:19 | PASS | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 16:28:22 | PASS | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 16:28:22 | PASS | move.files | no note file moved or lost (files 4)
+- 2026-12-06 16:28:37 | PASS | search.setup | three notes are put away and the search box shows (rows Work,-Small,Big,Sealed)
+- 2026-12-06 16:28:38 | PASS | search.text | text in a note on a shelf matches and keeps the shelf (rows Work,-Small)
+- 2026-12-06 16:28:38 | PASS | search.text-case | text matches in any case (rows Big)
+- 2026-12-06 16:28:39 | PASS | search.name | a note name matches (rows Sealed)
+- 2026-12-06 16:28:40 | PASS | search.shelf | a shelf name matches and keeps what is on it (rows Work,-Small)
+- 2026-12-06 16:28:40 | PASS | search.password-text | a note with its own password does not match by its text (rows , message 'Nothing in the library matches.')
+- 2026-12-06 16:28:41 | PASS | search.clear | clearing the box shows every row again (rows Work,-Small,Big,Sealed)
+- 2026-12-06 16:28:51 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 16:28:51 | PASS | locklib.on-disk | no file in the vault folder holds a shelf or note name ()
+- 2026-12-06 16:28:54 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 16:28:54 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 16:28:54 | PASS | locklib.search-typed | the search narrows the rows (rows Kept)
+- 2026-12-06 16:28:56 | PASS | locklib.rows-gone | the panel is hidden and holds no rows after the lock (0 rows)
+- 2026-12-06 16:28:56 | PASS | locklib.search-gone | the search box holds no text after the lock (text '')
+- 2026-12-06 16:29:02 | PASS | findpaint.f3-next | the editor shows the new match with no further input (changed share 0.83%)
+- 2026-12-06 16:29:03 | PASS | findpaint.f3-next-again | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 16:29:04 | PASS | findpaint.shift-f3-previous | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 16:29:06 | PASS | findpaint.search-all-hit | opening a Search all hit shows the match with no further input (changed share 0.68%)
+- 2026-12-06 16:29:18 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 16:29:18 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 16:29:18 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 16:29:18 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 16:29:19 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 16:29:21 | PASS | panellook.menu | the right-click menu is dark (pixel 44,44,44)
+- 2026-12-06 16:29:21 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png, C:\Users\seth\AppData\Local\Temp\hp79-panellook-menu.png
+- 2026-12-06 16:29:33 | PASS | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 16:29:33 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 16:29:33 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 16:29:34 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 16:29:36 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 249,249,249)
+- 2026-12-06 16:29:36 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png

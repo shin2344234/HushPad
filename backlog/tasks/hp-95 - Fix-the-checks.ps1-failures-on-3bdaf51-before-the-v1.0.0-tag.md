@@ -1,10 +1,10 @@
 ---
 id: HP-95
 title: Fix the checks.ps1 failures on 3bdaf51 before the v1.0.0 tag
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T22:11:34Z'
-updated_date: '2026-12-06T22:14:43Z'
+updated_date: '2026-12-06T22:30:03Z'
 labels:
   - release
 dependencies: []
@@ -20,18 +20,18 @@ The full tools/checks.ps1 run on 3bdaf51 (debug build, 6 December 2026 16:11, se
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 capture.* pass: the window's display affinity matches the setting at open, after turning hiding on and after turning it off
-- [ ] #2 recovery check matches the no-Hello rule in D-031 and passes, or the app is fixed if it is wrong
-- [ ] #3 findpaint.* and panellook.* and panellookhc.* pass
-- [ ] #4 A full tools/checks.ps1 run on the fixed commit has no FAIL
+- [x] #1 capture.* pass: the window's display affinity matches the setting at open, after turning hiding on and after turning it off
+- [x] #2 recovery check matches the no-Hello rule in D-031 and passes, or the app is fixed if it is wrong
+- [x] #3 findpaint.* and panellook.* and panellookhc.* pass
+- [x] #4 A full tools/checks.ps1 run on the fixed commit has no FAIL
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -44,3 +44,15 @@ The full tools/checks.ps1 run on 3bdaf51 (debug build, 6 December 2026 16:11, se
 
 Files: src/window/session.rs, tools/checks.ps1, docs/check-results.md
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+capture.* was an app bug from HP-80: unlock() writes the in-memory settings over the header when they differ, and start_sample never seeded them, so the debug sample's hide_from_capture=false was replaced by the default true. Release builds were not affected, since read_header and setup both seed the in-memory settings. findpaint.* and panellook.* failed only because the window was hidden from capture and pass with the fix. recovery was the script: the sample has no Hello, so D-031 applies. The check now expects counts 1 and 2 with no wait, the count kept across a restart, and an erase at the third key. It no longer tries the right key, because on a vault without Hello that re-enrolls Hello and raises a real prompt; the unit test right_recovery_key_opens_without_hello covers the reset. Tests: the capture and recovery checks in tools/checks.ps1 are the tests for this change, since start_sample needs a live window. -Only run of the five checks passed (16:16), full run on 357b988 passed 140 with 0 FAIL and 1 SKIP (locktimer.5min needs -Long). cargo build has no warnings, cargo test 239 passed.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The debug sample now seeds its in-memory settings from its header, so unlock keeps capture hiding off. The recovery check follows D-031 without raising a Hello prompt. The full checks.ps1 run on 357b988 has no FAIL.
+<!-- SECTION:FINAL_SUMMARY:END -->
