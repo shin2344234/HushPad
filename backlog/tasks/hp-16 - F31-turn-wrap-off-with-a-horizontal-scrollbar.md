@@ -1,9 +1,10 @@
 ---
 id: HP-16
 title: 'F31: turn wrap off with a horizontal scrollbar'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:08Z'
+updated_date: '2026-12-06T06:13:02Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -33,3 +34,9 @@ Files: new editor module.
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Add wrap flag to Document (unwrapped rows, content width), horizontal Scroll offset with caret reveal, WS_HSCROLL bar in control synced via SetScrollInfo, WM_HSCROLL handling. Files: src/editor/scroll.rs, doc.rs, control.rs, render.rs
+<!-- SECTION:PLAN:END -->
