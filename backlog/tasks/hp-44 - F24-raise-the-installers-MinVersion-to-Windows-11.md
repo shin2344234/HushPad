@@ -1,9 +1,10 @@
 ---
 id: HP-44
 title: 'F24: raise the installer''s MinVersion to Windows 11'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:16Z'
+updated_date: '2026-12-06T05:31:18Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -32,3 +33,9 @@ Files: installer/hushpad.iss.
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Change MinVersion=10.0 to 10.0.22000 in installer/hushpad.iss. Compile with tools/build-installer.ps1. Files: installer/hushpad.iss
+<!-- SECTION:PLAN:END -->
