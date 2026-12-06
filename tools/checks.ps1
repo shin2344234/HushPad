@@ -886,6 +886,8 @@ $checks["shortcut"] = {
     [Hp]::Post($script:hwnd, 0x0312, 1, 0)
     Start-Sleep -Milliseconds 1000
     Expect "shortcut.new-shows" ([Hp]::Visible($script:hwnd)) "the hotkey message shows the window again"
+    # The global hotkey can swallow the Alt key-up, which leaves Alt held for every later check.
+    foreach ($k in 0x78, 0x12, 0x11) { [Hp]::KeyUp($k) }
     Stop-App
 }
 
