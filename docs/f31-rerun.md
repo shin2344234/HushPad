@@ -32,6 +32,12 @@ Result: every criterion passes except the ones listed under "Fails and gaps". Ea
 - "No matches" shows for a missing word. Live. Pass.
 - Fail: the selected match is not painted until the next repaint, so the editor shows no highlight while the find bar has focus. HP-75.
 
+HP-36 coverage of each F9 criterion:
+- Ctrl+F opens the bar, F3 and Shift+F3 select the next and previous match: live run above, plus test `src/editor/doc.rs find_steps_forward_and_back_and_wraps`.
+- The bar shows "3 of 7" and F3 on the last match selects the first: live run above, plus tests `find_steps_forward_and_back_and_wraps` and `count_matches_says_which_one_is_selected`. The text comes from `find_step` in `src/window.rs`.
+- No match shows "No matches": live run above. The selection does not move because `find_step` selects only on a hit; test `find_with_no_match_leaves_the_selection_alone` (added by HP-36) checks that a miss leaves the selection and returns a 0 count.
+- HP-75 stays open for the missing highlight repaint. It is a paint fault, not a find-logic fault, so it does not fail an F9 criterion.
+
 ## F10 Search every open note
 
 - Ctrl+Shift+F lists hits in place of the editor, case-insensitive ("4 matches in 2 notes" for "the"), and Enter opens the hit. Live. Pass. Nothing is written to disk by a search (code read: `src/window/find_all.rs` only reads the open notes; test `src/search.rs`).

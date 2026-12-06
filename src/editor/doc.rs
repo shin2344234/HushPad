@@ -1204,6 +1204,18 @@ mod tests {
     }
 
     #[test]
+    fn find_with_no_match_leaves_the_selection_alone() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "one two three");
+        d.select_and_reveal(4, 7);
+        let n: Vec<u16> = "zzz".encode_utf16().collect();
+        assert_eq!(d.find(&n, 7, true), None);
+        assert_eq!(d.find(&n, 4, false), None);
+        assert_eq!(d.selection_units(), (4, 7));
+        assert_eq!(d.count_matches(&n, 4), (0, 0));
+    }
+
+    #[test]
     fn count_matches_says_which_one_is_selected() {
         let mut d = doc(400.0);
         type_str(&mut d, "a b a b a");
