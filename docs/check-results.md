@@ -188,3 +188,17 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 - 2026-12-06 10:16:06 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
 - 2026-12-06 10:16:09 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
 - 2026-12-06 10:16:09 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+
+## Run 2026-12-06 10:18, e5892e1
+- 2026-12-06 10:18:42 | PASS | close.setup | the sample opens with 3 tabs (saw 3)
+- 2026-12-06 10:18:44 | PASS | close.empty-no-question | Ctrl+W on a new empty note closes it with no question (tabs before 4, asked False, after 3)
+- 2026-12-06 10:18:45 | PASS | close.text-asks | Ctrl+W on a note with text asks about the library (text ' Move this note to the library?
+
+Yes moves it to the library.
+No deletes it, and that can't be undone.
+Cancel keeps it open.', buttons &Yes,&No,Cancel)
+- 2026-12-06 10:18:46 | PASS | close.cancel | Cancel keeps the tab (tabs 3)
+- 2026-12-06 10:18:47 | PASS | close.x-same-path | the x button on the tab asks the same question
+- 2026-12-06 10:18:47 | PASS | close.yes-moves | Yes opens the Move to library dialog
+- 2026-12-06 10:18:48 | PASS | close.library-cancel | Cancel in that dialog leaves the tab (tabs 3)
+- 2026-12-06 10:18:49 | PASS | close.no-deletes | No deletes the note (tabs 2, files 3 to 2)

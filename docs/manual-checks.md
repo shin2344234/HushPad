@@ -78,6 +78,10 @@ Scripted as `tasks` (HP-38), nothing left by hand. It types a link to a local li
 
 Scripted as `library`, nothing left by hand for the dialog. It opens the dialog from a tab's right-click menu and checks that the name starts empty and the top of the library is selected, that OK with no name is refused, that New shelf adds a row and opens its label so a typed name sticks, and that OK closes the tab and leaves the note's file in `notes\`. It reads the tree rows out of the app through process memory, since the classic tree view gives UI Automation no items. A second move finds the shelf used last selected, refuses a name used there in other case with the dialog still open, and Cancel leaves the tab. Moving the last tab leaves one new empty note. The library panel (HP-49) is the way to see the moved notes, so reopening one is checked there.
 
+## Close confirm (F5, F29, HP-48)
+
+Scripted as `close`, nothing left by hand. Ctrl+W on a new empty note closes it with no question. On a note with text it asks Yes (Move to library, the default), No (delete) or Cancel. The x button asks the same question. Cancel keeps the tab, Yes opens the Move to library dialog, and No deletes the note and its file.
+
 ## Clipboard
 
 Scripted as `clipboard`: steps 1, 3 and 4 on the clipboard itself. Step 2 is checked through the formats that keep a copy out of Win+V history and the cloud clipboard, so look at Win+V once by hand.

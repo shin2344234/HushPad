@@ -1043,6 +1043,58 @@ $checks["library"] = {
     Expect "library.files-kept" (@(Get-ChildItem $notes -File).Count -ge 3) ("all moved notes' files stay in notes\ ({0} files)" -f @(Get-ChildItem $notes -File).Count)
 }
 
+# ---- Close confirm (F5, HP-48) ----
+
+function Press-Id([IntPtr]$dlg, [int]$id) { [Hp]::Post($dlg, 0x0111, $id, 0); Start-Sleep -Milliseconds 600 }
+
+$checks["close"] = {
+    Start-App
+    $notes = Join-Path (Join-Path $env:TEMP "Hushpad-sample") "notes"
+    Expect "close.setup" ((Tab-Count) -eq 3) ("the sample opens with 3 tabs (saw {0})" -f (Tab-Count))
+
+    # A new note is empty: Ctrl+W closes it with no question.
+    Focus-App
+    [Hp]::Chord(0x11, 0x54)            # Ctrl+T
+    Start-Sleep -Milliseconds 600
+    $four = (Tab-Count) -eq 4
+    [Hp]::Chord(0x11, 0x57)            # Ctrl+W
+    $asked = (Find-Dialog "Hushpad" 1200) -ne [IntPtr]::Zero
+    Expect "close.empty-no-question" ($four -and -not $asked -and (Tab-Count) -eq 3) ("Ctrl+W on a new empty note closes it with no question (tabs before {0}, asked {1}, after {2})" -f $(if ($four) { 4 } else { "?" }), $asked, (Tab-Count))
+
+    # A note with text asks, and the question offers the library first.
+    Tab-Click 0
+    Focus-App
+    [Hp]::Chord(0x11, 0x57)
+    $dlg = Find-Dialog "Hushpad"
+    $text = if ($dlg -ne [IntPtr]::Zero) { Dialog-Text $dlg } else { "" }
+    $labels = if ($dlg -ne [IntPtr]::Zero) { ([Hp]::Children($dlg, "Button", $true) | ForEach-Object { [Hp]::Text($_) }) -join "," } else { "" }
+    Expect "close.text-asks" ($dlg -ne [IntPtr]::Zero -and $text -match "library" -and $labels -match "Yes" -and $labels -match "No" -and $labels -match "Cancel") ("Ctrl+W on a note with text asks about the library (text '{0}', buttons {1})" -f $text, $labels)
+    if ($dlg -eq [IntPtr]::Zero) { return }
+    Press-Id $dlg 2                    # Cancel
+    Expect "close.cancel" ((Tab-Count) -eq 3 -and (Find-Dialog "Hushpad" 300) -eq [IntPtr]::Zero) ("Cancel keeps the tab (tabs {0})" -f (Tab-Count))
+
+    # The x button takes the same path. Yes opens the Move to library dialog.
+    Click-At ($tabX[0] + 36) $tabY
+    $dlg = Find-Dialog "Hushpad"
+    Expect "close.x-same-path" ($dlg -ne [IntPtr]::Zero -and (Dialog-Text $dlg) -match "library") "the x button on the tab asks the same question"
+    if ($dlg -eq [IntPtr]::Zero) { return }
+    Press-Id $dlg 6                    # Yes
+    $lib = Find-LibraryDialog
+    Expect "close.yes-moves" ($lib -ne [IntPtr]::Zero) "Yes opens the Move to library dialog"
+    if ($lib -ne [IntPtr]::Zero) { Lib-Click $lib "Cancel" }
+    Expect "close.library-cancel" ((Tab-Count) -eq 3) ("Cancel in that dialog leaves the tab (tabs {0})" -f (Tab-Count))
+
+    # No deletes the note and its file.
+    $files = @(Get-ChildItem $notes -File).Count
+    Focus-App
+    [Hp]::Chord(0x11, 0x57)
+    $dlg = Find-Dialog "Hushpad"
+    if ($dlg -eq [IntPtr]::Zero) { Result "close.no-deletes" "FAIL" "no question for the delete case"; return }
+    Press-Id $dlg 7                    # No
+    $after = @(Get-ChildItem $notes -File).Count
+    Expect "close.no-deletes" ((Tab-Count) -eq 2 -and $after -eq ($files - 1)) ("No deletes the note (tabs {0}, files {1} to {2})" -f (Tab-Count), $files, $after)
+}
+
 # ---- Run ----
 
 if ($NoRun) { return }

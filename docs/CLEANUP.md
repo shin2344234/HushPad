@@ -213,3 +213,9 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - Debug Hushpad, started by `tools/checks.ps1 -Only library` and by four probe scripts (UI Automation dump, three label-edit probes), was stopped each time by the script's Stop-App, by PID. No hushpad process is left.
 - The sample vault in %TEMP%\Hushpad-sample now holds the moved notes in its library. Every run of `checks.ps1` recreates the sample, so it stays.
 - Probe scripts uia.ps1, dbg2.ps1, dbg3.ps1, d4.ps1, and the temporary trace file %TEMP%\lib-trace.txt were moved to C:\working\_archive\note master\HP-47\. The probes found the tree label editor's control id 1 clash fixed in the dialog. Bring one back with: powershell -ExecutionPolicy Bypass -File "C:\working\_archive\note master\HP-47\dbg3.ps1" after cargo build.
+
+## HP-48 (2026-12-06)
+
+- Debug Hushpad, started by `tools/checks.ps1 -Only close`, was stopped by the script's Stop-App, by PID. No hushpad process is left.
+- The sample vault in %TEMP%\Hushpad-sample lost one note to the No case. Every run of `checks.ps1` recreates the sample, so it stays.
+- No other files, emulators or ports were used.

@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, GetWindowTextLengthW, GetWindowTextW, HTBOTTOM,
     HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
     IDC_ARROW, IDYES, IsChild, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONWARNING, PostMessageW,
-    MB_OK, MB_YESNO, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage, RegisterClassExW,
+    MB_OK, MB_YESNO, MB_YESNOCANCEL, MB_ICONQUESTION, MB_DEFBUTTON1, IDNO, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
@@ -983,24 +983,55 @@ fn new_tab() {
     layout(hwnd);
 }
 
+/// Ctrl+W, the x button and a middle click. An empty note closes at once. A
+/// note with text asks first: Yes moves it to the library, No deletes it.
 fn close_tab(index: usize) {
     let hwnd = main_hwnd();
     let Some(empty) = with_app(|app| app.tabs.get(index).map(Editor::is_empty)).flatten() else {
         return;
     };
-    if !empty {
-        let answer = unsafe {
-            MessageBoxW(
-                Some(hwnd),
-                w!("Delete this note? This can't be undone."),
-                w!("Hushpad"),
-                MB_YESNO | MB_ICONWARNING,
-            )
-        };
-        if answer != IDYES {
-            return;
-        }
+    if empty {
+        delete_tab(index);
+        return;
     }
+    let answer = unsafe {
+        MessageBoxW(
+            Some(hwnd),
+            w!("Move this note to the library?
+
+Yes moves it to the library.
+No deletes it, and that can't be undone.
+Cancel keeps it open."),
+            w!("Hushpad"),
+            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON1,
+        )
+    };
+    if answer == IDYES {
+        move_to_library(index);
+    } else if answer == IDNO {
+        delete_tab(index);
+    }
+}
+
+/// The tab menu's Delete. Asks once, then deletes the note.
+fn confirm_delete_tab(index: usize) {
+    let hwnd = main_hwnd();
+    let answer = unsafe {
+        MessageBoxW(
+            Some(hwnd),
+            w!("Delete this note? This can't be undone."),
+            w!("Hushpad"),
+            MB_YESNO | MB_ICONWARNING,
+        )
+    };
+    if answer == IDYES {
+        delete_tab(index);
+    }
+}
+
+/// Deletes tab `index` and its note with no question.
+fn delete_tab(index: usize) {
+    let hwnd = main_hwnd();
     let replacement = with_app(|app| app.tabs.len() == 1)
         .unwrap_or(false)
         .then(|| new_editor(hwnd))
@@ -1425,7 +1456,13 @@ fn tab_menu(hwnd: HWND, index: usize) {
         MENU_LOCK_NOTE => note_lock::relock(index),
         MENU_REMOVE_PASSWORD => note_lock::remove_password(index),
         MENU_LIBRARY => move_to_library(index),
-        MENU_DELETE => close_tab(index),
+        MENU_DELETE => {
+            if with_app(|app| app.tabs.get(index).map(Editor::is_empty)).flatten() == Some(true) {
+                delete_tab(index);
+            } else {
+                confirm_delete_tab(index);
+            }
+        },
         _ => {}
     }
 }
