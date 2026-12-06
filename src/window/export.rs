@@ -50,19 +50,52 @@ fn ask_path(suggested: &str) -> Option<PathBuf> {
 
 /// Writes the note and its images. Image links point into a folder named
 /// after the file, with spaces escaped so every markdown app follows them.
+/// If any write fails, whatever this call created is deleted again.
 fn write(path: &Path, text: &str, images: &[(String, zeroize::Zeroizing<Vec<u8>>)]) -> std::io::Result<()> {
+    let mut made_dir: Option<PathBuf> = None;
+    let mut made_files: Vec<PathBuf> = Vec::new();
+    let result = write_parts(path, text, images, &mut made_dir, &mut made_files);
+    if result.is_err() {
+        for f in &made_files {
+            let _ = std::fs::remove_file(f);
+        }
+        if let Some(dir) = made_dir {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+    result
+}
+
+/// The work of `write`. Records what it creates so `write` can undo it.
+fn write_parts(
+    path: &Path,
+    text: &str,
+    images: &[(String, zeroize::Zeroizing<Vec<u8>>)],
+    made_dir: &mut Option<PathBuf>,
+    made_files: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
     let mut text = text.to_string();
     if !images.is_empty() {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("note");
         let folder = format!("{stem} images");
         let dir = path.with_file_name(&folder);
+        if !dir.exists() {
+            *made_dir = Some(dir.clone());
+        }
         std::fs::create_dir_all(&dir)?;
         for (n, (id, bytes)) in images.iter().enumerate() {
             let name = format!("image-{}.{}", n + 1, images::extension(bytes));
-            std::fs::write(dir.join(&name), bytes.as_slice())?;
+            let file = dir.join(&name);
+            if !file.exists() {
+                made_files.push(file.clone());
+            }
+            std::fs::write(&file, bytes.as_slice())?;
             let link = format!("{}/{name}", folder.replace(' ', "%20"));
             text = text.replace(&format!("(nm:{id})"), &format!("({link})"));
         }
+    }
+    if !path.exists() {
+        made_files.push(path.to_path_buf());
     }
     std::fs::write(path, text)
 }
@@ -94,7 +127,7 @@ pub(super) fn export_note(index: usize) {
         return;
     };
     if let Err(e) = write(&path, &text, &images) {
-        session::info_box(&format!("The note couldn't be exported: {e}"));
+        session::info_box(&format!("The note couldn't be exported: {e}. Nothing was left behind."));
     }
 }
 
@@ -120,6 +153,46 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text, "# Hi\n![image](My%20note%20images/image-1.png)\n");
         assert_eq!(std::fs::read(dir.join("My note images/image-1.png")).unwrap(), b"\x89PNG data");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nm-export-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn png(id: &str) -> (String, zeroize::Zeroizing<Vec<u8>>) {
+        (id.to_string(), zeroize::Zeroizing::new([&[0x89u8][..], b"PNG data"].concat()))
+    }
+
+    #[test]
+    fn a_failed_note_write_leaves_no_images_or_folder() {
+        let dir = temp_dir("note");
+        // A folder where the .md file should go makes the last write fail.
+        let path = dir.join("Broken.md");
+        std::fs::create_dir(&path).unwrap();
+        let err = write(&path, "![image](nm:aa)", &[png("aa"), png("bb")]);
+        assert!(err.is_err());
+        assert!(!dir.join("Broken images").exists());
+        assert!(path.is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_image_write_keeps_what_was_already_there() {
+        let dir = temp_dir("image");
+        let folder = dir.join("Note images");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("mine.txt"), "keep").unwrap();
+        // A folder named image-2.png makes the second image fail.
+        std::fs::create_dir(folder.join("image-2.png")).unwrap();
+        let err = write(&dir.join("Note.md"), "x", &[png("aa"), png("bb")]);
+        assert!(err.is_err());
+        assert!(!folder.join("image-1.png").exists());
+        assert!(!dir.join("Note.md").exists());
+        assert!(folder.join("mine.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,11 +1,11 @@
 ---
 id: HP-43
 title: 'F19: remove what a failed export wrote'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-06T05:26:16Z'
-updated_date: '2026-12-06T05:28:48Z'
+updated_date: '2026-12-06T05:30:37Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -23,16 +23,16 @@ Files: src/window/export.rs.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Given any write fails partway, then Hushpad deletes the image files and images folder this export created and shows "The note couldn't be exported: <reason>. Nothing was left behind."
-- [ ] #2 A test covers a failure partway through
+- [x] #1 Given any write fails partway, then Hushpad deletes the image files and images folder this export created and shows "The note couldn't be exported: <reason>. Nothing was left behind."
+- [x] #2 A test covers a failure partway through
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -48,4 +48,6 @@ Files: src/window/export.rs.
 
 <!-- SECTION:NOTES:BEGIN -->
 Files: src/window/export.rs
+
+write() now records the image files and images folder it creates and deletes them if any write fails; the message ends with 'Nothing was left behind.' Two temp-folder tests cover a failure partway. cargo test 75 pass, no warnings.
 <!-- SECTION:NOTES:END -->
