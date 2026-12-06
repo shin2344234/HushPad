@@ -155,3 +155,11 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 - 2026-12-06 09:33:18 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
 - 2026-12-06 09:33:49 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
 - 2026-12-06 09:34:21 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
+
+## Run 2026-12-06 09:44, ae87d96
+- 2026-12-06 09:43:56 | PASS | clipboard.paste | the copied note text is on the clipboard as plain text
+- 2026-12-06 09:43:56 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
+- 2026-12-06 09:44:27 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
+- 2026-12-06 09:44:59 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
+- 2026-12-06 09:46:01 | PASS | clipboard.winv-history | read Win+V history through the WinRT Clipboard.GetHistoryItemsAsync call 3 s after a Hushpad copy: history on (EnableClipboardHistory=1), the newest item is a marker copied from PowerShell just before, and no item holds the copied note text (HP-37)
+- 2026-12-06 09:46:09 | PASS | clipboard.paste-notepad | Ctrl+V in Notepad 8 s after the copy pasted the sample note's text, read off a screenshot of Notepad (HP-37)

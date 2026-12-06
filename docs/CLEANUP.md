@@ -193,3 +193,9 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. No p
 ## HP-46 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The tests use temp folders that each test removes. No processes were started and no files were moved.
+
+## HP-37 (2026-12-06)
+
+- Debug Hushpad PID 79428, started by the HP-37 run script for the Win+V check, was stopped by the script's Stop-App. No hushpad process is left.
+- The two scratch scripts (hist.ps1 reads Win+V history through WinRT, hp37.ps1 runs the copy, history read and Notepad paste) were moved from the session scratchpad to C:\working\_archive\note master\HP-37\. Bring back with: powershell -ExecutionPolicy Bypass -File "C:\working\_archive\note master\HP-37\hp37.ps1" after cargo build.
+- Notepad PID 46960, started by hp37.ps1, is left running on purpose. It restored a saved .env tab and the test paste went into that tab, unsaved. Nothing was written to disk. Notepad refuses automated input on that tab, so Seth undoes it by hand: Ctrl+Z in that tab, or close it and choose Don't save. The archived hp37.ps1 now presses Ctrl+N in Notepad before it pastes.
