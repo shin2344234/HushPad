@@ -45,7 +45,7 @@ The gear at the top right opens settings: the lock timer from 30 seconds to neve
 
 Everything lives in `%APPDATA%\Hushpad`:
 
-- `vault.json` holds the format version, the sealed copies of the vault key, settings, and the failed-unlock counter. It has no note text.
+- `vault.json` holds the format version, the sealed copies of the vault key, settings, and the failed-unlock counter. It has no note text. A tag keyed from the vault key covers the settings, the escrow public key and the index version, and the counter is sealed with a key from the Windows Hello copy. Hushpad refuses to open a vault whose tagged fields were edited outside it.
 - `index.nm` is the encrypted note list: tab order, each note's version number, the images each note uses, and the password lock of protected notes.
 - `notes\<id>.nm` holds one encrypted note. Titles come from the note text, so file names reveal nothing.
 - `images\<id>.nm` holds one encrypted image.
@@ -58,7 +58,7 @@ The vault key is never written in the clear. Each unlock method seals its own co
 
 A note with its own password has a separate random key that the vault key doesn't wrap. Argon2id at the same cost turns the password into the key that opens one copy. The second copy is sealed to an X25519 escrow key whose private half only the recovery key opens, so the 24 words open any note. Vaults created before note passwords existed get the escrow key the next time they're unlocked with the recovery key. Images take the key of the note they belong to.
 
-Wrong recovery keys and wrong note passwords wait 1 second after the first miss, then 2, 4 and so on up to 5 minutes. The counts live on disk, so restarting doesn't reset them. Windows Hello applies its own lockout to the PIN.
+Wrong recovery keys and wrong note passwords wait 1 second after the first miss, then 2, 4 and so on up to 5 minutes. The counts live on disk, so restarting doesn't reset them. The recovery key's count is sealed with a key from the Windows Hello copy, so the recovery screen asks Windows Hello first, and editing the file doesn't reset it. If Windows Hello isn't available, the recovery key still works, but the third wrong one erases the vault. Windows Hello applies its own lockout to the PIN.
 
 Saves happen half a second after typing stops. Every write goes to a temporary file that then replaces the old one, so a crash leaves the previous version or the new one, never half of each.
 

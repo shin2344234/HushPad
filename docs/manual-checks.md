@@ -173,3 +173,13 @@ Scripted as `panel`, nothing left by hand. Ctrl+O and the open-book button (just
 2. The panel's background, names, chevrons and scroll bar should take the theme's colors, with no dark-palette part left. The selected row and the row under the pointer should show the theme's face color, like the tab strip.
 3. Right-click a row. The menu should look like any other system menu in the theme.
 4. Turn high contrast off. The panel should return to the dark palette and its dark menu.
+
+## Vault header seal and recovery counter (SR-1, HP-80)
+
+These need a real Windows Hello prompt, so the unit tests only cover the vault side. Use a copy of the debug vault, never the real one.
+
+1. With a vault that has Hello set up, edit `vault.json` in a text editor (change `lock_after`, or the escrow `public` value) and start Hushpad. The Hello unlock and the recovery key should both refuse, and the message should say vault.json was changed outside Hushpad.
+2. Type a valid but wrong recovery key. Windows Hello should ask first, then the screen should ask you to wait 1 second. Restart Hushpad and try again at once. The wait should still apply. Edit `failures` in `vault.json` to zero. The wait should still apply.
+3. Cancel the Hello prompt on the recovery screen. The screen should say recovery needs Hello and count nothing.
+4. Open Windows Settings and remove the PIN (or delete the Hello key) so Hello isn't available. A wrong recovery key should say two more will erase the vault, then one more, then erase it and show setup. The right recovery key before that should unlock and set Hello up again.
+5. Copy a vault from the 1.0.0 candidate build into the debug folder. Unlock with Hello. It should open with all notes, and `vault.json` should now hold `auth` and `counter` fields.

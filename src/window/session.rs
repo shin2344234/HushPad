@@ -62,7 +62,10 @@ pub(super) enum Work {
         hello: Result<(), HelloError>,
     },
     Hello(Result<Vault, HelloFailure>),
-    Recovery(Result<Vault, VaultError>),
+    /// The outcome, and whether Hello's key was missing so it needs setting up again.
+    Recovery(vault::Recovery, bool),
+    /// Recovery didn't run, and no wrong key was counted.
+    RecoveryStopped(String),
     Reenroll(Result<(Key32, [u8; 32]), HelloError>),
     /// A protected note's key, from its password or the recovery key.
     NoteKey {
@@ -161,19 +164,23 @@ pub(super) fn on_work_done() {
                 });
                 fail(Status::error(f.message));
             }
-            Work::Recovery(Ok(mut v)) => {
-                let _ = v.reset_recovery_failures();
+            Work::Recovery(vault::Recovery::Opened(v), hello_gone) => {
+                let v = *v;
                 let broken = with_app(|app| matches!(app.screen, Some(Screen::Locked { hello_broken: true, .. })))
                     .unwrap_or(false);
-                let reenroll = broken || v.header.hello_challenge().is_none();
+                let reenroll = broken || hello_gone || v.header.hello_challenge().is_none();
                 unlock(v);
                 if reenroll {
                     let owner = prompt_owner();
                     spawn(move || Work::Reenroll(hello::enroll(owner)));
                 }
             }
-            Work::Recovery(Err(VaultError::WrongKey)) => wrong_recovery_key(),
-            Work::Recovery(Err(e)) => fail(Status::error(e.to_string())),
+            Work::Recovery(vault::Recovery::Wrong(outcome), _) => wrong_recovery_key(outcome),
+            Work::Recovery(vault::Recovery::Wait(secs), _) => {
+                fail(Status::error(format!("Too many wrong keys. Try again in {secs} seconds.")))
+            }
+            Work::Recovery(vault::Recovery::Failed(e), _) => fail(Status::error(e.to_string())),
+            Work::RecoveryStopped(message) => fail(Status::error(message)),
             Work::Reenroll(Ok((key, challenge))) => {
                 if let Some(Some(Err(e))) = with_app(|app| app.vault.as_mut().map(|v| v.set_hello(&key, &challenge))) {
                     info_box(&format!("Windows Hello couldn't be saved for next time: {e}"));
@@ -520,48 +527,76 @@ fn submit_recovery() {
     };
 
     let dir = dir();
-    let header = match vault::read_header(&dir) {
+    let owner = prompt_owner();
+    set_busy(true, Status::info("Unlocking. Windows Hello may ask you to confirm it's you."));
+    spawn(move || recovery_unlock(&dir, &entropy, owner));
+}
+
+/// Windows Hello holds the key to the wrong-key counter (D-030), so the
+/// recovery key needs a Hello prompt first. A canceled prompt stops here and
+/// counts nothing. A Hello that is gone or unsupported counts under D-031.
+fn recovery_unlock(dir: &std::path::Path, entropy: &[u8; 32], owner: Option<usize>) -> Work {
+    let header = match vault::read_header(dir) {
         Ok(h) => h,
-        Err(e) => {
-            fail(Status::error(format!("Hushpad can't read its vault: {e}.")));
-            return;
-        }
+        Err(e) => return Work::RecoveryStopped(format!("Hushpad can't read its vault: {e}.")),
     };
-    let now = now_secs();
-    if header.failures.until > now {
-        fail(Status::error(format!(
-            "Too many wrong keys. Try again in {} seconds.",
-            header.failures.until - now
-        )));
-        return;
-    }
-    set_busy(true, Status::info("Unlocking…"));
-    spawn(move || Work::Recovery(Vault::open_with_recovery(&dir, header, &entropy)));
+    let mut hello_gone = false;
+    let hello_key = match header.hello_challenge() {
+        None => {
+            hello_gone = true;
+            None
+        }
+        Some(challenge) => match hello::unlock_key(&challenge, owner) {
+            Ok(key) => Some(key),
+            Err(HelloError::Unsupported | HelloError::NotFound) => {
+                hello_gone = true;
+                None
+            }
+            Err(e) => {
+                return Work::RecoveryStopped(format!(
+                    "{e} The recovery key needs Windows Hello to check how many wrong keys were tried."
+                ));
+            }
+        },
+    };
+    Work::Recovery(vault::recover(dir, entropy, hello_key.as_deref(), now_secs()), hello_gone)
 }
 
 /// A valid recovery key that isn't this vault's. Delays grow from 1 second
-/// to 5 minutes, and the opt-in wipe runs once the limit is reached.
-fn wrong_recovery_key() {
-    let dir = dir();
-    match vault::recovery_failed(&dir, now_secs()) {
-        Err(_) => fail(Status::error("That recovery key doesn't open this vault.")),
-        Ok(vault::RecoveryFailure::Erased) => {
+/// to 5 minutes. The opt-in wipe, or the three tries allowed without Hello,
+/// erase the vault once their limit is reached.
+fn wrong_recovery_key(outcome: vault::RecoveryFailure) {
+    match outcome {
+        vault::RecoveryFailure::Erased => {
             with_app(|app| {
                 app.settings = Settings::default();
                 app.screen = Some(setup_screen());
             });
             layout(main_hwnd());
-            info_box("That was the last wrong recovery key allowed, so Hushpad erased the vault as its settings asked.");
+            info_box("That was the last wrong recovery key allowed, so Hushpad erased the vault.");
         }
-        Ok(vault::RecoveryFailure::Wait(delay)) => fail(Status::error(format!(
+        vault::RecoveryFailure::Wait(delay) => fail(Status::error(format!(
             "That recovery key doesn't open this vault. Wait {delay} second{} before the next try.",
             if delay == 1 { "" } else { "s" }
+        ))),
+        vault::RecoveryFailure::TriesLeft(n) => fail(Status::error(format!(
+            "That recovery key doesn't open this vault. Windows Hello isn't available to check the count, so {n} more wrong key{} will erase the vault.",
+            if n == 1 { "" } else { "s" }
         ))),
     }
 }
 
 fn unlock(mut v: Vault) {
     let hwnd = main_hwnd();
+    // The header was checked when the vault opened. A setting changed on the
+    // lock screen waited in memory for this moment, because the header's tag
+    // needs the vault key.
+    if let Some(chosen) = with_app(|app| app.settings.clone())
+        && chosen != v.header.settings
+    {
+        v.header.settings = chosen;
+        let _ = v.write_header();
+    }
     let mut loaded = match v.load() {
         Ok(l) => l,
         Err(e) => {
@@ -833,20 +868,15 @@ pub fn save_all() {
 // ---- Settings ----
 
 pub(super) fn update_settings(change: impl FnOnce(&mut Settings)) {
-    let dir = dir();
     let result = with_app(|app| {
         change(&mut app.settings);
         let settings = app.settings.clone();
         if let Some(v) = app.vault.as_mut() {
             v.header.settings = settings;
             v.write_header()
-        } else if vault::exists(&dir) {
-            vault::read_header(&dir).and_then(|mut h| {
-                h.settings = settings;
-                vault::write_header(&dir, &h)
-            })
         } else {
-            // First run: the setting goes in when the vault is created.
+            // Locked, or first run: the header's tag needs the vault key, so
+            // the setting goes in at the next unlock or when the vault is created.
             Ok(())
         }
     });

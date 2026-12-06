@@ -34,6 +34,9 @@ use zeroize::Zeroizing;
 const FORMAT: u32 = 1;
 const MAGIC: &[u8; 4] = b"NMv1";
 const NONCE_LEN: usize = 24;
+/// Associated data of the Hello wrap. The old one marks a wrap from before the counter seal.
+const HELLO_WRAP_AAD: &[u8] = b"wrap:hello:2";
+const OLD_HELLO_WRAP_AAD: &[u8] = b"wrap:hello";
 
 pub type Key32 = Zeroizing<[u8; 32]>;
 
@@ -172,6 +175,84 @@ pub struct Header {
     /// recovery unlock adds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escrow: Option<Escrow>,
+    /// A tag over the format, `index_version`, settings and escrow public key,
+    /// keyed from the vault key. Missing from 1.0.0 candidate vaults, which
+    /// get it at their first unlock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth: Option<Sealed>,
+    /// The recovery failure counter sealed under a key from the Hello copy
+    /// (D-030). When it exists, `failures` stays zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counter: Option<Sealed>,
+}
+
+/// A nonce and the bytes sealed with it, as hex.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Sealed {
+    nonce: String,
+    sealed: String,
+}
+
+/// The header fields that `Header::auth` covers.
+#[derive(Serialize)]
+struct Authed<'a> {
+    format: u32,
+    index_version: u64,
+    settings: &'a Settings,
+    escrow_public: Option<&'a str>,
+}
+
+fn authed_bytes(h: &Header) -> Vec<u8> {
+    let part = Authed {
+        format: h.format,
+        index_version: h.index_version,
+        settings: &h.settings,
+        escrow_public: h.escrow.as_ref().map(|e| e.public.as_str()),
+    };
+    serde_json::to_vec(&part).expect("the authenticated header part always serializes")
+}
+
+fn derived_key(label: &[u8], from: &[u8; 32]) -> Key32 {
+    let mut h = Sha256::new();
+    h.update(label);
+    h.update(from);
+    Zeroizing::new(h.finalize().into())
+}
+
+fn header_tag(vault_key: &[u8; 32], h: &Header) -> Sealed {
+    let key = derived_key(b"hushpad header auth", vault_key);
+    let (nonce, tag) = seal(&key, &authed_bytes(h), b"");
+    Sealed {
+        nonce: hex(&nonce),
+        sealed: hex(&tag),
+    }
+}
+
+fn header_tag_holds(vault_key: &[u8; 32], h: &Header, tag: &Sealed) -> bool {
+    let key = derived_key(b"hushpad header auth", vault_key);
+    match (unhex(&tag.nonce), unhex(&tag.sealed)) {
+        (Ok(nonce), Ok(sealed)) => open(&key, &nonce, &authed_bytes(h), &sealed).is_some(),
+        _ => false,
+    }
+}
+
+/// The key that seals the recovery failure counter, from the Hello wrapping key.
+fn counter_key(hello_wrapping: &[u8; 32]) -> Key32 {
+    derived_key(b"hushpad failure counter", hello_wrapping)
+}
+
+fn seal_counter(key: &[u8; 32], failures: &Failures) -> Sealed {
+    let json = serde_json::to_vec(failures).expect("the counter always serializes");
+    let (nonce, sealed) = seal(key, b"counter", &json);
+    Sealed {
+        nonce: hex(&nonce),
+        sealed: hex(&sealed),
+    }
+}
+
+fn open_counter(key: &[u8; 32], sealed: &Sealed) -> Option<Failures> {
+    let plain = open(key, &unhex(&sealed.nonce).ok()?, b"counter", &unhex(&sealed.sealed).ok()?)?;
+    serde_json::from_slice(&plain).ok()
 }
 
 /// How a password-protected note's key is stored.
@@ -213,6 +294,10 @@ struct Index {
     library: Vec<LibraryRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_shelf: Option<String>,
+    /// Set once the header carries its tag. A header without one next to an
+    /// index with this set was stripped, not written by an old Hushpad.
+    #[serde(default)]
+    authed: bool,
 }
 
 /// A library note as stored: its listing plus what a tab note's index entry holds.
@@ -291,6 +376,8 @@ pub enum Error {
     Locked,
     /// The vault predates note passwords and needs one recovery unlock.
     NoEscrow,
+    /// vault.json doesn't match its tag, or its escrow key doesn't match the escrow secret.
+    Tampered,
 }
 
 impl fmt::Display for Error {
@@ -302,6 +389,9 @@ impl fmt::Display for Error {
             Error::NoWrap => f.write_str("this unlock method isn't set up"),
             Error::Locked => f.write_str("the note is locked"),
             Error::NoEscrow => f.write_str("note passwords aren't set up for this vault yet"),
+            Error::Tampered => f.write_str(
+                "vault.json was changed outside Hushpad, so the vault won't open. Someone may have written to the vault folder",
+            ),
         }
     }
 }
@@ -474,9 +564,14 @@ pub fn note_key_from_recovery(header: &Header, lock: &NoteLock, id: &str, entrop
     let secret = open(&wrapping, &unhex(&escrow.nonce)?, b"escrow", &unhex(&escrow.sealed)?).ok_or(Error::WrongKey)?;
     let secret: [u8; 32] = secret.as_slice().try_into().map_err(|_| Error::Corrupt("vault.json".into()))?;
     let secret = StaticSecret::from(secret);
+    // The stored public key must belong to the secret the recovery key opened.
+    let public = *PublicKey::from(&secret).as_bytes();
+    if hex32(&escrow.public)? != public {
+        return Err(Error::Tampered);
+    }
     let ephemeral = hex32(&lock.escrow_public)?;
     let shared = Zeroizing::new(secret.diffie_hellman(&PublicKey::from(ephemeral)).to_bytes());
-    let key = escrow_key(&shared, &ephemeral, &hex32(&escrow.public)?);
+    let key = escrow_key(&shared, &ephemeral, &public);
     let aad = format!("noteescrow:{id}");
     let note_key =
         open(&key, &unhex(&lock.escrow_nonce)?, aad.as_bytes(), &unhex(&lock.escrow_sealed)?).ok_or(Error::WrongKey)?;
@@ -610,23 +705,133 @@ pub enum RecoveryFailure {
     Wait(u64),
     /// The erase-after-N limit was reached and every vault file is gone.
     Erased,
+    /// Hello can't check the counter (D-031): this many wrong keys are left
+    /// before the vault is erased.
+    TriesLeft(u32),
 }
 
-/// Counts a wrong recovery key in the header, then either writes the new
-/// count and delay or, when the opt-in limit is reached, wipes the vault.
-pub fn recovery_failed(dir: &Path, now: u64) -> Result<RecoveryFailure> {
-    let mut header = read_header(dir)?;
-    header.failures.count += 1;
-    let delay = (1u64 << (header.failures.count - 1).min(9)).min(300);
-    header.failures.until = now + delay;
-    if let Some(limit) = header.settings.wipe_after
-        && header.failures.count >= limit
-    {
-        wipe(dir)?;
-        return Ok(RecoveryFailure::Erased);
+/// Wrong recovery keys allowed when Windows Hello can't check the counter (D-031).
+pub const TRIES_WITHOUT_HELLO: u32 = 3;
+
+/// What `recover` did.
+pub enum Recovery {
+    Opened(Box<Vault>),
+    /// A valid recovery key that doesn't open this vault.
+    Wrong(RecoveryFailure),
+    /// A recent wrong key still holds recovery off for this many seconds.
+    Wait(u64),
+    Failed(Error),
+}
+
+/// How the recovery failure counter is kept for this attempt.
+enum Counter {
+    /// Sealed under the Hello copy (D-030).
+    Sealed(Failures, Key32),
+    /// A vault from a 1.0.0 candidate whose Hello copy predates the seal.
+    Plain,
+    /// Hello can't be used, so the counter can't be read (D-031).
+    NoHello,
+}
+
+fn counter_mode(header: &Header, hello_wrapping: Option<&[u8; 32]>) -> Result<Counter> {
+    let (Some(wrapping), Some(Wrap::Hello { nonce, sealed, .. })) =
+        (hello_wrapping, header.wraps.iter().find(|w| matches!(w, Wrap::Hello { .. })))
+    else {
+        return Ok(Counter::NoHello);
+    };
+    let (nonce, sealed) = (unhex(nonce)?, unhex(sealed)?);
+    if open(wrapping, &nonce, HELLO_WRAP_AAD, &sealed).is_some() {
+        let key = counter_key(wrapping);
+        let failures = header.counter.as_ref().and_then(|c| open_counter(&key, c)).ok_or(Error::Tampered)?;
+        Ok(Counter::Sealed(failures, key))
+    } else if open(wrapping, &nonce, OLD_HELLO_WRAP_AAD, &sealed).is_some() {
+        Ok(Counter::Plain)
+    } else {
+        // Hello's key no longer matches this vault.
+        Ok(Counter::NoHello)
     }
+}
+
+fn backoff(count: u32, now: u64) -> (u64, u64) {
+    let delay = (1u64 << (count - 1).min(9)).min(300);
+    (delay, now + delay)
+}
+
+/// Opens the vault with the recovery key and keeps the failure counter.
+/// `hello_wrapping` is the key from Windows Hello's prompt, or None when
+/// Hello can't be used. Runs Argon2, so keep it off the UI thread.
+pub fn recover(dir: &Path, entropy: &[u8; 32], hello_wrapping: Option<&[u8; 32]>, now: u64) -> Recovery {
+    let header = match read_header(dir) {
+        Ok(h) => h,
+        Err(e) => return Recovery::Failed(e),
+    };
+    let counter = match counter_mode(&header, hello_wrapping) {
+        Ok(c) => c,
+        Err(e) => return Recovery::Failed(e),
+    };
+    let until = match &counter {
+        Counter::Sealed(f, _) => f.until,
+        Counter::Plain => header.failures.until,
+        Counter::NoHello => 0,
+    };
+    if until > now {
+        return Recovery::Wait(until - now);
+    }
+    match Vault::open_with_recovery(dir, header.clone(), entropy) {
+        Ok(mut vault) => {
+            vault.header.failures = Failures::default();
+            if let Counter::Sealed(_, key) = &counter {
+                vault.header.counter = Some(seal_counter(key, &Failures::default()));
+            }
+            match vault.write_header() {
+                Ok(()) => Recovery::Opened(Box::new(vault)),
+                Err(e) => Recovery::Failed(e),
+            }
+        }
+        Err(Error::WrongKey) => match failed_attempt(dir, header, counter, now) {
+            Ok(outcome) => Recovery::Wrong(outcome),
+            Err(e) => Recovery::Failed(e),
+        },
+        Err(e) => Recovery::Failed(e),
+    }
+}
+
+/// Counts a wrong recovery key, then writes the new count or, when a limit
+/// is reached, wipes the vault.
+fn failed_attempt(dir: &Path, mut header: Header, counter: Counter, now: u64) -> Result<RecoveryFailure> {
+    let outcome = match counter {
+        Counter::Sealed(mut f, key) => {
+            f.count += 1;
+            let (delay, until) = backoff(f.count, now);
+            f.until = until;
+            if header.settings.wipe_after.is_some_and(|limit| f.count >= limit) {
+                wipe(dir)?;
+                return Ok(RecoveryFailure::Erased);
+            }
+            header.counter = Some(seal_counter(&key, &f));
+            RecoveryFailure::Wait(delay)
+        }
+        Counter::Plain => {
+            header.failures.count += 1;
+            let (delay, until) = backoff(header.failures.count, now);
+            header.failures.until = until;
+            if header.settings.wipe_after.is_some_and(|limit| header.failures.count >= limit) {
+                wipe(dir)?;
+                return Ok(RecoveryFailure::Erased);
+            }
+            RecoveryFailure::Wait(delay)
+        }
+        Counter::NoHello => {
+            header.failures.count += 1;
+            if header.failures.count >= TRIES_WITHOUT_HELLO {
+                wipe(dir)?;
+                return Ok(RecoveryFailure::Erased);
+            }
+            RecoveryFailure::TriesLeft(TRIES_WITHOUT_HELLO - header.failures.count)
+        }
+    };
     write_header(dir, &header)?;
-    Ok(RecoveryFailure::Wait(delay))
+    Ok(outcome)
 }
 
 pub fn new_note_id() -> String {
@@ -644,6 +849,10 @@ pub struct Loaded {
 pub struct Vault {
     dir: PathBuf,
     pub header: Header,
+    /// The escrow public key as it was when the header's tag checked out.
+    escrow_pub: Option<[u8; 32]>,
+    /// The header has no tag yet. `load` adds it.
+    legacy: bool,
     key: Key32,
     versions: HashMap<String, u64>,
     /// Notes that failed to decrypt. They stay in the index so a later save
@@ -685,16 +894,29 @@ impl Vault {
             settings: Settings::default(),
             failures: Failures::default(),
             escrow: Some(new_escrow(&wrapping)),
+            auth: None,
+            counter: None,
         };
         let mut vault = Self::with_key(dir, header, key.as_ref())?;
+        // A new vault has its tag from the first write.
+        vault.legacy = false;
         vault.save_index(&[], 0)?;
         Ok(vault)
     }
 
+    /// Checks the header's tag under the vault key. A header without one is
+    /// from a 1.0.0 candidate: `load` takes it as it is, once, and tags it.
     fn with_key(dir: &Path, header: Header, key: &[u8]) -> Result<Vault> {
         let key: [u8; 32] = key.try_into().map_err(|_| Error::Corrupt("vault.json".into()))?;
+        let legacy = match &header.auth {
+            Some(tag) if header_tag_holds(&key, &header, tag) => false,
+            Some(_) => return Err(Error::Tampered),
+            None => true,
+        };
         Ok(Vault {
             dir: dir.to_path_buf(),
+            escrow_pub: header.escrow.as_ref().and_then(|e| hex32(&e.public).ok()),
+            legacy,
             header,
             key: Zeroizing::new(key),
             versions: HashMap::new(),
@@ -732,7 +954,9 @@ impl Vault {
         let key = open(&wrapping, &unhex(nonce)?, b"wrap:recovery", &unhex(sealed)?).ok_or(Error::WrongKey)?;
         let mut vault = Self::with_key(dir, header, &key)?;
         if vault.header.escrow.is_none() {
-            vault.header.escrow = Some(new_escrow(&wrapping));
+            let escrow = new_escrow(&wrapping);
+            vault.escrow_pub = hex32(&escrow.public).ok();
+            vault.header.escrow = Some(escrow);
             vault.write_header()?;
         }
         Ok(vault)
@@ -743,20 +967,39 @@ impl Vault {
         else {
             return Err(Error::NoWrap);
         };
-        let key = open(wrapping, &unhex(nonce)?, b"wrap:hello", &unhex(sealed)?).ok_or(Error::WrongKey)?;
-        Self::with_key(dir, header, &key)
+        let (nonce, sealed) = (unhex(nonce)?, unhex(sealed)?);
+        let (key, old_wrap) = match open(wrapping, &nonce, HELLO_WRAP_AAD, &sealed) {
+            Some(key) => (key, false),
+            None => (open(wrapping, &nonce, OLD_HELLO_WRAP_AAD, &sealed).ok_or(Error::WrongKey)?, true),
+        };
+        let mut vault = Self::with_key(dir, header, &key)?;
+        if old_wrap {
+            // First Hello unlock of a 1.0.0 candidate vault: seal the counter it
+            // kept in the clear, and mark the wrap so the seal can't be dropped.
+            let failures = std::mem::take(&mut vault.header.failures);
+            let challenge = vault.header.hello_challenge().ok_or(Error::NoWrap)?;
+            vault.set_hello_with(wrapping, &challenge, &failures)?;
+        }
+        Ok(vault)
     }
 
-    /// Seals a copy of the vault key for Windows Hello, replacing any older one.
+    /// Seals a copy of the vault key for Windows Hello, replacing any older
+    /// one, and starts the sealed recovery failure counter at zero.
     pub fn set_hello(&mut self, wrapping: &[u8; 32], challenge: &[u8; 32]) -> Result<()> {
-        let (nonce, sealed) = seal(wrapping, b"wrap:hello", self.key.as_ref());
+        self.set_hello_with(wrapping, challenge, &Failures::default())
+    }
+
+    fn set_hello_with(&mut self, wrapping: &[u8; 32], challenge: &[u8; 32], failures: &Failures) -> Result<()> {
+        let (nonce, sealed) = seal(wrapping, HELLO_WRAP_AAD, self.key.as_ref());
         self.header.wraps.retain(|w| !matches!(w, Wrap::Hello { .. }));
         self.header.wraps.push(Wrap::Hello {
             challenge: hex(challenge),
             nonce: hex(&nonce),
             sealed: hex(&sealed),
         });
-        write_header(&self.dir, &self.header)
+        self.header.failures = Failures::default();
+        self.header.counter = Some(seal_counter(&counter_key(wrapping), failures));
+        self.write_header()
     }
 
     fn note_path(&self, id: &str) -> PathBuf {
@@ -785,6 +1028,17 @@ impl Vault {
         let index: Index =
             serde_json::from_slice(&index_bytes).map_err(|_| Error::Corrupt("The note list".into()))?;
         let mut warnings = Vec::new();
+        let migrate = self.legacy;
+        if migrate {
+            // No tag, and an index that says it had one: the tag was stripped.
+            if index.authed {
+                return Err(Error::Tampered);
+            }
+            // The header goes first. A crash before the index follows leaves
+            // a tagged header, which is checked as one.
+            self.legacy = false;
+            self.write_header()?;
+        }
         if index.version < self.header.index_version {
             warnings.push("The note list is older than expected. Someone may have restored an old copy.".into());
         }
@@ -853,6 +1107,10 @@ impl Vault {
         self.remove_orphan_images();
         let active = index.active.min(notes.len().saturating_sub(1));
         self.active = active;
+        if migrate {
+            // Marks the index, so the tag can't be stripped again.
+            self.write_index()?;
+        }
         Ok(Loaded {
             notes,
             active,
@@ -962,13 +1220,14 @@ impl Vault {
             shelves: self.shelves.clone(),
             library,
             last_shelf: self.last_shelf.clone(),
+            authed: true,
         };
         let json = Zeroizing::new(serde_json::to_vec(&index).expect("the index always serializes"));
         write_sealed(&self.dir.join("index.nm"), &self.key, b"index", &json)?;
         // The header's copy is only a floor for rollback checks, so writing it
         // second is safe: a crash in between leaves the index ahead of it.
         self.header.index_version = version;
-        write_header(&self.dir, &self.header)
+        self.write_header()
     }
 
 }
@@ -1284,8 +1543,9 @@ impl Vault {
         open(&self.key, nonce, aad, sealed)
     }
 
+    /// The escrow public key from the header as its tag vouched for it.
     pub fn escrow_public(&self) -> Option<[u8; 32]> {
-        hex32(&self.header.escrow.as_ref()?.public).ok()
+        self.escrow_pub
     }
 
     pub fn note_lock(&self, id: &str) -> Option<&NoteLock> {
@@ -1359,14 +1619,14 @@ impl Vault {
         Ok(delay)
     }
 
+    /// Writes the header with a fresh tag. Until `load` has tagged a 1.0.0
+    /// candidate vault, it is written as it came.
     pub fn write_header(&self) -> Result<()> {
-        write_header(&self.dir, &self.header)
-    }
-
-    /// The right recovery key was entered: the wrong-key count starts over.
-    pub fn reset_recovery_failures(&mut self) -> Result<()> {
-        self.header.failures = Failures::default();
-        self.write_header()
+        let mut header = self.header.clone();
+        if !self.legacy {
+            header.auth = Some(header_tag(&self.key, &header));
+        }
+        write_header(&self.dir, &header)
     }
 }
 
@@ -1715,60 +1975,272 @@ mod tests {
         assert_eq!((failures.count, failures.until), (3, 104));
     }
 
+    const HELLO: [u8; 32] = [7u8; 32];
+    const WRONG_KEY: [u8; 32] = [8u8; 32];
+
+    /// A vault with a Windows Hello copy, so its recovery counter is sealed.
+    fn vault_with_hello(name: &str) -> (TempDir, Vault) {
+        let tmp = TempDir::new(name);
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        vault.set_hello(&HELLO, &[2u8; 32]).unwrap();
+        (tmp, vault)
+    }
+
+    /// Edits vault.json the way a writer without the vault key can.
+    fn edit_header(dir: &Path, change: impl FnOnce(&mut Header)) {
+        let mut header = read_header(dir).unwrap();
+        change(&mut header);
+        write_header(dir, &header).unwrap();
+    }
+
+    fn sealed_count(dir: &Path) -> Failures {
+        let header = read_header(dir).unwrap();
+        open_counter(&counter_key(&HELLO), header.counter.as_ref().unwrap()).unwrap()
+    }
+
+    fn wrong_key(dir: &Path, hello: Option<&[u8; 32]>, now: u64) -> Recovery {
+        recover(dir, &WRONG_KEY, hello, now)
+    }
+
+    /// Turns a vault into what a 1.0.0 candidate wrote: no header tag, a Hello
+    /// wrap from before the counter seal, a plain counter, an index without the marker.
+    fn make_legacy(dir: &Path, vault: &Vault, failures: Failures) {
+        let mut header = read_header(dir).unwrap();
+        header.auth = None;
+        header.counter = None;
+        header.failures = failures;
+        let challenge = header.hello_challenge().unwrap();
+        header.wraps.retain(|w| !matches!(w, Wrap::Hello { .. }));
+        let (nonce, sealed) = seal(&HELLO, OLD_HELLO_WRAP_AAD, vault.key.as_ref());
+        header.wraps.push(Wrap::Hello {
+            challenge: hex(&challenge),
+            nonce: hex(&nonce),
+            sealed: hex(&sealed),
+        });
+        write_header(dir, &header).unwrap();
+        let path = dir.join("index.nm");
+        let plain = read_sealed(&path, &vault.key, b"index", "index").unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        value.as_object_mut().unwrap().remove("authed");
+        write_sealed(&path, &vault.key, b"index", &serde_json::to_vec(&value).unwrap()).unwrap();
+    }
+
     #[test]
-    fn wrong_recovery_keys_back_off_and_persist() {
-        let tmp = TempDir::new("recovery-failures");
-        Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
-        let waits: Vec<u64> = (0..12)
-            .map(|_| match recovery_failed(&tmp.0, 1000).unwrap() {
-                RecoveryFailure::Wait(w) => w,
-                RecoveryFailure::Erased => panic!("erase is off"),
-            })
-            .collect();
+    fn recovery_waits_out_the_delay_then_counts_again() {
+        let (tmp, _vault) = vault_with_hello("recovery-wait");
+        let mut now = 1000;
+        let mut waits = Vec::new();
+        for _ in 0..12 {
+            match wrong_key(&tmp.0, Some(&HELLO), now) {
+                Recovery::Wrong(RecoveryFailure::Wait(w)) => {
+                    waits.push(w);
+                    // Too early: refused without a count.
+                    assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), now), Recovery::Wait(_)));
+                    now += w;
+                }
+                _ => panic!("expected a wait"),
+            }
+        }
         assert_eq!(waits, [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300]);
-        let failures = read_header(&tmp.0).unwrap().failures;
-        assert_eq!((failures.count, failures.until), (12, 1300));
+        let count = sealed_count(&tmp.0);
+        assert_eq!(count.count, 12);
+        // The plain counter stays at zero while the sealed one is in use.
+        assert_eq!(read_header(&tmp.0).unwrap().failures, Failures::default());
     }
 
     #[test]
     fn right_recovery_key_resets_the_count() {
-        let tmp = TempDir::new("recovery-reset");
-        let entropy = [1u8; 32];
-        Vault::create(&tmp.0, &entropy, FAST).unwrap();
-        recovery_failed(&tmp.0, 50).unwrap();
-        recovery_failed(&tmp.0, 50).unwrap();
-        assert_eq!(read_header(&tmp.0).unwrap().failures.count, 2);
-        let mut v = Vault::open_with_recovery(&tmp.0, read_header(&tmp.0).unwrap(), &entropy).unwrap();
-        v.reset_recovery_failures().unwrap();
-        assert_eq!(read_header(&tmp.0).unwrap().failures, Failures::default());
-        assert_eq!(recovery_failed(&tmp.0, 50).unwrap(), RecoveryFailure::Wait(1));
+        let (tmp, _vault) = vault_with_hello("recovery-reset");
+        wrong_key(&tmp.0, Some(&HELLO), 50);
+        wrong_key(&tmp.0, Some(&HELLO), 60);
+        assert_eq!(sealed_count(&tmp.0).count, 2);
+        assert!(matches!(recover(&tmp.0, &[1u8; 32], Some(&HELLO), 70), Recovery::Opened(_)));
+        assert_eq!(sealed_count(&tmp.0), Failures::default());
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 70), Recovery::Wrong(RecoveryFailure::Wait(1))));
     }
 
     #[test]
     fn nth_wrong_recovery_key_erases_the_vault() {
-        let tmp = TempDir::new("recovery-erase");
-        Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
-        let mut header = read_header(&tmp.0).unwrap();
-        header.settings.wipe_after = Some(3);
-        write_header(&tmp.0, &header).unwrap();
-        assert_eq!(recovery_failed(&tmp.0, 0).unwrap(), RecoveryFailure::Wait(1));
-        assert_eq!(recovery_failed(&tmp.0, 0).unwrap(), RecoveryFailure::Wait(2));
+        let (tmp, mut vault) = vault_with_hello("recovery-erase");
+        vault.header.settings.wipe_after = Some(3);
+        vault.write_header().unwrap();
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 0), Recovery::Wrong(RecoveryFailure::Wait(1))));
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 1), Recovery::Wrong(RecoveryFailure::Wait(2))));
         assert!(tmp.0.join("vault.json").exists());
-        assert_eq!(recovery_failed(&tmp.0, 0).unwrap(), RecoveryFailure::Erased);
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 3), Recovery::Wrong(RecoveryFailure::Erased)));
         assert!(!tmp.0.join("vault.json").exists());
         assert!(!tmp.0.join("notes").exists());
     }
 
     #[test]
+    fn without_hello_the_third_wrong_key_erases_the_vault_and_the_count_is_on_disk() {
+        let (tmp, _vault) = vault_with_hello("recovery-no-hello");
+        assert!(matches!(wrong_key(&tmp.0, None, 0), Recovery::Wrong(RecoveryFailure::TriesLeft(2))));
+        // No delay applies, and the count is in the file, not in memory.
+        assert_eq!(read_header(&tmp.0).unwrap().failures.count, 1);
+        assert!(matches!(wrong_key(&tmp.0, None, 0), Recovery::Wrong(RecoveryFailure::TriesLeft(1))));
+        assert!(matches!(wrong_key(&tmp.0, None, 0), Recovery::Wrong(RecoveryFailure::Erased)));
+        assert!(!tmp.0.join("vault.json").exists());
+        assert!(!tmp.0.join("index.nm").exists());
+    }
+
+    #[test]
+    fn a_hello_key_that_does_not_match_counts_as_no_hello() {
+        let (tmp, _vault) = vault_with_hello("recovery-stale-hello");
+        let stale = [9u8; 32];
+        assert!(matches!(wrong_key(&tmp.0, Some(&stale), 0), Recovery::Wrong(RecoveryFailure::TriesLeft(2))));
+    }
+
+    #[test]
+    fn right_recovery_key_opens_without_hello() {
+        let (tmp, _vault) = vault_with_hello("recovery-open-no-hello");
+        wrong_key(&tmp.0, None, 0);
+        assert!(matches!(recover(&tmp.0, &[1u8; 32], None, 0), Recovery::Opened(_)));
+        assert_eq!(read_header(&tmp.0).unwrap().failures, Failures::default());
+    }
+
+    #[test]
+    fn an_edited_or_removed_counter_is_caught() {
+        let (tmp, _vault) = vault_with_hello("counter-edit");
+        edit_header(&tmp.0, |h| h.counter = None);
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 0), Recovery::Failed(Error::Tampered)));
+
+        let (tmp, _vault) = vault_with_hello("counter-forged");
+        let forged = seal_counter(&[3u8; 32], &Failures::default());
+        edit_header(&tmp.0, |h| h.counter = Some(forged));
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 0), Recovery::Failed(Error::Tampered)));
+        assert!(tmp.0.join("vault.json").exists());
+    }
+
+    #[test]
+    fn a_1_0_0_candidate_vault_opens_and_moves_to_the_new_format() {
+        let (tmp, vault) = vault_with_hello("legacy-hello");
+        let note = ID_A.to_string();
+        let mut vault = vault;
+        vault.save_note(&note, "kept").unwrap();
+        vault.save_index(&[note.clone()], 0).unwrap();
+        make_legacy(&tmp.0, &vault, Failures { count: 2, until: 0 });
+        drop(vault);
+        let before = read_header(&tmp.0).unwrap();
+        assert!(before.auth.is_none() && before.counter.is_none());
+
+        let mut v = Vault::open_with_hello(&tmp.0, read_header(&tmp.0).unwrap(), &HELLO).unwrap();
+        let loaded = v.load().unwrap();
+        assert_eq!(loaded.notes, [(note.clone(), Some("kept".to_string()))]);
+        assert!(loaded.warnings.is_empty());
+        drop(v);
+
+        let after = read_header(&tmp.0).unwrap();
+        assert!(after.auth.is_some());
+        assert_eq!(after.failures, Failures::default());
+        assert_eq!(sealed_count(&tmp.0).count, 2);
+        // The second unlock takes the new format, with no change of its own.
+        let mut again = Vault::open_with_hello(&tmp.0, read_header(&tmp.0).unwrap(), &HELLO).unwrap();
+        again.load().unwrap();
+        let mut by_recovery = reopen(&tmp.0);
+        by_recovery.load().unwrap();
+        assert!(matches!(wrong_key(&tmp.0, Some(&HELLO), 5), Recovery::Wrong(RecoveryFailure::Wait(4))));
+    }
+
+    #[test]
+    fn a_1_0_0_candidate_vault_also_migrates_on_a_recovery_unlock() {
+        let (tmp, vault) = vault_with_hello("legacy-recovery");
+        make_legacy(&tmp.0, &vault, Failures::default());
+        drop(vault);
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert!(read_header(&tmp.0).unwrap().auth.is_some());
+        drop(v);
+        let mut again = reopen(&tmp.0);
+        again.load().unwrap();
+    }
+
+    #[test]
+    fn a_stripped_tag_is_caught_once_the_vault_has_been_tagged() {
+        let (tmp, _vault) = vault_with_hello("strip-tag");
+        edit_header(&tmp.0, |h| h.auth = None);
+        let mut v = reopen(&tmp.0);
+        assert!(matches!(v.load(), Err(Error::Tampered)));
+    }
+
+    #[test]
+    fn each_vault_json_edit_the_review_names_is_caught() {
+        type Edit = (&'static str, fn(&mut Header));
+        let attacker = hex(PublicKey::from(&StaticSecret::from([5u8; 32])).as_bytes());
+        let edits: Vec<Edit> = vec![
+            ("hide_from_capture", |h| h.settings.hide_from_capture = false),
+            ("lock_after", |h| h.settings.lock_after = 9),
+            ("lock_on_sleep", |h| h.settings.lock_on_sleep = !h.settings.lock_on_sleep),
+            ("wipe_after", |h| h.settings.wipe_after = Some(50)),
+            ("wrap_long_lines", |h| h.settings.wrap_long_lines = false),
+            ("hotkey", |h| h.settings.hotkey.vk += 1),
+            ("index_version up", |h| h.index_version += 5),
+            ("index_version down", |h| h.index_version = h.index_version.saturating_sub(1)),
+            ("tag removed from a tagged vault", |h| h.auth = None),
+        ];
+        for (name, change) in edits {
+            let (tmp, _vault) = vault_with_hello("each-edit");
+            let mut vault = reopen(&tmp.0);
+            vault.save_index(&[], 0).unwrap();
+            drop(vault);
+            edit_header(&tmp.0, change);
+            let by_recovery = Vault::open_with_recovery(&tmp.0, read_header(&tmp.0).unwrap(), &[1u8; 32]);
+            let by_hello = Vault::open_with_hello(&tmp.0, read_header(&tmp.0).unwrap(), &HELLO);
+            let caught = |r: Result<Vault>| match r {
+                Err(Error::Tampered) => true,
+                Ok(mut v) => matches!(v.load(), Err(Error::Tampered)),
+                Err(_) => false,
+            };
+            assert!(caught(by_recovery), "recovery unlock accepted a changed {name}");
+            assert!(caught(by_hello), "Hello unlock accepted a changed {name}");
+        }
+
+        // The escrow public key, swapped for the attacker's.
+        let (tmp, _vault) = vault_with_hello("escrow-swap");
+        edit_header(&tmp.0, |h| h.escrow.as_mut().unwrap().public = attacker.clone());
+        assert!(matches!(
+            Vault::open_with_hello(&tmp.0, read_header(&tmp.0).unwrap(), &HELLO),
+            Err(Error::Tampered)
+        ));
+        assert!(matches!(
+            Vault::open_with_recovery(&tmp.0, read_header(&tmp.0).unwrap(), &[1u8; 32]),
+            Err(Error::Tampered)
+        ));
+    }
+
+    #[test]
+    fn a_tagged_settings_change_is_accepted() {
+        let (tmp, mut vault) = vault_with_hello("settings-tagged");
+        vault.header.settings.lock_after = 9;
+        vault.write_header().unwrap();
+        drop(vault);
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert_eq!(v.header.settings.lock_after, 9);
+    }
+
+    #[test]
+    fn recovery_refuses_an_escrow_key_that_is_not_the_opened_secrets() {
+        let (tmp, vault) = vault_with_hello("escrow-mismatch");
+        let (_key, lock) = new_note_lock_with(&vault.escrow_public().unwrap(), ID_A, "pw", FAST);
+        let mut header = read_header(&tmp.0).unwrap();
+        assert!(note_key_from_recovery(&header, &lock, ID_A, &[1u8; 32]).is_ok());
+        header.escrow.as_mut().unwrap().public = hex(PublicKey::from(&StaticSecret::from([5u8; 32])).as_bytes());
+        assert!(matches!(note_key_from_recovery(&header, &lock, ID_A, &[1u8; 32]), Err(Error::Tampered)));
+    }
+
+    #[test]
     fn old_vaults_get_escrow_on_recovery_unlock() {
         let tmp = TempDir::new("escrow");
-        Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
-        let mut header = read_header(&tmp.0).unwrap();
-        header.escrow = None;
-        write_header(&tmp.0, &header).unwrap();
+        let mut v = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        v.header.escrow = None;
+        v.write_header().unwrap();
+        drop(v);
         let v = reopen(&tmp.0);
         assert!(v.escrow_public().is_some());
         assert!(read_header(&tmp.0).unwrap().escrow.is_some());
+        let mut again = reopen(&tmp.0);
+        again.load().unwrap();
     }
 
     /// Run with `cargo test --release -- --ignored --nocapture` to see how long

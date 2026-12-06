@@ -39,6 +39,7 @@ flowchart LR
 ## Data model
 ### Vault header (`vault.json`)
 - Fields: format version, sealed copies of the vault key (Hello, recovery), escrow public key, settings, failed-unlock counter. No note text. [doc: README.md]
+- Authentication (HP-80, D-030, D-031): a tag keyed from the vault key covers format, `index_version`, settings and the escrow public key, and unlock fails when it does not match. 1.0.0 candidate vaults have no tag. The first unlock tags them, and `authed` in `index.nm` stops the tag being stripped later. The recovery counter is sealed under a key derived from the Hello wrapping key, and the Hello wrap uses the AAD `wrap:hello:2` once it holds the seal. Settings changed on the lock screen wait in memory until the next unlock. Without Hello, recovery counts wrong keys in the plain `failures` field and erases the vault at the third.
 - Who can read / write: Hushpad only. Plain JSON, the key copies are sealed.
 - Retention / deletion: erased by the erase-after-N setting or the uninstaller on Yes.
 
