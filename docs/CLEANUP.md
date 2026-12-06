@@ -33,3 +33,6 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran, no app, vault 
 ## HP-6 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-40 (2026-12-06)
+Built a copy of the source with a temporary panic trigger in the session scratchpad (`hp40` and `hp40-target`), ran its debug exe once on the sample vault (PID stopped by itself, it panicked) and left the repo source untouched. The scratch copy stays in the scratchpad. No hushpad process was left and the installed Hushpad was not touched. The test crash file in %TEMP% was left in place.
