@@ -10,9 +10,34 @@ powershell -ExecutionPolicy Bypass -File tools\checks.ps1
 
 `-Only capture,winlock,clipboard,locktimer,passwords,recovery,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
 
-Each section below says which of its steps the script covers. The sample vault has no Windows Hello, so the script drives Windows messages and the sample's own screens, and whatever needs real Hello, a sign-in, another app or the installer stays on the human list (HP-58).
+Each section below says which of its steps the script covers. The sample vault has no Windows Hello, so the script drives Windows messages and the sample's own screens, and whatever needs real Hello, a sign-in, another app or the installer stays on a human list. The Hello and sign-in part is the next section.
 
 What is left needs a person at the keyboard. Run it on the release build after `cargo build --release`, and start it from a normal terminal or Explorer. The checks that put a vault at risk use a debug build, which keeps its own vault in `%APPDATA%\Hushpad.Debug` and its own Windows Hello key, so your real notes stay out of it.
+
+## Human list: Hello and sign-in
+
+Run this once on the release build of the commit you mean to tag (D-011). It is six steps and takes about 15 minutes. Nothing here can be scripted, because the sample vault has no Windows Hello and a script can't sign out of your session.
+
+Build with `cargo build --release`, then start `target\release\hushpad.exe` from a normal terminal or Explorer. The release build opens your real vault in `%APPDATA%\Hushpad`, so don't enter wrong recovery keys on it. The steps only lock and unlock, and the one note password in step 5 is removed again at the end.
+
+1. `human.hello-unlock`. Lock with Ctrl+L and choose Unlock with Windows Hello. The prompt should open on the same monitor as Hushpad and in front of it, and the notes should open. If you have a second monitor, move Hushpad there and repeat.
+2. `human.hello-cancel`. Lock, start the unlock and cancel the Hello prompt. Hushpad should stay on the locked screen, show Windows' reason in red and still offer both buttons. Unlock with Windows Hello afterward and check it works.
+3. `human.win-l`. With "Lock when Windows locks or sleeps" on, press Win+L, sign back in and show Hushpad. It should be locked. Then turn the setting off, set the timer to Never, press Win+L again and sign in. Hushpad should still be unlocked. Turn the setting back on.
+4. `human.sleep`. With the setting on, put the PC to sleep from the Start menu and wake it. Hushpad should be locked. Unlock with Windows Hello.
+5. `human.password-hello`. Set a password on a throwaway tab, lock with Ctrl+L and unlock with Windows Hello. That tab should show a padlock and stay locked. Remove its password from the tab menu when you are done.
+6. `human.signin`. Turn on starting at sign-in, sign out and sign back in. Hushpad should be in the tray, hidden and locked. Show it and unlock with Windows Hello. Turn the setting off again if you don't want it.
+
+The Installer section needs Hello too, in its steps 2 and 4. Run that section on the release installer in the same sitting and record each step it has as `human.installer-1` to `human.installer-5`.
+
+Record every step in `docs\check-results.md`, in the line format the script uses. Append one section by hand, headed with the time, the short commit the exe was built from and `release build, by hand`, and write FAIL with what went wrong when a step fails:
+
+```
+## Run 2026-12-10 14:05, abc1234, release build, by hand
+- 2026-12-10 14:06:12 | PASS | human.hello-unlock | the prompt opened on monitor 2, in front of Hushpad
+- 2026-12-10 14:09:40 | FAIL | human.sleep | Hushpad was still unlocked after waking
+```
+
+v1 is tagged only when the latest by-hand section for the tagged commit holds a PASS line for each id above, and the latest scripted section for that commit has no FAIL.
 
 ## Screen capture
 
@@ -38,7 +63,7 @@ The timer counts from your last key press or click in Hushpad. Using other apps 
 
 ## Windows lock and sleep
 
-Scripted as `winlock`: steps 1 to 3, by posting the messages Windows sends for a lock and for sleep. By hand: a real Win+L and a real sleep once, and step 4, which needs real Windows Hello.
+Scripted as `winlock`: steps 1 to 3, by posting the messages Windows sends for a lock and for sleep. By hand: a real Win+L and a real sleep once, and step 4, which needs real Windows Hello (human list steps 1 to 4).
 
 1. With "Lock when Windows locks or sleeps" on, press Win+L, sign back in, and show Hushpad. It should be locked.
 2. Turn the setting off, set the timer to Never, and press Win+L again. Hushpad should still be unlocked after you sign in.
@@ -56,7 +81,7 @@ Scripted as `clipboard`: steps 1, 3 and 4 on the clipboard itself. Step 2 is che
 
 ## Note passwords
 
-Scripted as `passwords`: steps 1, 3, 4 and 5 on the sample, whose second note has the password `sample` and whose recovery key is the all-zero phrase. Step 2 needs real Windows Hello to unlock the vault, so it stays by hand.
+Scripted as `passwords`: steps 1, 3, 4 and 5 on the sample, whose second note has the password `sample` and whose recovery key is the all-zero phrase. Step 2 needs real Windows Hello to unlock the vault, so it stays by hand (human list step 5).
 
 1. Right-click a tab, pick Set password, and give it one.
 2. Lock with Ctrl+L and unlock with Windows Hello. That tab should show a padlock and stay locked.
@@ -88,7 +113,7 @@ Only a real recovery key from some other vault counts as a wrong try. A phrase w
 
 ## Start at sign-in and shortcut
 
-Scripted as `shortcut` and `tooltips`: the new shortcut hides the window and the hotkey message shows it, and hovering the gear and maximize buttons shows a tooltip. By hand: step 1 (sign out and in), the old shortcut no longer working, and the tooltip wording. The script never touches the sign-in setting or presses the old shortcut, because the debug build shares both with the installed copy.
+Scripted as `shortcut` and `tooltips`: the new shortcut hides the window and the hotkey message shows it, and hovering the gear and maximize buttons shows a tooltip. By hand: step 1 (sign out and in, human list step 6), the old shortcut no longer working, and the tooltip wording. The script never touches the sign-in setting or presses the old shortcut, because the debug build shares both with the installed copy.
 
 1. Turn on starting at sign-in, sign out, and sign back in. Hushpad should be in the tray, hidden and locked.
 2. Change the show-or-hide shortcut in settings and check the new one works with a single press and the old one doesn't.
