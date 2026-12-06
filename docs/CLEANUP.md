@@ -39,3 +39,6 @@ Built a copy of the source with a temporary panic trigger in the session scratch
 
 ## HP-7 (2026-12-06)
 Started one debug sample process (PID 9028) and stopped it by PID, no hushpad process left. To fail saves I added a deny-write ACE for my user on the sample vault folder in %TEMP%\Hushpad-sample, then removed it with `icacls <dir> /remove:d <user>` and confirmed no deny entry remains. The installed Hushpad and the real vault were not touched. The check script is in the session scratchpad.
+
+## HP-39 (2026-12-06)
+Started two debug sample processes (PIDs 22832 and 68260), stopped each by PID, no hushpad process left. The first never got past a script compile error. I toggled Hide from screenshots in the sample vault under %TEMP%\Hushpad-sample, which start-up recreates. The installed Hushpad and the real vault were not touched. Scripts and screenshots stay in the session scratchpad.
