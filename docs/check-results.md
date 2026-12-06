@@ -163,3 +163,12 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 - 2026-12-06 09:44:59 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
 - 2026-12-06 09:46:01 | PASS | clipboard.winv-history | read Win+V history through the WinRT Clipboard.GetHistoryItemsAsync call 3 s after a Hushpad copy: history on (EnableClipboardHistory=1), the newest item is a marker copied from PowerShell just before, and no item holds the copied note text (HP-37)
 - 2026-12-06 09:46:09 | PASS | clipboard.paste-notepad | Ctrl+V in Notepad 8 s after the copy pasted the sample note's text, read off a screenshot of Notepad (HP-37)
+
+## Run 2026-12-06 10:03, d94b063
+- 2026-12-06 10:02:36 | PASS | tasks.setup | the link and the open task are the note's first two lines (read '[hp38](http://127.0.0.1:52301/hp38) / - [ ] hp38 box / - [ ] # Hushpad')
+- 2026-12-06 10:02:45 | PASS | tasks.hand | the hand shows over the task box (at 8,21) and over the link only with Ctrl (at 8,1)
+- 2026-12-06 10:02:52 | PASS | tasks.click-checks | a plain click on the task box turned [ ] into [x]
+- 2026-12-06 10:02:52 | PASS | tasks.click-autosaves | the autosave wrote the note within 2 seconds of the click (1 file(s) in notes\ changed)
+- 2026-12-06 10:02:55 | PASS | tasks.click-clears | a second plain click turned [x] back into [ ]
+- 2026-12-06 10:03:11 | PASS | tasks.ctrl-click-opens | Ctrl+click on the http link opened it in the default browser (1 request(s) for /hp38 reached the listener)
+- 2026-12-06 10:03:20 | PASS | tasks.plain-click-caret | a plain click on the link opened nothing (0 request(s)) and placed the caret in it (first line now '[Qhp38](http://127.0.0.1:52301/hp38)')

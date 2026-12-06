@@ -145,6 +145,27 @@ public static class Hp {
         keybd_event(vk, 0, 2, UIntPtr.Zero); keybd_event(mod, 0, 2, UIntPtr.Zero);
     }
 
+    // Moves the real cursor to client coordinates of h and says whether the hand cursor shows there.
+    // The move sends WM_SETCURSOR, so the window under it picks the cursor as for a person.
+    [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT pt; }
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
+    [DllImport("user32.dll")] static extern IntPtr LoadCursorW(IntPtr h, IntPtr id);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, int dx, int dy, uint d, UIntPtr e);
+    public static bool HandAt(IntPtr h, int x, int y) {
+        var p = new POINT { x = x, y = y }; ClientToScreen(h, ref p); SetCursorPos(p.x, p.y);
+        System.Threading.Thread.Sleep(25);
+        var ci = new CURSORINFO(); ci.cbSize = Marshal.SizeOf(ci); GetCursorInfo(ref ci);
+        return ci.hCursor == LoadCursorW(IntPtr.Zero, (IntPtr)32649);   // IDC_HAND
+    }
+    // A real left click at client coordinates of h. It goes through the input queue after any
+    // keybd_event before it, so a held Ctrl is down when the window reads GetKeyState.
+    public static void RealClick(IntPtr h, int x, int y) {
+        var p = new POINT { x = x, y = y }; ClientToScreen(h, ref p); SetCursorPos(p.x, p.y);
+        System.Threading.Thread.Sleep(40);
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
+
     public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
     // Clipboard formats now on it, as "name=dword" for the registered ones that hold a 4 byte value.
     public static string ClipFormats() {
@@ -434,6 +455,126 @@ $checks["clipboard"] = {
     $fmt = [Hp]::ClipFormats()
     Expect "clipboard.cleared-30s" ([string]::IsNullOrEmpty($fmt) -and -not (Get-Clipboard -Raw)) "the clipboard is empty 31 seconds after the copy"
     Stop-App
+}
+
+# Task box click and Ctrl+click links (F30, HP-38). Two lines go in at the top of the sample
+# note: a link to a TCP listener this script opens on a free local port, and an open task.
+# The Ctrl+click opens that link in the default browser, which leaves one tab on a page that
+# says the check reached it. The link's request at the listener is the proof it opened.
+function Type-Text([IntPtr]$edit, [string]$text) {
+    foreach ($c in $text.ToCharArray()) { [Hp]::Post($edit, 0x0102, [int]$c, 0); Start-Sleep -Milliseconds 15 }
+    Start-Sleep -Milliseconds 300
+}
+# Ctrl+Home in the F31 control goes to the line start only, so Page Up runs the caret to the top.
+function To-Top {
+    for ($i = 0; $i -lt 8; $i++) { [Hp]::Key(0x21); Start-Sleep -Milliseconds 40 }
+    [Hp]::Key(0x24); Start-Sleep -Milliseconds 200
+}
+function Copy-Note {
+    Focus-App
+    [Hp]::Chord(0x11, 0x41)            # Ctrl+A
+    Start-Sleep -Milliseconds 200
+    [Hp]::Chord(0x11, 0x43)            # Ctrl+C
+    Start-Sleep -Milliseconds 600
+    $t = (Get-Clipboard -Raw) -replace "`r`n?", "`n"
+    # Back to the top with the caret on the third line, so the first two draw rendered.
+    To-Top
+    [Hp]::Key(0x28); Start-Sleep -Milliseconds 60; [Hp]::Key(0x28); Start-Sleep -Milliseconds 400
+    $t
+}
+# The first spot in the top rows where the hand shows, scanning rows top down.
+function Find-Hand([IntPtr]$edit, [int]$maxY) {
+    for ($y = 1; $y -lt $maxY; $y += 2) {
+        for ($x = (Scale 4); $x -lt (Scale 60); $x += 2) {
+            if ([Hp]::HandAt($edit, $x, $y)) { return @($x, $y) }
+        }
+    }
+    $null
+}
+# Requests for /hp38 that reach the listener within the wait. Other paths (a favicon) are read and dropped.
+function Link-Hits($listener, [int]$waitMs) {
+    $hits = 0
+    $until = (Get-Date).AddMilliseconds($waitMs)
+    while ((Get-Date) -lt $until) {
+        if ($listener.Pending()) {
+            $client = $listener.AcceptTcpClient()
+            try {
+                $client.ReceiveTimeout = 3000
+                $stream = $client.GetStream()
+                $line = (New-Object System.IO.StreamReader($stream)).ReadLine()
+                if ($line -match "^GET /hp38 ") { $hits++ }
+                $body = "Hushpad check HP-38: Ctrl+click opened this link. This tab can be closed."
+                $bytes = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: text/plain`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n$body")
+                $stream.Write($bytes, 0, $bytes.Length)
+            } catch {} finally { $client.Close() }
+        } else { Start-Sleep -Milliseconds 50 }
+    }
+    $hits
+}
+$checks["tasks"] = {
+    $listener = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    try {
+        $port = $listener.LocalEndpoint.Port
+        $url = "http://127.0.0.1:$port/hp38"
+        Start-App
+        $edit = (Editors)[0]
+        $notes = Join-Path (Join-Path $env:TEMP "Hushpad-sample") "notes"
+        Focus-App
+        To-Top
+        Type-Text $edit "[hp38]($url)`r- [ ] hp38 box`r"
+        $text = Copy-Note
+        $ok = $text.StartsWith("[hp38]($url)`n- [ ] hp38 box`n")
+        $head = ($text.Split("`n") | Select-Object -First 3) -join " / "
+        Expect "tasks.setup" $ok "the link and the open task are the note's first two lines (read '$head')"
+        if (-not $ok) { return }
+
+        # The box shows the hand with no key held; the link only while Ctrl is down.
+        $rows = Scale 90
+        $box = Find-Hand $edit $rows
+        [Hp]::KeyDown(0x11)
+        $link = Find-Hand $edit $(if ($box) { $box[1] - (Scale 6) } else { $rows })
+        [Hp]::KeyUp(0x11)
+        $plainOnLink = if ($link) { [Hp]::HandAt($edit, $link[0], $link[1]) } else { $true }
+        Expect "tasks.hand" ($box -and $link -and -not $plainOnLink) ("the hand shows over the task box (at {0}) and over the link only with Ctrl (at {1})" -f ($box -join ","), ($link -join ","))
+        if (-not ($box -and $link)) { return }
+
+        # A plain click on the box checks it and the autosave writes the note; a second one clears it.
+        Start-Sleep -Seconds 2
+        $since = Get-Date
+        Focus-App
+        [Hp]::RealClick($edit, $box[0], $box[1])
+        Start-Sleep -Seconds 2
+        $saved = @(Get-ChildItem $notes -File | Where-Object { $_.LastWriteTime -gt $since }).Count
+        $text = Copy-Note
+        Expect "tasks.click-checks" ($text.StartsWith("[hp38]($url)`n- [x] hp38 box`n")) "a plain click on the task box turned [ ] into [x]"
+        Expect "tasks.click-autosaves" ($saved -gt 0) "the autosave wrote the note within 2 seconds of the click ($saved file(s) in notes\ changed)"
+        Focus-App
+        [Hp]::RealClick($edit, $box[0], $box[1])
+        Start-Sleep -Seconds 1
+        $text = Copy-Note
+        Expect "tasks.click-clears" ($text.StartsWith("[hp38]($url)`n- [ ] hp38 box`n")) "a second plain click turned [x] back into [ ]"
+
+        # Ctrl+click opens the link with the default handler.
+        Focus-App
+        [Hp]::KeyDown(0x11)
+        [Hp]::RealClick($edit, $link[0], $link[1])
+        [Hp]::KeyUp(0x11)
+        $hits = Link-Hits $listener 15000
+        Expect "tasks.ctrl-click-opens" ($hits -ge 1) "Ctrl+click on the http link opened it in the default browser ($hits request(s) for /hp38 reached the listener)"
+
+        # A plain click on the link opens nothing and puts the caret in it: a typed Q lands in the link text.
+        $null = Link-Hits $listener 2000
+        Focus-App
+        [Hp]::RealClick($edit, $link[0], $link[1])
+        $hits = Link-Hits $listener 4000
+        Type-Text $edit "Q"
+        $first = (Copy-Note).Split("`n")[0]
+        Expect "tasks.plain-click-caret" ($hits -eq 0 -and $first -match "^\[[^\]]*Q[^\]]*\]\(" -and $first.Contains($url)) "a plain click on the link opened nothing ($hits request(s)) and placed the caret in it (first line now '$first')"
+    } finally {
+        $listener.Stop()
+        Stop-App
+    }
 }
 
 # Lock timer, steps 1 to 3 and 5; the 5 minute spot check runs with -Long.

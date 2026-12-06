@@ -8,7 +8,7 @@
 powershell -ExecutionPolicy Bypass -File tools\checks.ps1
 ```
 
-`-Only capture,winlock,clipboard,locktimer,passwords,recovery,wrap,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
+`-Only capture,winlock,clipboard,tasks,locktimer,passwords,recovery,wrap,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
 
 Each section below says which of its steps the script covers. The sample vault has no Windows Hello, so the script drives Windows messages and the sample's own screens, and whatever needs real Hello, a sign-in, another app or the installer stays on a human list. The Hello and sign-in part is the next section.
 
@@ -69,6 +69,10 @@ Scripted as `winlock`: steps 1 to 3, by posting the messages Windows sends for a
 2. Turn the setting off, set the timer to Never, and press Win+L again. Hushpad should still be unlocked after you sign in.
 3. With the setting on, put the PC to sleep from the Start menu and wake it. Hushpad should be locked.
 4. Unlock with Windows Hello each time and check the prompt opens on the same monitor as Hushpad and in front of it.
+
+## Task box and links
+
+Scripted as `tasks` (HP-38), nothing left by hand. It types a link to a local listener and an open task at the top of the sample note, then checks that the hand cursor shows over the box, and over the link only with Ctrl held. A plain click checks and clears the box, with the autosave writing the note. Ctrl+click opens the link in the default browser, which leaves one browser tab open on a short page from the listener. A plain click on the link opens nothing and places the caret. The file and javascript schemes, and mailto, are covered by the test `ctrl_click_opens_http_https_and_mailto_links_and_a_plain_click_only_places_the_caret` in `src/editor/control.rs`.
 
 ## Clipboard
 

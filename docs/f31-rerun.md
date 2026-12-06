@@ -61,7 +61,7 @@ HP-36 coverage of each F9 criterion:
 ## F30 Task box and links
 
 - A plain click on a task box toggled `[ ]` and `[x]` both ways. Live; test `a_plain_click_on_a_task_box_flips_it_as_one_undoable_edit_and_leaves_the_caret`. Autosave follows the same change notice as typing (test `each_edit_sends_en_change_to_the_parent_which_starts_the_autosave`). Pass.
-- Ctrl+click opens http, https and mailto and does nothing for file and javascript links: test `ctrl_click_opens_http_https_and_mailto_links_and_a_plain_click_only_places_the_caret`. Not clicked live, because it would open a browser. Pass by test.
+- Ctrl+click opens http, https and mailto and does nothing for file and javascript links: test `ctrl_click_opens_http_https_and_mailto_links_and_a_plain_click_only_places_the_caret`. Pass by test. HP-38 then clicked an http link live: `tools/checks.ps1 -Only tasks` Ctrl+clicks a link to a local TCP listener, and the default browser's request reached it (run of 2026-12-06 10:03 in `docs/check-results.md`). The same run checked the box click both ways with the autosave writing the note, and a plain click on the link opening nothing.
 - A plain click on a link only placed the caret and showed the raw link. Live. Pass.
 
 ## Fails and gaps
