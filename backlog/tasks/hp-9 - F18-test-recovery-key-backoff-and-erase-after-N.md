@@ -1,9 +1,11 @@
 ---
 id: HP-9
 title: 'F18: test recovery-key backoff and erase after N'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-06T05:26:06Z'
+updated_date: '2026-12-06T05:28:38Z'
 labels: []
 milestone: m-0
 dependencies: []
