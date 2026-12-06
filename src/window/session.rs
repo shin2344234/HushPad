@@ -226,7 +226,19 @@ pub fn start(hidden: bool) {
     #[cfg(not(debug_assertions))]
     super::settings::move_old_startup_entry();
     let dir = dir();
-    let screen = if vault::exists(&dir) {
+    // A vault.json lost from a folder that still has notes comes back from the
+    // copy kept at the last unlock. Without one the folder is damaged, and
+    // setup there would orphan the notes (SR-12).
+    let restored = vault::restore_backup(&dir);
+    let screen = if !restored && vault::damaged(&dir) {
+        locked_screen(
+            false,
+            Status::error(
+                "This vault folder has notes but no vault.json, so Hushpad can't open it. Restore vault.json from a backup or from your sync client's trash. Hushpad won't set up a new vault over these notes."
+                    .to_string(),
+            ),
+        )
+    } else if vault::exists(&dir) {
         match vault::read_header(&dir) {
             Ok(header) => {
                 with_app(|app| app.settings = header.settings.clone());

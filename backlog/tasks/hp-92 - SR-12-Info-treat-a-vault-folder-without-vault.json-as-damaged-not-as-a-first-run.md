@@ -3,9 +3,10 @@ id: HP-92
 title: >-
   SR-12 (Info): treat a vault folder without vault.json as damaged, not as a
   first run
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06T19:49:11Z'
+updated_date: '2026-12-06T20:04:57Z'
 labels:
   - security
   - sr-info
@@ -26,15 +27,21 @@ The second review pass (SR-12) found that Hushpad decides it is a first run when
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With index.nm or a non-empty notes folder and no vault.json, Hushpad says the vault is damaged and does not offer setup in that folder
-- [ ] #2 Setup never writes over an existing index.nm
-- [ ] #3 Hushpad keeps a second copy of vault.json, written after every successful unlock, and a test shows a vault opens from it when vault.json is gone
+- [x] #1 With index.nm or a non-empty notes folder and no vault.json, Hushpad says the vault is damaged and does not offer setup in that folder
+- [x] #2 Setup never writes over an existing index.nm
+- [x] #3 Hushpad keeps a second copy of vault.json, written after every successful unlock, and a test shows a vault opens from it when vault.json is gone
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+start() restores vault.json from vault.json.bak, else shows a damaged-folder message with no setup. Vault::create refuses when index.nm exists. vault.json.bak is written at every tag-checked unlock and header write. Three new vault tests; 228 pass, release build has no warnings.
+<!-- SECTION:NOTES:END -->
