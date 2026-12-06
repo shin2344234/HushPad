@@ -1,9 +1,10 @@
 ---
 id: HP-2
 title: 'SPIKE: does DirectWrite or Direct2D keep note text after shaping and drawing?'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:04Z'
+updated_date: '2026-12-06T05:42:02Z'
 labels: []
 milestone: m-0
 dependencies: []
