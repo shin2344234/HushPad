@@ -31,6 +31,7 @@ mod buffer;
 mod caret;
 mod control;
 mod doc;
+mod inline;
 mod render;
 mod scroll;
 mod undo;

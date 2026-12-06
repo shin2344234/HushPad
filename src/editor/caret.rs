@@ -147,6 +147,7 @@ mod tests {
     /// A row of `n` glyphs, each 10 wide.
     fn row(n: usize, wrapped: bool) -> ShapedLine {
         ShapedLine {
+            look: vec![0; n],
             glyphs: vec![1; n],
             advances: vec![10.0; n],
             offsets: vec![Default::default(); n],
