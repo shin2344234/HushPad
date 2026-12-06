@@ -3,9 +3,10 @@ id: HP-67
 title: >-
   F20: apply wrap_long_lines to the F31 editor, call control::set_wrap on create
   and on ToggleWrap once HP-32 swaps the control in
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T14:21:51Z'
+updated_date: '2026-12-06T15:23:37Z'
 labels:
   - later
 dependencies:
