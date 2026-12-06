@@ -4,8 +4,10 @@ title: 'F31: wire the sealed undo history into the session lock and unlock'
 status: To Do
 assignee: []
 created_date: '2026-12-06T14:52:57Z'
+updated_date: '2026-12-06T14:56:31Z'
 labels: []
-dependencies: []
+dependencies:
+  - HP-32
 ordinal: 73000
 ---
 

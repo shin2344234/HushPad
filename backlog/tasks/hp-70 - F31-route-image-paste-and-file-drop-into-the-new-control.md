@@ -4,8 +4,10 @@ title: 'F31: route image paste and file drop into the new control'
 status: To Do
 assignee: []
 created_date: '2026-12-06T14:37:19Z'
+updated_date: '2026-12-06T14:56:31Z'
 labels: []
-dependencies: []
+dependencies:
+  - HP-32
 ordinal: 70000
 ---
 
