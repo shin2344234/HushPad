@@ -67,6 +67,12 @@ pub enum Screen {
         busy: bool,
         status: Status,
     },
+    /// First run, and Windows Hello did not enroll. The notes stay closed
+    /// until it does.
+    NeedsHello {
+        busy: bool,
+        status: Status,
+    },
     Locked {
         /// Typing the recovery key instead of using Windows Hello.
         recovery: bool,
@@ -83,13 +89,15 @@ pub enum Screen {
 impl Screen {
     pub fn busy(&self) -> bool {
         match self {
-            Screen::Setup { busy, .. } | Screen::Locked { busy, .. } => *busy,
+            Screen::Setup { busy, .. } | Screen::NeedsHello { busy, .. } | Screen::Locked { busy, .. } => *busy,
         }
     }
 
     pub fn set_busy(&mut self, value: bool, new_status: Status) {
         match self {
-            Screen::Setup { busy, status, .. } | Screen::Locked { busy, status, .. } => {
+            Screen::Setup { busy, status, .. }
+            | Screen::NeedsHello { busy, status }
+            | Screen::Locked { busy, status, .. } => {
                 *busy = value;
                 *status = new_status;
             }
@@ -136,6 +144,8 @@ pub enum Action {
     SubmitRecovery,
     ToggleConfirm,
     Continue,
+    OpenSignInSettings,
+    RetryHello,
     UnlockNote,
     SetPassword,
     CancelPassword,
@@ -522,6 +532,21 @@ pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) ->
             b.gap(GAP_M);
             let label = if *busy { "Setting up…" } else { "Continue" };
             b.buttons((label, *confirmed && !busy, Action::Continue), None, false);
+            b.status(status);
+        }
+        Screen::NeedsHello { busy, status } => {
+            b.title("Hushpad needs Windows Hello");
+            b.gap(GAP_S);
+            b.body(
+                "Hushpad opens your notes with Windows Hello, and it couldn't set that up. Add a                  PIN, fingerprint or face in Settings > Accounts > Sign-in options, then try again.                  Your notes stay closed until it works.",
+            );
+            b.gap(GAP_L);
+            let label = if *busy { "Waiting for Windows Hello…" } else { "Try again" };
+            b.buttons(
+                (label, !busy, Action::RetryHello),
+                Some(("Open sign-in options", Action::OpenSignInSettings)),
+                !busy,
+            );
             b.status(status);
         }
         Screen::Locked {

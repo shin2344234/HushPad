@@ -30,3 +30,6 @@ Started one debug sample process (PID 68352) and stopped it by PID; no hushpad p
 
 ## HP-10 (2026-12-05)
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, no app, vault or processes.
+## HP-6 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
