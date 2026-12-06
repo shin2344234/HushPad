@@ -179,6 +179,7 @@ pub fn paint(hwnd: HWND, doc: &Document, caret: bool) -> Result<()> {
                 presentOptions: D2D1_PRESENT_OPTIONS_NONE,
             };
             p.target = Some(unsafe { p.factory.CreateHwndRenderTarget(&props, &hprops)? });
+            image::target_changed();
         }
         let target = p.target.as_ref().unwrap();
         unsafe { target.Resize(&D2D_SIZE_U { width: w, height: h })? };
@@ -187,6 +188,7 @@ pub fn paint(hwnd: HWND, doc: &Document, caret: bool) -> Result<()> {
         if result.is_err() {
             // D2DERR_RECREATE_TARGET and any other failure: start over next time.
             p.target = None;
+            image::target_changed();
         }
         result
     })
@@ -196,6 +198,7 @@ pub fn paint(hwnd: HWND, doc: &Document, caret: bool) -> Result<()> {
 pub fn forget(hwnd: HWND) {
     PAINTERS.with(|all| {
         all.borrow_mut().remove(&(hwnd.0 as isize));
+        image::target_changed();
     });
 }
 
