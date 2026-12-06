@@ -4,7 +4,7 @@ title: v1 release check
 status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:21Z'
-updated_date: '2026-12-06T19:49:37Z'
+updated_date: '2026-12-06T23:27:03Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -89,7 +89,7 @@ Files: Cargo.toml (version 1.0.0), installer, README.md, docs/security/ (written
 - [ ] #3 The README's exe size and tray memory numbers are measured from the v1.0.0 release build
 - [ ] #4 tools/build-installer.ps1 produces an installer from the tagged commit
 - [ ] #5 The README and the release page say plainly that Hushpad has had no outside security review, and list the threat model's limits
-- [ ] #6 hushpad.exe and the installer are signed (D-013), signtool verify /pa passes on both, and they are on a GitHub release for v1.0.0 with private vulnerability reporting turned on
+- [x] #6 hushpad.exe and the installer are signed (D-013), signtool verify /pa passes on both, and they are on a GitHub release for v1.0.0 with private vulnerability reporting turned on
 - [ ] #7 The cleanup pass is done and docs/size-report.md compares the baseline with the v1.0 candidate
 - [ ] #8 The CVP-account security review of the release candidate is in docs/security/, and every High or Critical finding is fixed or accepted in docs/DECISIONS.md
 <!-- AC:END -->
@@ -106,4 +106,8 @@ Files: Cargo.toml (version 1.0.0), installer, README.md, docs/security/ (written
 
 <!-- SECTION:NOTES:BEGIN -->
 Done by Claude (2026-12-06): Cargo.toml and Cargo.lock at 1.0.0 (e4148eb); README says plainly that Hushpad has had no outside security review and lists the threat model limits (AC5 README half); cargo test passes, 210 tests, including wrong_recovery_keys_back_off_and_persist and nth_wrong_recovery_key_erases_the_vault (AC2); tools/build-installer.ps1 builds installer/Output/hushpad-setup-1.0.0.exe (AC4, unsigned); size report and cleanup pass were HP-59 and HP-60 (AC7). Scripted checks: last full run has no FAIL except 5 transient tasks.* misses that passed on rerun; fixed three check-script faults (HP-76 note-text read, tab-menu index after Move to library, Alt left down by the shortcut check). Left for Seth: AC1 human Hello and sign-in list (docs/manual-checks.md, release build, by hand section in docs/check-results.md); AC6 az login, signing of exe and installer, signtool verify, GitHub release v1.0.0 with private vulnerability reporting, and a release page with the same no-outside-review text; AC8 CVP security review from the other account into docs/security/; then remeasure exe size and tray memory on the final tagged release build (AC3, now 1,147,904 bytes exe, memory numbers are from HP-60) and tag.
+
+2026-12-06: all 11 by-hand ids (human list 1-6, installer-1 to installer-5) PASS on the release build and installer from 2f2e7b3, recorded in docs/check-results.md in 957f15b. Checklist wording fixed in the same commit. Still open: signing, the GitHub release, remeasuring size and memory on the tagged build, the CVP review, and the tag.
+
+2026-12-06: AC6 done. tools/sign.ps1 signs both files from build-installer.ps1 (32d2ca1). Public repo https://github.com/shin2344234/hushpad, private vulnerability reporting on, tag v1.0.0 on 32d2ca1, release https://github.com/shin2344234/hushpad/releases/tag/v1.0.0 with the signed installer and exe; signtool verify /pa passes on the downloaded assets. Signed exe is 1,192,200 bytes.
 <!-- SECTION:NOTES:END -->
