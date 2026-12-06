@@ -739,7 +739,7 @@ fn selected() -> Option<(HTREEITEM, Sel)> {
 
 fn message(text: &str, flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-    unsafe { MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), flags) }
+    unsafe { capture_box(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), flags) }
 }
 
 fn save_failed(reason: &str, what: &str) {

@@ -187,3 +187,11 @@ These need a real Windows Hello prompt, so the unit tests only cover the vault s
 ## Dependency advisories (SR-6, HP-85)
 
 Before each release, check Cargo.lock against the RustSec advisory database. `cargo audit` does the check but is not installed on the build machine, and installing it needs Seth's OK. Without it, search https://rustsec.org/advisories/ for each crate in Cargo.lock that handles keys, ciphertext or tags (the RustCrypto crates, ctutils, universal-hash, hybrid-array) and note any hit against the locked version. Fix a hit with `cargo update -p <crate> --precise <fixed version>`, so no other crate moves, then run `cargo test`. ctutils is at 0.4.4, past RUSTSEC-2026-0385.
+
+## Dialogs hidden from screen capture (SR-5, HP-84)
+
+Needs a screen share or a screenshot tool that honours the capture exclusion (Snipping Tool, Teams, OBS window capture). Use the debug build.
+
+1. Leave "hide from screenshots" on, start a screen share, and open Hushpad with a note and a shelf in the library.
+2. Choose Move to library on a tab. The dialog should show as a blank or missing window for the viewer, while you still see it. Do the same for the message boxes: delete a note, remove a note password, and export a note.
+3. Turn "hide from screenshots" off in settings. The Move to library dialog and the message boxes should now appear in the share.

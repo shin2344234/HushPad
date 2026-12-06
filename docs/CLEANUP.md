@@ -325,3 +325,6 @@ Nothing set up for testing. Only Cargo.lock and docs changed; no processes start
 - Started debug `hushpad.exe --sample` through `tools\memscan.ps1` about 30 times and `tools\checks.ps1` three times (recovery, passwords). Each run stopped its own process by PID. Throwaway temp vaults only (`%TEMP%\Hushpad-sample`, `%TEMP%\hushpad-checks-recovery-*`, left in place for the archive-never-delete rule). No port, emulator or Docker container was used.
 - Made a detached worktree `C:\working\_hp81-base` at the start commit to run the `recovery` check on the unchanged code. It failed the same way there (`vault.json` missing in the copied sample vault), so that failure is not from HP-81. Moved to `C:\working\_archive
 ote master\HP-81\_hp81-base`, then `git worktree prune`. Bring it back with `git worktree add --detach C:\working\_hp81-base 6813c7e`.
+
+## HP-84 (2026-12-06)
+- Nothing set up outside the build. The test opens one message box on a test thread and closes it. No process, port, emulator or file was left behind.

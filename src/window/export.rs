@@ -103,7 +103,7 @@ fn write_parts(
 /// Exports tab `index`. Locked notes can't be exported.
 pub(super) fn export_note(index: usize) {
     let answer = unsafe {
-        MessageBoxW(
+        capture_box(
             Some(main_hwnd()),
             w!("The exported file isn't encrypted. Anyone who can open the folder you save it in can read it, \
                 and so can any backup or sync app that copies that folder.\n\nExport anyway?"),

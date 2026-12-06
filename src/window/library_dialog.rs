@@ -148,6 +148,7 @@ pub(super) fn ask(owner: HWND, was: Option<crate::vault::Placement>) -> Option<P
             None,
         )
         .ok()?;
+        apply_capture_to(hwnd);
         let font = H.with(|h| h.ui_font.get());
         let child = |class: PCWSTR, text: PCWSTR, style: u32, id: i32, r: [i32; 4]| {
             let c = CreateWindowExW(

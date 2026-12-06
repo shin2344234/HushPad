@@ -397,7 +397,7 @@ pub(super) fn begin_set_password(index: usize) {
 /// Removes tab `index`'s password after a warning.
 pub(super) fn remove_password(index: usize) {
     let answer = unsafe {
-        MessageBoxW(
+        capture_box(
             Some(main_hwnd()),
             w!("Remove this note's password?\n\nAnyone who unlocks Hushpad will be able to read it."),
             w!("Hushpad"),

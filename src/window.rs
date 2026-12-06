@@ -43,6 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME, AppendMenuW, CreatePopupMenu, DestroyMenu, ES_PASSWORD, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, MF_CHECKED, SetWindowDisplayAffinity,
     WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SYSKEYDOWN, IsZoomed, NCCALCSIZE_PARAMS, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE, WS_CAPTION, WS_MAXIMIZEBOX, WS_SYSMENU, WS_EX_TOPMOST, WindowFromPoint,
+    CallNextHookEx, HCBT_ACTIVATE, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, SetWindowsHookExW, UnhookWindowsHookEx, WH_CBT,
     PBT_APMSUSPEND, WM_POWERBROADCAST, WM_QUERYENDSESSION,
     WM_WTSSESSION_CHANGE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
 };
@@ -251,7 +252,7 @@ fn lparam_point(lparam: LPARAM) -> (i32, i32) {
 pub fn fatal(text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
-        MessageBoxW(None, PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONERROR);
+        capture_box(None, PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -405,7 +406,7 @@ pub fn create() -> Option<HWND> {
         tray::add(hwnd, WM_TRAY);
         // A debug build next to a running release copy finds the hotkey taken.
         if !register_hotkey(hwnd, Hotkey::default()) && !cfg!(debug_assertions) {
-            MessageBoxW(
+            capture_box(
                 Some(hwnd),
                 w!("Ctrl+Alt+N is already taken by another app. Use the tray icon to open Hushpad."),
                 w!("Hushpad"),
@@ -580,9 +581,36 @@ fn register_hotkey(hwnd: HWND, hk: Hotkey) -> bool {
 
 /// Applies the screen capture setting to the window.
 fn apply_capture() {
+    apply_capture_to(main_hwnd());
+}
+
+/// Applies the screen capture setting to any top-level window of ours. When
+/// the settings are busy, it hides the window, the safer choice.
+fn apply_capture_to(hwnd: HWND) {
     let hide = with_app(|app| app.settings.hide_from_capture).unwrap_or(true);
     unsafe {
-        let _ = SetWindowDisplayAffinity(main_hwnd(), if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+        let _ = SetWindowDisplayAffinity(hwnd, if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+    }
+}
+
+/// CBT hook for `capture_box`: hides each message box as it activates.
+unsafe extern "system" fn capture_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HCBT_ACTIVATE as i32 {
+        apply_capture_to(HWND(wparam.0 as *mut _));
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// MessageBoxW that follows the "hide from screenshots" setting. A message
+/// box is its own top-level window, so it needs the affinity set itself.
+unsafe fn capture_box(owner: Option<HWND>, text: PCWSTR, title: PCWSTR, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    unsafe {
+        let hook = SetWindowsHookExW(WH_CBT, Some(capture_hook), None, GetCurrentThreadId()).ok();
+        let r = MessageBoxW(owner, text, title, style);
+        if let Some(h) = hook {
+            let _ = UnhookWindowsHookEx(h);
+        }
+        r
     }
 }
 
@@ -1015,7 +1043,7 @@ fn close_tab(index: usize) {
         return;
     }
     let answer = unsafe {
-        MessageBoxW(
+        capture_box(
             Some(hwnd),
             w!("Move this note to the library?
 
@@ -1037,7 +1065,7 @@ Cancel keeps it open."),
 fn confirm_delete_tab(index: usize) {
     let hwnd = main_hwnd();
     let answer = unsafe {
-        MessageBoxW(
+        capture_box(
             Some(hwnd),
             w!("Delete this note? This can't be undone."),
             w!("Hushpad"),
@@ -1165,7 +1193,7 @@ fn move_to_library(index: usize) {
         let text = format!("The library couldn't be saved: {reason}. Nothing was moved.");
         let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
         unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
+            capture_box(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
         }
     }
     library_panel::refresh();
@@ -1184,7 +1212,7 @@ fn open_from_library(note_id: &str) {
         let text = format!("The note couldn't be opened: {reason}. It stays in the library.");
         let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
         unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
+            capture_box(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
         }
     };
     let mut text = match read {
@@ -2125,7 +2153,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let Some(text) = NOTICES.with(|n| n.borrow_mut().pop_front()) else { return LRESULT(0) };
             let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
             unsafe {
-                MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
+                capture_box(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
             }
             return LRESULT(0);
         }
@@ -2186,4 +2214,32 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowDisplayAffinity, WM_CLOSE};
+
+    /// A message box shown through `capture_box` is excluded from capture
+    /// (no vault state here, so the setting defaults to hidden).
+    #[test]
+    fn message_box_is_hidden_from_capture() {
+        let checker = std::thread::spawn(|| {
+            for _ in 0..200 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                if let Ok(w) = unsafe { FindWindowW(w!("#32770"), w!("Hushpad capture test")) } {
+                    let mut affinity = 0u32;
+                    unsafe {
+                        let _ = GetWindowDisplayAffinity(w, &mut affinity);
+                        let _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                    return Some(affinity);
+                }
+            }
+            None
+        });
+        unsafe { capture_box(None, w!("body"), w!("Hushpad capture test"), MB_OK) };
+        assert_eq!(checker.join().unwrap(), Some(WDA_EXCLUDEFROMCAPTURE.0));
+    }
 }

@@ -43,7 +43,7 @@ pub(super) fn now_secs() -> u64 {
 pub(super) fn info_box(text: &str) {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
-        MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONINFORMATION);
+        capture_box(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -708,7 +708,7 @@ pub fn lock_asking() {
     save_all();
     if H.with(|h| h.save_failing.get()) {
         let answer = unsafe {
-            MessageBoxW(
+            capture_box(
                 Some(main_hwnd()),
                 w!("Your notes aren't saved yet. Lock anyway and lose the unsaved edits, or stay open and keep trying to save?\n\nYes locks and loses the edits. No stays open."),
                 w!("Hushpad"),
