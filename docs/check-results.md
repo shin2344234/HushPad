@@ -172,3 +172,19 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 - 2026-12-06 10:02:55 | PASS | tasks.click-clears | a second plain click turned [x] back into [ ]
 - 2026-12-06 10:03:11 | PASS | tasks.ctrl-click-opens | Ctrl+click on the http link opened it in the default browser (1 request(s) for /hp38 reached the listener)
 - 2026-12-06 10:03:20 | PASS | tasks.plain-click-caret | a plain click on the link opened nothing (0 request(s)) and placed the caret in it (first line now '[Qhp38](http://127.0.0.1:52301/hp38)')
+
+## Run 2026-12-06 10:16, 8193dba
+- 2026-12-06 10:15:54 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 10:15:56 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 10:15:56 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 10:15:56 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 10:15:57 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 10:15:58 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 10:16:00 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 10:16:00 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 10:16:01 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 10:16:02 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 10:16:03 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 10:16:06 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 10:16:09 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 10:16:09 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)

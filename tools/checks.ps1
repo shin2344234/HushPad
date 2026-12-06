@@ -117,6 +117,44 @@ public static class Hp {
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] static extern IntPtr SendMessageBuf(IntPtr h, uint m, IntPtr w, StringBuilder l);
     static string GetTextW(IntPtr h) { var s = new StringBuilder(8192); SendMessageBuf(h, 0x000D, (IntPtr)8192, s); return s.ToString(); }
 
+
+    // ---- Tree view rows, read through memory of the process that owns the tree ----
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr p, IntPtr a, UIntPtr n, uint t, uint pr);
+    [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr p, IntPtr a, UIntPtr n, uint t);
+    [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr n, out UIntPtr w);
+    [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr n, out UIntPtr r);
+    // Every row of a tree view as "depth|name|selected", in display order.
+    public static string[] TreeRows(IntPtr tree) {
+        uint pid; GetWindowThreadProcessId(tree, out pid);
+        IntPtr proc = OpenProcess(0x0038 | 0x0400, false, pid);   // VM_OPERATION | VM_READ | VM_WRITE
+        var rows = new List<string>();
+        IntPtr mem = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)1024, 0x3000, 0x04);
+        try {
+            IntPtr caret = SendMessageW(tree, 0x110A, (IntPtr)9, IntPtr.Zero);
+            Walk(proc, tree, mem, SendMessageW(tree, 0x110A, (IntPtr)0, IntPtr.Zero), 0, caret, rows);
+        } finally { VirtualFreeEx(proc, mem, UIntPtr.Zero, 0x8000); CloseHandle(proc); }
+        return rows.ToArray();
+    }
+    static void Walk(IntPtr proc, IntPtr tree, IntPtr mem, IntPtr item, int depth, IntPtr caret, List<string> rows) {
+        while (item != IntPtr.Zero) {
+            var tv = new byte[64];
+            BitConverter.GetBytes(0x0001).CopyTo(tv, 0);                  // TVIF_TEXT
+            BitConverter.GetBytes(item.ToInt64()).CopyTo(tv, 8);          // hItem
+            BitConverter.GetBytes((mem + 128).ToInt64()).CopyTo(tv, 24);  // pszText
+            BitConverter.GetBytes(256).CopyTo(tv, 32);                    // cchTextMax
+            UIntPtr n;
+            WriteProcessMemory(proc, mem, tv, (UIntPtr)64, out n);
+            SendMessageW(tree, 0x113E, IntPtr.Zero, mem);                 // TVM_GETITEMW
+            var text = new byte[512];
+            ReadProcessMemory(proc, mem + 128, text, (UIntPtr)512, out n);
+            string name = Encoding.Unicode.GetString(text); int z = name.IndexOf('\0'); if (z >= 0) name = name.Substring(0, z);
+            rows.Add(depth + "|" + name + "|" + (item == caret ? "1" : "0"));
+            Walk(proc, tree, mem, SendMessageW(tree, 0x110A, (IntPtr)4, item), depth + 1, caret, rows);
+            item = SendMessageW(tree, 0x110A, (IntPtr)1, item);
+        }
+    }
     public static bool Visible(IntPtr h) { return IsWindowVisible(h); }
     public static uint Affinity(IntPtr h) { uint a = 99; GetWindowDisplayAffinity(h, out a); return a; }
 
@@ -892,6 +930,117 @@ $checks["export"] = {
         }
     }
     Stop-App
+}
+
+# ---- Move to library (F33, HP-47) ----
+
+# The Move to library dialog of this process, as its hwnd, or 0.
+function Find-LibraryDialog([int]$waitMs = 4000) {
+    $until = (Get-Date).AddMilliseconds($waitMs)
+    while ((Get-Date) -lt $until) {
+        foreach ($d in [Hp]::Dialogs([uint32]$script:proc.Id, $script:hwnd)) {
+            $p = $d.Split("|")
+            if ($p[1] -eq "Hushpad.LibraryDialog") { return [IntPtr][long]$p[0] }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    [IntPtr]::Zero
+}
+function Lib-Tree([IntPtr]$dlg) {
+    $tree = ([Hp]::Children($dlg, "SysTreeView", $true))[0]
+    foreach ($row in [Hp]::TreeRows($tree)) {
+        $p = $row.Split("|")
+        [pscustomobject]@{ Depth = [int]$p[0]; Name = $p[1]; Selected = ($p[2] -eq "1") }
+    }
+}
+function Lib-Edit([IntPtr]$dlg) { ([Hp]::Children($dlg, "Edit", $true))[0] }
+function Lib-Message([IntPtr]$dlg) {
+    # The message line is the Static control that is neither a label nor empty.
+    ([Hp]::Children($dlg, "Static", $true) | ForEach-Object { [Hp]::Text($_) } | Where-Object { $_ -and $_ -ne "Name" -and $_ -ne "Shelf" }) -join " "
+}
+function Lib-Button([IntPtr]$dlg, [string]$text) {
+    [Hp]::Children($dlg, "Button", $true) | Where-Object { [Hp]::Text($_) -eq $text } | Select-Object -First 1
+}
+function Lib-Click([IntPtr]$dlg, [string]$text) {
+    [Hp]::Post((Lib-Button $dlg $text), 0x00F5, 0, 0)   # BM_CLICK
+    Start-Sleep -Milliseconds 500
+}
+function Tab-Count { @([Hp]::Children($script:hwnd, "HushpadEditor", $false)).Count }
+
+$checks["library"] = {
+    Start-App
+    $notes = Join-Path (Join-Path $env:TEMP "Hushpad-sample") "notes"
+    $files = @(Get-ChildItem $notes -File).Count
+    Expect "library.setup" ((Tab-Count) -eq 3 -and $files -eq 3) ("the sample opens with 3 tabs and 3 note files (saw {0} and {1})" -f (Tab-Count), $files)
+
+    # The tab's right-click menu offers it (second entry, after Export).
+    Tab-Menu 2 2
+    $dlg = Find-LibraryDialog
+    Expect "library.menu-opens" ($dlg -ne [IntPtr]::Zero) "the tab menu's Move to library... opens the dialog"
+    if ($dlg -eq [IntPtr]::Zero) { return }
+    $tree = @(Lib-Tree $dlg)
+    $name = [Hp]::GetEditText((Lib-Edit $dlg))
+    Expect "library.opens-empty-top" ($name -eq "" -and $tree.Count -eq 1 -and $tree[0].Name -eq "Library" -and $tree[0].Selected) ("the name is empty and the top of the library is selected (name '{0}', tree: {1})" -f $name, (($tree | ForEach-Object { $_.Name + $(if ($_.Selected) { "*" }) }) -join ","))
+
+    # An empty name is refused.
+    Lib-Click $dlg "OK"
+    Expect "library.empty-refused" ((Find-LibraryDialog 500) -ne [IntPtr]::Zero -and (Lib-Message $dlg) -match "name") ("OK with no name keeps the dialog open and says so ('{0}')" -f (Lib-Message $dlg))
+
+    # New shelf adds a row inside the selected one, ready to name.
+    [void][Hp]::SetForegroundWindow($dlg)
+    Lib-Click $dlg "New shelf"
+    $treeWnd = ([Hp]::Children($dlg, "SysTreeView", $true))[0]
+    $label = @([Hp]::Children($treeWnd, "Edit", $true))
+    $tree = @(Lib-Tree $dlg)
+    Expect "library.new-shelf" ($tree.Count -eq 2 -and $label.Count -eq 1) ("New shelf adds a row and opens its name for typing (rows {0}, label editors {1})" -f $tree.Count, $label.Count)
+    if ($label.Count -eq 1) {
+        # The label opens with its text selected, so typing replaces it.
+        Type-Text $label[0] "Work"
+        [Hp]::Key(0x0D)
+        Start-Sleep -Milliseconds 500
+    }
+    $tree = @(Lib-Tree $dlg)
+    Expect "library.shelf-named" (@($tree | Where-Object { $_.Name -eq "Work" -and $_.Selected }).Count -eq 1) ("the new shelf is named Work and selected (tree: {0})" -f (($tree | ForEach-Object { $_.Name + $(if ($_.Selected) { "*" }) }) -join ","))
+
+    [Hp]::SetText((Lib-Edit $dlg), "Plans")
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 800
+    Expect "library.moved-closes-tab" ((Find-LibraryDialog 500) -eq [IntPtr]::Zero -and (Tab-Count) -eq 2) ("OK closes the dialog and the tab (tabs now {0})" -f (Tab-Count))
+    Expect "library.note-kept" (@(Get-ChildItem $notes -File).Count -eq 3) ("the note's file is still in notes\ ({0} files)" -f @(Get-ChildItem $notes -File).Count)
+
+    # The shelf used last is selected next time, and a name used there, in any case, is refused.
+    Tab-Menu 0 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "library.second" "FAIL" "the dialog did not open for the first tab"; return }
+    $tree = @(Lib-Tree $dlg)
+    $selected = ($tree | Where-Object { $_.Selected } | ForEach-Object { $_.Name }) -join ","
+    Expect "library.last-shelf" ($selected -eq "Work" -and $tree.Count -eq 2) ("the shelf used last (Work) is selected and listed beside the top (selected '{0}')" -f $selected)
+    [Hp]::SetText((Lib-Edit $dlg), "pLANS")
+    Lib-Click $dlg "OK"
+    $still = (Find-LibraryDialog 500) -ne [IntPtr]::Zero
+    Expect "library.name-taken" ($still -and (Lib-Message $dlg) -match "already used" -and (Tab-Count) -eq 2) ("a name used on the shelf, in other case, keeps the dialog open with a message ('{0}'), tabs still {1}" -f (Lib-Message $dlg), (Tab-Count))
+
+    Lib-Click $dlg "Cancel"
+    Expect "library.cancel" ((Find-LibraryDialog 500) -eq [IntPtr]::Zero -and (Tab-Count) -eq 2) "Cancel closes the dialog and leaves the tab"
+
+    # With one tab left, moving it leaves one new empty note.
+    Tab-Menu 0 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "library.last-tab" "FAIL" "the dialog did not open for the second tab"; return }
+    [Hp]::SetText((Lib-Edit $dlg), "Other")
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 800
+    Expect "library.one-tab-left" ((Tab-Count) -eq 1 -and (Find-LibraryDialog 500) -eq [IntPtr]::Zero) ("after the second move one tab is left (tabs {0})" -f (Tab-Count))
+    Tab-Menu 0 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "library.last-tab" "FAIL" "the dialog did not open for the last tab"; return }
+    [Hp]::SetText((Lib-Edit $dlg), "Last")
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 1200
+    $count = Tab-Count
+    $empty = $count -eq 1 -and (Is-Unlocked) -and (Note-Text).Trim() -eq ""
+    Expect "library.one-tab-new-note" ($empty) ("moving the only tab leaves one new empty note (tabs {0}, text '{1}')" -f $count, $(if ($count -ge 1 -and (Is-Unlocked)) { (Note-Text).Trim() } else { "n/a" }))
+    Expect "library.files-kept" (@(Get-ChildItem $notes -File).Count -ge 3) ("all moved notes' files stay in notes\ ({0} files)" -f @(Get-ChildItem $notes -File).Count)
 }
 
 # ---- Run ----

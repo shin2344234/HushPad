@@ -56,6 +56,7 @@ use crate::{clipboard, images, tray};
 
 mod export;
 mod find_all;
+mod library_dialog;
 mod note_lock;
 mod placement;
 mod session;
@@ -1005,34 +1006,116 @@ fn close_tab(index: usize) {
         .then(|| new_editor(hwnd))
         .flatten();
     with_app(|app| {
-        if index >= app.tabs.len() {
+        let Some(closed) = take_tab(app, index, replacement) else {
             return;
-        }
-        let was_active = index == app.active;
-        let closed = app.tabs.remove(index);
+        };
         if let Some(vault) = app.vault.as_mut()
             && let Err(e) = vault.delete_note(&closed.note_id)
         {
             session::report_save_error(app, &e);
         }
         closed.wipe();
-        app.order_dirty = true;
         schedule_save();
-        if let Some(ed) = replacement {
-            app.tabs.push(ed);
-        }
-        if app.tabs.is_empty() {
-            return;
-        }
-        if !was_active && index < app.active {
-            app.active -= 1;
-        }
-        let target = if was_active { index.min(app.tabs.len() - 1) } else { app.active };
-        // Every other tab is already hidden, so point `active` at the target
-        // first and activate won't try to hide anything.
-        app.active = target;
-        activate(app, target);
     });
+    layout(hwnd);
+}
+
+/// Takes tab `index` out of the strip and shows a neighbor. A `replacement`
+/// editor goes in first, so the strip is never empty. Returns the tab's editor
+/// for the caller to wipe, or None when `index` is past the end.
+fn take_tab(app: &mut App, index: usize, replacement: Option<Editor>) -> Option<Editor> {
+    if index >= app.tabs.len() {
+        return None;
+    }
+    let was_active = index == app.active;
+    let closed = app.tabs.remove(index);
+    app.order_dirty = true;
+    if let Some(ed) = replacement {
+        app.tabs.push(ed);
+    }
+    if app.tabs.is_empty() {
+        return Some(closed);
+    }
+    if !was_active && index < app.active {
+        app.active -= 1;
+    }
+    let target = if was_active { index.min(app.tabs.len() - 1) } else { app.active };
+    // Every other tab is already hidden, so point `active` at the target
+    // first and activate won't try to hide anything.
+    app.active = target;
+    activate(app, target);
+    Some(closed)
+}
+
+/// Asks for a name and a shelf, then puts tab `index`'s note away in the
+/// library and closes the tab. The note's file stays. When it was the only
+/// tab, one new empty note is left.
+fn move_to_library(index: usize) {
+    let hwnd = main_hwnd();
+    if with_app(|app| app.tabs.get(index).is_none() || app.vault.is_none()).unwrap_or(true) {
+        return;
+    }
+    // Save first, so the sealed file holds the latest text.
+    session::save_all();
+    let Some(note_id) = with_app(|app| app.tabs.get(index).map(|e| e.note_id.clone())).flatten() else {
+        return;
+    };
+    let Some(pick) = library_dialog::ask(hwnd) else {
+        return;
+    };
+    let replacement = with_app(|app| app.tabs.len() == 1)
+        .unwrap_or(false)
+        .then(|| new_editor(hwnd))
+        .flatten();
+    let spare = std::cell::RefCell::new(replacement);
+    let failure = with_app(|app| {
+        // The tab may have moved or gone while the dialog was open.
+        let at = app.tabs.iter().position(|e| e.note_id == note_id)?;
+        let vault = app.vault.as_mut()?;
+        let replacement = &spare;
+        let mut order: Vec<String> = app.tabs.iter().map(|e| e.note_id.clone()).collect();
+        order.remove(at);
+        if let Some(ed) = replacement.borrow().as_ref() {
+            // The new note's file must exist before the index lists it.
+            if let Err(e) = vault.save_note(&ed.note_id, "") {
+                return Some(e.to_string());
+            }
+            order.push(ed.note_id.clone());
+        }
+        let was_active = at == app.active;
+        let mut active = app.active;
+        if !was_active && at < active {
+            active -= 1;
+        }
+        let active = if was_active { at.min(order.len().saturating_sub(1)) } else { active };
+        if let Err(e) =
+            vault.move_to_library(&note_id, &pick.name, pick.shelf.as_deref(), session::now_secs(), &order, active)
+        {
+            return Some(e.to_string());
+        }
+        vault.close_note(&note_id);
+        let replacement = replacement.borrow_mut().take().map(|mut ed| {
+            ed.unsaved = false;
+            ed
+        });
+        if let Some(closed) = take_tab(app, at, replacement) {
+            closed.wipe();
+        }
+        app.order_dirty = false;
+        None
+    })
+    .flatten();
+    // A spare editor still here means nothing moved, so it has no place.
+    if let Some(ed) = spare.into_inner() {
+        ed.wipe();
+    }
+    if let Some(reason) = failure {
+        let text = format!("The library couldn't be saved: {reason}. Nothing was moved.");
+        let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
+        }
+    }
     layout(hwnd);
 }
 
@@ -1301,6 +1384,7 @@ const MENU_SET_PASSWORD: usize = 2;
 const MENU_LOCK_NOTE: usize = 3;
 const MENU_REMOVE_PASSWORD: usize = 4;
 const MENU_DELETE: usize = 5;
+const MENU_LIBRARY: usize = 6;
 
 /// The right-click menu on a tab.
 fn tab_menu(hwnd: HWND, index: usize) {
@@ -1317,6 +1401,7 @@ fn tab_menu(hwnd: HWND, index: usize) {
             let _ = AppendMenuW(menu, flags, id, text);
         };
         item(MENU_EXPORT, w!("Export as Markdown\u{2026}"), !locked);
+        item(MENU_LIBRARY, w!("Move to library\u{2026}"), true);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         if !protected {
             item(MENU_SET_PASSWORD, w!("Set a password\u{2026}"), true);
@@ -1339,6 +1424,7 @@ fn tab_menu(hwnd: HWND, index: usize) {
         MENU_SET_PASSWORD => note_lock::begin_set_password(index),
         MENU_LOCK_NOTE => note_lock::relock(index),
         MENU_REMOVE_PASSWORD => note_lock::remove_password(index),
+        MENU_LIBRARY => move_to_library(index),
         MENU_DELETE => close_tab(index),
         _ => {}
     }

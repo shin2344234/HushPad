@@ -256,7 +256,6 @@ pub struct LibraryEntry {
 
 /// Everything the library part of the index holds, copied to undo a failed write.
 #[derive(Clone)]
-#[allow(dead_code)] // The library panel (HP-47 on) is the first caller.
 struct LibraryState {
     order: Vec<String>,
     active: usize,

@@ -8,7 +8,7 @@
 powershell -ExecutionPolicy Bypass -File tools\checks.ps1
 ```
 
-`-Only capture,winlock,clipboard,tasks,locktimer,passwords,recovery,wrap,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
+`-Only capture,winlock,clipboard,tasks,library,locktimer,passwords,recovery,wrap,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
 
 Each section below says which of its steps the script covers. The sample vault has no Windows Hello, so the script drives Windows messages and the sample's own screens, and whatever needs real Hello, a sign-in, another app or the installer stays on a human list. The Hello and sign-in part is the next section.
 
@@ -73,6 +73,10 @@ Scripted as `winlock`: steps 1 to 3, by posting the messages Windows sends for a
 ## Task box and links
 
 Scripted as `tasks` (HP-38), nothing left by hand. It types a link to a local listener and an open task at the top of the sample note, then checks that the hand cursor shows over the box, and over the link only with Ctrl held. A plain click checks and clears the box, with the autosave writing the note. Ctrl+click opens the link in the default browser, which leaves one browser tab open on a short page from the listener. A plain click on the link opens nothing and places the caret. The file and javascript schemes, and mailto, are covered by the test `ctrl_click_opens_http_https_and_mailto_links_and_a_plain_click_only_places_the_caret` in `src/editor/control.rs`.
+
+## Move to library (F33, HP-47)
+
+Scripted as `library`, nothing left by hand for the dialog. It opens the dialog from a tab's right-click menu and checks that the name starts empty and the top of the library is selected, that OK with no name is refused, that New shelf adds a row and opens its label so a typed name sticks, and that OK closes the tab and leaves the note's file in `notes\`. It reads the tree rows out of the app through process memory, since the classic tree view gives UI Automation no items. A second move finds the shelf used last selected, refuses a name used there in other case with the dialog still open, and Cancel leaves the tab. Moving the last tab leaves one new empty note. The library panel (HP-49) is the way to see the moved notes, so reopening one is checked there.
 
 ## Clipboard
 

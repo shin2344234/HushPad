@@ -207,3 +207,9 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - The Ctrl+click left one tab open in the default browser on a plain text page from that listener. It is not closed by the script, since the tab belongs to Seth's browser. Close it by hand; it holds nothing.
 - The sample vault in %TEMP%\Hushpad-sample now has the typed link and task lines in its first note. Every run of `checks.ps1` recreates the sample, so it stays.
 - Moved to C:\working\_archive\note master\HP-38\: hp38-trial.md (the trial runs' results file from %TEMP%, the passing section is copied into `docs/check-results.md`), hp38-probe.png (a screenshot from the probe) and hp38-probe.ps1 (the scratch probe that found Ctrl+Home goes to the line start). Bring the probe back with: powershell -ExecutionPolicy Bypass -File "C:\working\_archive\note master\HP-38\hp38-probe.ps1" -Repo "C:\working\note master" after cargo build.
+
+## HP-47 (2026-12-06)
+
+- Debug Hushpad, started by `tools/checks.ps1 -Only library` and by four probe scripts (UI Automation dump, three label-edit probes), was stopped each time by the script's Stop-App, by PID. No hushpad process is left.
+- The sample vault in %TEMP%\Hushpad-sample now holds the moved notes in its library. Every run of `checks.ps1` recreates the sample, so it stays.
+- Probe scripts uia.ps1, dbg2.ps1, dbg3.ps1, d4.ps1, and the temporary trace file %TEMP%\lib-trace.txt were moved to C:\working\_archive\note master\HP-47\. The probes found the tree label editor's control id 1 clash fixed in the dialog. Bring one back with: powershell -ExecutionPolicy Bypass -File "C:\working\_archive\note master\HP-47\dbg3.ps1" after cargo build.
