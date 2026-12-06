@@ -585,14 +585,14 @@ fn wrong_recovery_key(outcome: vault::RecoveryFailure) {
                 app.screen = Some(setup_screen());
             });
             layout(main_hwnd());
-            info_box("That was the last wrong recovery key allowed, so Hushpad erased the vault.");
+            info_box("That was the last wrong recovery key allowed, so Hushpad deleted the vault.");
         }
         vault::RecoveryFailure::Wait(delay) => fail(Status::error(format!(
             "That recovery key doesn't open this vault. Wait {delay} second{} before the next try.",
             if delay == 1 { "" } else { "s" }
         ))),
         vault::RecoveryFailure::TriesLeft(n) => fail(Status::error(format!(
-            "That recovery key doesn't open this vault. Windows Hello isn't available to check the count, so {n} more wrong key{} will erase the vault.",
+            "That recovery key doesn't open this vault. Windows Hello isn't available to check the count, so {n} more wrong key{} will delete the vault.",
             if n == 1 { "" } else { "s" }
         ))),
     }

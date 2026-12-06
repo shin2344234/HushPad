@@ -1,10 +1,10 @@
 ---
 id: HP-89
 title: 'SR-9 (Info): settings wording for erase, undo seal note and dependency refresh'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T19:29:23Z'
-updated_date: '2026-12-06T20:07:28Z'
+updated_date: '2026-12-06T20:10:41Z'
 labels:
   - security
   - sr-info
@@ -25,15 +25,21 @@ The review (SR-9 items 1, 4 and 6) found small gaps between code and docs. The e
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The settings text for the wrong-keys option says the vault folder is deleted, not erased
-- [ ] #2 ARCHITECTURE.md says locked undo history of a password note is sealed under the vault key and dropped at the next unlock
-- [ ] #3 curve25519-dalek and pulldown-cmark are on versions without the listed advisories, or the reason to wait is recorded in DECISIONS.md
+- [x] #1 The settings text for the wrong-keys option says the vault folder is deleted, not erased
+- [x] #2 ARCHITECTURE.md says locked undo history of a password note is sealed under the vault key and dropped at the next unlock
+- [x] #3 curve25519-dalek and pulldown-cmark are on versions without the listed advisories, or the reason to wait is recorded in DECISIONS.md
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Settings text now says delete. ARCHITECTURE.md notes the vault-key seal of password-note undo history. pulldown-cmark 0.13.6 and x25519-dalek 3 (curve25519-dalek 5.1.0) clear the advisories, D-202. 234 tests pass, release build has no warnings.
+<!-- SECTION:FINAL_SUMMARY:END -->

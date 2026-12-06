@@ -495,11 +495,11 @@ pub fn settings_layout(view: &SettingsView, hdc: HDC, area: RECT, dpi: u32, font
     b.gap(GAP_S);
     b.choice("Show or hide shortcut", &view.hotkey, Action::ChangeHotkey);
     b.gap(GAP_S);
-    b.choice("Erase the vault after wrong recovery keys", &format!("{} \u{25BE}", view.wipe_after), Action::WipeMenu);
+    b.choice("Delete the vault after wrong recovery keys", &format!("{} \u{25BE}", view.wipe_after), Action::WipeMenu);
     b.gap(GAP_S);
     b.body(
-        "Erasing stops guessing inside Hushpad. Someone who copied the vault files beforehand \
-         can keep guessing on their own PC.",
+        "Deleting stops guessing inside Hushpad. The files are removed, not overwritten, so someone \
+         who copied the vault files beforehand can keep guessing on their own PC.",
     );
     b.gap(GAP_L);
     b.buttons(("Done", true, Action::CloseSettings), None, false);

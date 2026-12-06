@@ -315,3 +315,6 @@ Nothing set up for testing. Only Cargo.lock and docs changed; no processes start
 - Nothing needed cleaning. The task added a unit test only. No process, port, emulator or archive was used.
 ## HP-88 (2026-12-06)
 - Started one debug `hushpad.exe --sample` (PID 78540) to check the DLL search change, then stopped it by PID. It used a throwaway temp vault. No port, emulator or archive was used.
+
+## HP-89 (2026-12-06)
+- Nothing needed cleaning. Only a release build and unit tests ran. No process, port, emulator or archive was used.
