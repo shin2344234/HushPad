@@ -185,6 +185,10 @@ impl Renderer {
         }
     }
 
+    pub fn em(&self) -> f32 {
+        self.em
+    }
+
     pub fn line_height(&self) -> f32 {
         self.line_height
     }
