@@ -1,9 +1,10 @@
 ---
 id: HP-29
 title: 'F31: run the formatting shortcuts and editing rules'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:11Z'
+updated_date: '2026-12-06T14:42:09Z'
 labels: []
 milestone: m-0
 dependencies:
