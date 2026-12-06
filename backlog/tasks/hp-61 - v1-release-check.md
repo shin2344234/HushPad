@@ -1,10 +1,10 @@
 ---
 id: HP-61
 title: v1 release check
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T05:26:21Z'
-updated_date: '2026-12-06T23:29:14Z'
+updated_date: '2026-12-06T23:32:35Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -86,7 +86,7 @@ Files: Cargo.toml (version 1.0.0), installer, README.md, docs/security/ (written
 <!-- AC:BEGIN -->
 - [x] #1 Every check in docs/manual-checks.md has a dated pass in the results file: scripted checks on a debug build of the tagged commit, and the short Hello and sign-in list on the release build
 - [x] #2 cargo test passes with a test for the recovery-key backoff and the erase-after-N path
-- [ ] #3 The README's exe size and tray memory numbers are measured from the v1.0.0 release build
+- [x] #3 The README's exe size and tray memory numbers are measured from the v1.0.0 release build
 - [x] #4 tools/build-installer.ps1 produces an installer from the tagged commit
 - [x] #5 The README and the release page say plainly that Hushpad has had no outside security review, and list the threat model's limits
 - [x] #6 hushpad.exe and the installer are signed (D-013), signtool verify /pa passes on both, and they are on a GitHub release for v1.0.0 with private vulnerability reporting turned on
@@ -96,7 +96,7 @@ Files: Cargo.toml (version 1.0.0), installer, README.md, docs/security/ (written
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
+- [x] #1 Acceptance criteria all verified, not assumed
 - [x] #2 Builds and runs without new warnings
 - [x] #3 Tests added or updated for changed behavior
 - [x] #4 No work outside the task's scope
@@ -114,4 +114,12 @@ Done by Claude (2026-12-06): Cargo.toml and Cargo.lock at 1.0.0 (e4148eb); READM
 2026-12-06: AC8 done. Both CVP-account reviews are in docs/security/ (2e1b256, a002975). The only High is SR-1, fixed by HP-80 (Done). SR-2 to SR-13 have tasks HP-81 to HP-93, all Done except HP-83 (SR-4, Low), which still has AC2 open. SR-14 (Info) has no task.
 
 2026-12-06: AC1, scripted run on 357b988 had no FAIL, and git diff 357b988 v1.0.0 touches only docs, .gitignore, tools/build-installer.ps1 and tools/sign.ps1, with no src or checks.ps1 change; by-hand list passed on the release build. AC2, cargo test at v1.0.0 passes 239 tests. AC4, build-installer.ps1 built the released installer at 32d2ca1. AC5, README line 67 and the release page both state no outside review. AC7, HP-59 and HP-60. Left: AC3, tray memory on the signed build, which needs the installed Hushpad (PID 74544) exited from the tray first because of the single-instance mutex. Signed exe 1,192,200 bytes, README says about 1.1 MB.
+
+2026-12-06: AC3 done. Signed v1.0.0 exe (1,192,200 bytes) measured with the size-report method on a fresh APPDATA: 2,691,072 bytes private visible and in the tray, working set 19,243,008 / 19,283,968. README figures still hold; reading added to docs/size-report.md.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+v1.0.0 released: signed exe and installer on GitHub, by-hand and scripted checks pass, cargo test passes, security review findings have tasks (HP-83 AC2 still waits on the file drop checks), and tray memory on the signed build is 2,691,072 bytes private, matching the README.
+<!-- SECTION:FINAL_SUMMARY:END -->

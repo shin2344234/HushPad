@@ -47,3 +47,14 @@ The same method as the baseline, so the two columns compare. A new empty `APPDAT
 ### Limits
 
 As in the baseline, the vault was never unlocked, so the window showed the first-run screen. Unlocking needs Windows Hello on a real vault and the debug sample vault runs only in debug builds, so memory with notes open was not measured. Typing, images and undo history will raise it. The README states the figures above and says they are for a release build in the tray.
+
+## Signed v1.0.0 release (HP-61)
+
+Measured on 2026-12-06 on the signed `target/release/hushpad.exe` from tag v1.0.0 (32d2ca1), the same file as the release asset. It is 1,192,200 bytes, 44,296 more than the unsigned build because of the Authenticode signature. The method is the one above, with a new empty `APPDATA` folder.
+
+| Measure | Value |
+| --- | --- |
+| Private memory, visible and hidden in the tray | 2,691,072 bytes (2.57 MiB) |
+| Working set, visible / tray | 19,243,008 / 19,283,968 bytes |
+
+That is 8,192 bytes more private memory than HP-60 measured. Both readings in each state were identical, and showing the window again left private memory at 2,691,072 bytes. The README figures, about 1.1 MB for the exe and about 2.6 MB in the tray, still hold.
