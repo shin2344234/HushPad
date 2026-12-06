@@ -126,6 +126,22 @@ public static class Hp {
     [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr n, out UIntPtr w);
     [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr n, out UIntPtr r);
     // Every row of a tree view as "depth|name|selected", in display order.
+    // A real left drag between client points of h, in steps so the tree sees the move.
+    public static void RealDrag(IntPtr h, int x1, int y1, int x2, int y2) {
+        var p = new POINT { x = x1, y = y1 }; ClientToScreen(h, ref p); SetCursorPos(p.x, p.y);
+        System.Threading.Thread.Sleep(80);
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80);
+        for (int i = 1; i <= 10; i++) {
+            var q = new POINT { x = x1 + (x2 - x1) * i / 10, y = y1 + (y2 - y1) * i / 10 }; ClientToScreen(h, ref q); SetCursorPos(q.x, q.y);
+            mouse_event(0x0001, 1, 0, 0, UIntPtr.Zero); mouse_event(0x0001, -1, 0, 0, UIntPtr.Zero);   // relative nudge makes real input
+            System.Threading.Thread.Sleep(40);
+        }
+        System.Threading.Thread.Sleep(120);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int n);
+    public static int RowHeight(IntPtr tree) { return (int)SendMessageW(tree, 0x111C, IntPtr.Zero, IntPtr.Zero); }   // TVM_GETITEMHEIGHT
+
     public static string[] TreeRows(IntPtr tree) {
         uint pid; GetWindowThreadProcessId(tree, out pid);
         IntPtr proc = OpenProcess(0x0038 | 0x0400, false, pid);   // VM_OPERATION | VM_READ | VM_WRITE
@@ -1378,6 +1394,79 @@ $checks["manage"] = {
 
     # Everything is in the vault, not just on screen: the index holds no leftovers.
     Expect "manage.files" (@(Get-ChildItem $notes -File).Count -eq ($files - 1)) ("the note files left match the notes kept (files {0})" -f @(Get-ChildItem $notes -File).Count)
+}
+
+function Row-Y([int]$n) { $t = Panel-Tree; [int]([Hp]::RowHeight($t) * ($n + 0.5)) }
+# A row is grabbed by its name, so aim at the start of the text: rows sit 19 px further right for each level.
+function Row-X([int]$n) { $r = @(Panel-Rows)[$n]; Scale (40 + 19 * $r.Depth) }
+function Row-Click([int]$n) { Focus-App; [Hp]::RealClick((Panel-Tree), (Row-X $n), (Row-Y $n)); Start-Sleep -Milliseconds 400 }
+function Row-Drag([int]$from, [int]$toY) { Focus-App; [Hp]::RealDrag((Panel-Tree), (Row-X $from), (Row-Y $from), (Scale 80), $toY); Start-Sleep -Milliseconds 800 }
+function Ctrl-Key([byte]$vk) { [Hp]::KeyDown(0x11); [Hp]::KeyDown($vk); [Hp]::KeyUp($vk); [Hp]::KeyUp(0x11); Start-Sleep -Milliseconds 500 }
+function Ask-Dialog([string]$button) {
+    $dlg = Find-Dialog "Hushpad"
+    if ($dlg -eq [IntPtr]::Zero) { return "" }
+    $text = Dialog-Text $dlg
+    switch ($button) { "yes" { Press-Id $dlg 6 } "no" { Press-Id $dlg 7 } default { Press-Id $dlg 2 } }   # a one-button box closes on Cancel, as on Esc
+    $text
+}
+
+$checks["move"] = {
+    Start-App
+    [Hp]::SetClientSize($script:hwnd, (Scale 900), (Scale 500))
+    Start-Sleep -Milliseconds 500
+    $notes = Join-Path (Join-Path $env:TEMP "Hushpad-sample") "notes"
+    Focus-App
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 700
+    Panel-NewShelf
+    $null = Panel-Name "Work"
+    Panel-NewShelf
+    $null = Panel-Name "Deep"
+    $ok = (Put-Away 2 "Same" 0) -and (Put-Away 1 "Plans" 0) -and (Put-Away 0 "Same" 1)
+    $rows = { Rows-Text @(Panel-Rows) }
+    Expect "move.setup" ($ok -and (& $rows) -eq "Work,-Deep,-Same,Plans,Same") ("setup (rows {0})" -f (& $rows))
+    if (-not $ok) { return }
+    $files = @(Get-ChildItem $notes -File).Count
+
+    # Drag a note onto a shelf.
+    Row-Drag 3 (Row-Y 0)
+    Expect "move.drag-note" ((& $rows) -eq "Work,-Deep,-Plans,-Same,Same") ("dragging Plans onto Work moves it (rows {0})" -f (& $rows))
+
+    # A name the shelf already holds asks to rename. No leaves it, Yes moves it under a free name to type over.
+    Row-Drag 4 (Row-Y 0)
+    $text = Ask-Dialog "no"
+    Expect "move.name-asks" ($text -match "already holds a note" -and (& $rows) -eq "Work,-Deep,-Plans,-Same,Same") ("the same name asks ('{0}') and No leaves it (rows {1})" -f $text, (& $rows))
+    Row-Drag 4 (Row-Y 0)
+    $null = Ask-Dialog "yes"
+    Start-Sleep -Milliseconds 400
+    $named = Panel-Name "Other"
+    Expect "move.name-renamed" ($named -and (& $rows) -eq "Work,-Deep,-Other,-Plans,-Same") ("Yes moves it and its name opens for typing (rows {0})" -f (& $rows))
+
+    # A shelf cannot go into itself or a shelf inside it.
+    Row-Drag 0 (Row-Y 1)
+    $text = Ask-Dialog "ok"
+    Expect "move.loop-drag" ($text -match "can.t be moved into itself" -and (& $rows) -eq "Work,-Deep,-Other,-Plans,-Same") ("Work onto Deep is refused ('{0}', rows {1})" -f $text, (& $rows))
+
+    # Ctrl+X then Ctrl+V moves a note, and the cut row waits until the paste.
+    Row-Click 2
+    Ctrl-Key 0x58
+    Row-Click 1
+    Ctrl-Key 0x56
+    Expect "move.cut-paste" ((& $rows) -eq "Work,-Deep,--Other,-Plans,-Same") ("Ctrl+X on Other, Ctrl+V on Deep moves it (rows {0})" -f (& $rows))
+
+    # A shelf dropped on empty space goes to the top, with what is in it.
+    Row-Drag 1 ([Hp]::ClientSize((Panel-Tree))[1] - (Scale 10))
+    Expect "move.drag-shelf-top" ((& $rows) -eq "Deep,-Other,Work,-Plans,-Same") ("Deep dropped below the rows goes to the top (rows {0})" -f (& $rows))
+
+    # Pasting a shelf into a note of its own shelf is refused too.
+    Row-Click 2
+    Ctrl-Key 0x58
+    Row-Click 3
+    Ctrl-Key 0x56
+    $text = Ask-Dialog "ok"
+    Expect "move.loop-paste" ($text -match "can.t be moved into itself" -and (& $rows) -eq "Deep,-Other,Work,-Plans,-Same") ("Work pasted into its own note's shelf is refused ('{0}', rows {1})" -f $text, (& $rows))
+
+    Expect "move.files" (@(Get-ChildItem $notes -File).Count -eq $files) ("no note file moved or lost (files {0})" -f @(Get-ChildItem $notes -File).Count)
 }
 
 # ---- Run ----

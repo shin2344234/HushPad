@@ -238,3 +238,10 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - Debug Hushpad, started by `tools/checks.ps1 -Only manage` and the regression runs of `library`, `close`, `panel` and `open`, was stopped each time by Stop-App, by PID. No hushpad process is left.
 - The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
 - No other files, emulators or ports were used.
+
+## HP-52 (2026-12-06)
+
+- Debug Hushpad, started by `tools/checks.ps1 -Only move` and the regression runs of `manage`, `library`, `panel` and `open`, was stopped each time by Stop-App, by PID. No hushpad process is left.
+- A temporary debug log at C:\working\dbg.log was written while finding why the first drag did nothing. The code that wrote it is removed, and the log was deleted in the same session (a file this task made, not a project file).
+- The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
+- No other files, emulators or ports were used.

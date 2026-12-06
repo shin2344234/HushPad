@@ -1101,6 +1101,43 @@ impl Vault {
         self.write_index_or_restore(before)
     }
 
+    /// Moves a library note onto `shelf` (None for the top), and names it `name` when
+    /// given, in one index write. If the write fails, nothing changes.
+    pub fn move_library_note(&mut self, id: &str, shelf: Option<&str>, name: Option<&str>) -> Result<()> {
+        let Some(at) = self.library.iter().position(|e| e.id == id) else {
+            return Err(Error::Corrupt("The library".into()));
+        };
+        if shelf.is_some_and(|p| !self.shelves.iter().any(|s| s.id == p)) {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        let before = self.library_state();
+        self.library[at].shelf = shelf.map(str::to_string);
+        if let Some(name) = name {
+            self.library[at].name = name.to_string();
+        }
+        self.write_index_or_restore(before)
+    }
+
+    /// Moves a shelf, with everything in it, inside `parent` (None for the top), and
+    /// names it `name` when given. A shelf cannot go into itself or one of its own
+    /// shelves. If the write fails, nothing changes.
+    pub fn move_shelf(&mut self, id: &str, parent: Option<&str>, name: Option<&str>) -> Result<()> {
+        let Some(at) = self.shelves.iter().position(|s| s.id == id) else {
+            return Err(Error::Corrupt("The library".into()));
+        };
+        if let Some(p) = parent
+            && (!self.shelves.iter().any(|s| s.id == p) || self.shelf_subtree(id).iter().any(|s| s == p))
+        {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        let before = self.library_state();
+        self.shelves[at].parent = parent.map(str::to_string);
+        if let Some(name) = name {
+            self.shelves[at].name = name.to_string();
+        }
+        self.write_index_or_restore(before)
+    }
+
     /// Deletes a note from the library for good, with its file and images.
     /// The index is written first, so a failed write deletes nothing.
     pub fn delete_library_note(&mut self, id: &str) -> Result<()> {
@@ -1939,6 +1976,51 @@ mod tests {
         v.load().unwrap();
         assert!(v.library().is_empty());
         assert_eq!(v.shelves().len(), 1);
+    }
+
+    #[test]
+    fn library_items_move_and_shelves_refuse_loops() {
+        let tmp = TempDir::new("library-move");
+        let mut v = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        for id in ["a", "b"] {
+            v.save_note(id, id).unwrap();
+        }
+        v.save_index(&tab_ids(&["a", "b"]), 0).unwrap();
+        let work = v.add_shelf("Work", None).unwrap();
+        let deep = v.add_shelf("Deep", Some(&work)).unwrap();
+        let other = v.add_shelf("Other", None).unwrap();
+        v.move_to_library("a", "One", Some(&work), 1, &tab_ids(&["b"]), 0).unwrap();
+
+        v.move_library_note("a", Some(&other), Some("Uno")).unwrap();
+        assert_eq!(v.library()[0].shelf.as_deref(), Some(other.as_str()));
+        assert_eq!(v.library()[0].name, "Uno");
+        v.move_library_note("a", None, None).unwrap();
+        assert_eq!((v.library()[0].shelf.clone(), v.library()[0].name.as_str()), (None, "Uno"));
+        assert!(v.move_library_note("a", Some("none"), None).is_err());
+        assert!(v.move_library_note("zz", None, None).is_err());
+
+        // Not into itself, not into a shelf inside it, but fine anywhere else.
+        assert!(v.move_shelf(&work, Some(&work), None).is_err());
+        assert!(v.move_shelf(&work, Some(&deep), None).is_err());
+        assert!(v.move_shelf(&work, Some("none"), None).is_err());
+        v.move_shelf(&deep, Some(&other), Some("Deeper")).unwrap();
+        v.move_shelf(&work, Some(&deep), None).unwrap();
+        v.move_shelf(&deep, None, None).unwrap();
+        let find = |v: &Vault, id: &str| v.shelves().iter().find(|s| s.id == id).unwrap().clone();
+        assert_eq!(find(&v, &deep).parent, None);
+        assert_eq!(find(&v, &deep).name, "Deeper");
+        assert_eq!(find(&v, &work).parent.as_deref(), Some(deep.as_str()));
+
+        // A failed write moves nothing.
+        fs::create_dir(tmp.0.join("index.tmp")).unwrap();
+        assert!(v.move_shelf(&work, None, None).is_err());
+        assert!(v.move_library_note("a", Some(&other), None).is_err());
+        assert_eq!(find(&v, &work).parent.as_deref(), Some(deep.as_str()));
+        assert_eq!(v.library()[0].shelf, None);
+        fs::remove_dir(tmp.0.join("index.tmp")).unwrap();
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert_eq!(find(&v, &work).parent.as_deref(), Some(deep.as_str()));
     }
 
     #[test]

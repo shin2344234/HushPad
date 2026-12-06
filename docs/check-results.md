@@ -460,3 +460,110 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 10:42:19 | PASS | open.password-asked | the password note opens locked and asks for its password
 - 2026-12-06 10:42:23 | PASS | open.password-opens | its own password opens it
 - 2026-12-06 10:42:25 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')
+
+## Run 2026-12-06 10:45, 2af402b
+- 2026-12-06 10:45:28 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:30 | FAIL | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:36 | FAIL | move.name-asks | the same name asks ('') and No leaves it (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:43 | FAIL | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:49 | FAIL | move.loop-drag | Work onto Deep is refused ('', rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:51 | FAIL | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:53 | FAIL | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:57 | FAIL | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:45:57 | PASS | move.files | no note file moved or lost (files 4)
+
+## Run 2026-12-06 10:47, 2af402b
+- 2026-12-06 10:47:03 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:05 | FAIL | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:11 | FAIL | move.name-asks | the same name asks ('') and No leaves it (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:17 | FAIL | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:23 | FAIL | move.loop-drag | Work onto Deep is refused ('', rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:26 | FAIL | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:28 | FAIL | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:31 | FAIL | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:47:31 | PASS | move.files | no note file moved or lost (files 4)
+
+## Run 2026-12-06 10:50, 2af402b
+- 2026-12-06 10:50:35 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:50:37 | PASS | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 10:50:40 | PASS | move.name-asks | the same name asks (' Work already holds a note with that name. Move it and rename it?') and No leaves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 10:50:44 | PASS | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:50:46 | PASS | move.loop-drag | Work onto Deep is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:50:49 | FAIL | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:50:51 | FAIL | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:50:54 | FAIL | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:50:54 | PASS | move.files | no note file moved or lost (files 4)
+
+## Run 2026-12-06 10:51, 2af402b
+- 2026-12-06 10:51:25 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:51:27 | PASS | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 10:51:29 | PASS | move.name-asks | the same name asks (' Work already holds a note with that name. Move it and rename it?') and No leaves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 10:51:34 | PASS | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:51:36 | PASS | move.loop-drag | Work onto Deep is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:51:39 | FAIL | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:51:41 | FAIL | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:51:45 | FAIL | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:51:45 | PASS | move.files | no note file moved or lost (files 4)
+
+## Run 2026-12-06 10:55, 2af402b
+- 2026-12-06 10:55:25 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 10:55:27 | PASS | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 10:55:29 | PASS | move.name-asks | the same name asks (' Work already holds a note with that name. Move it and rename it?') and No leaves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 10:55:33 | PASS | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:55:36 | PASS | move.loop-drag | Work onto Deep is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 10:55:39 | PASS | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,--Other,-Plans,-Same)
+- 2026-12-06 10:55:41 | PASS | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 10:55:44 | PASS | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 10:55:44 | PASS | move.files | no note file moved or lost (files 4)
+
+## Run 2026-12-06 10:56, 2af402b
+- 2026-12-06 10:56:01 | PASS | manage.new-shelf-empty | Ctrl+Shift+N in an empty library adds a shelf and opens its name (rows Work)
+- 2026-12-06 10:56:03 | PASS | manage.new-shelf-inside | Ctrl+Shift+N inside Work adds Deep under it (rows Work,-Deep)
+- 2026-12-06 10:56:10 | PASS | manage.setup | three notes are put away (rows Work,-Deep,-Extra,Plans,Secret)
+- 2026-12-06 10:56:13 | PASS | manage.rename-note | F2 on Plans renames it to Notes (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 10:56:16 | PASS | manage.rename-taken | a taken name is refused (' That name is already used on this shelf. Pick another.', rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 10:56:18 | PASS | manage.rename-empty | an empty name changes nothing (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 10:56:20 | PASS | manage.rename-shelf | F2 on a shelf renames it (rows Work,-Deeper,-Extra,Notes,Secret)
+- 2026-12-06 10:56:22 | PASS | manage.delete-note-asks | Del on a note asks (' Delete "Secret"? This can't be undone.') and No keeps it
+- 2026-12-06 10:56:24 | PASS | manage.delete-note | Yes deletes the note and its file (rows Work,-Deeper,-Extra,Notes, files 4 to 3)
+- 2026-12-06 10:56:25 | PASS | manage.delete-shelf-asks | Del on Work asks with a count (' Delete Work and its 1 note and 1 shelf? This can't be undone.') and No keeps it
+- 2026-12-06 10:56:26 | PASS | manage.delete-shelf | Yes deletes the shelf, its shelf and its note (rows Notes, files 3 to 2)
+- 2026-12-06 10:56:29 | PASS | manage.menu-new-shelf | the menu's New shelf adds a shelf (rows Menu,Notes)
+- 2026-12-06 10:56:31 | PASS | manage.menu-rename | the menu's Rename on the row under the pointer renames it (rows Menu2,Notes)
+- 2026-12-06 10:56:32 | PASS | manage.menu-delete | the menu's Delete removes the empty shelf (rows Notes)
+- 2026-12-06 10:56:32 | PASS | manage.files | the note files left match the notes kept (files 2)
+
+## Run 2026-12-06 10:56, 2af402b
+- 2026-12-06 10:56:36 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 10:56:38 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 10:56:38 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 10:56:38 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 10:56:39 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 10:56:40 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 10:56:41 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 10:56:41 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 10:56:43 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 10:56:43 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 10:56:45 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 10:56:48 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 10:56:51 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 10:56:51 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+
+## Run 2026-12-06 10:57, 2af402b
+- 2026-12-06 10:56:56 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 10:56:56 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 10:56:57 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 10:56:57 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 10:56:58 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 10:57:06 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 10:57:06 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 10:57:12 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+
+## Run 2026-12-06 10:57, 2af402b
+- 2026-12-06 10:57:23 | PASS | open.setup | two notes are in the library and one tab is open (rows Plans,Secret, tabs 1)
+- 2026-12-06 10:57:23 | PASS | open.arrows | Down and Up move the selection (saw Plans, Secret, Plans)
+- 2026-12-06 10:57:24 | PASS | open.enter | Enter on Plans opens it as a second tab and the library keeps one note (tabs 2, rows Secret, visible editors 1)
+- 2026-12-06 10:57:25 | PASS | open.double-click | a double-click opens the other note (tabs 3, rows )
+- 2026-12-06 10:57:25 | PASS | open.password-asked | the password note opens locked and asks for its password
+- 2026-12-06 10:57:29 | PASS | open.password-opens | its own password opens it
+- 2026-12-06 10:57:31 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')

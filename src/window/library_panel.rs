@@ -13,13 +13,13 @@ use windows::Win32::UI::Controls::{
     HTREEITEM, NMHDR, NMTVDISPINFOW, NMTVGETINFOTIPW, NM_DBLCLK, NM_RCLICK, TVE_EXPAND, TVGN_CARET, TVHITTESTINFO, TVI_LAST,
     TVM_EDITLABELW, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_HITTEST, TVM_SELECTITEM, TVI_ROOT, TVIF_PARAM, TVIF_STATE,
     TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVIS_BOLD, TVITEMW, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW,
-    TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_ENDLABELEDITW, TVN_GETINFOTIPW, TVS_EDITLABELS, TVS_HASBUTTONS, TVS_HASLINES,
+    TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_BEGINDRAGW, TVN_ENDLABELEDITW, TVN_GETINFOTIPW, NMTREEVIEWW, TVGN_DROPHILITE, TVS_EDITLABELS, TVS_HASBUTTONS, TVS_HASLINES,
     TVS_INFOTIP, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_F2, VK_RETURN, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, ReleaseCapture, SetCapture, VK_ESCAPE, VK_F2, VK_LBUTTON, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetCursorPos, MoveWindow, PostMessageW, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_KEYDOWN, WM_SETFONT,
+    CreateWindowExW, GetCursorPos, MoveWindow, PostMessageW, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETFONT,
     WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 use windows::core::{PWSTR, w};
@@ -45,6 +45,12 @@ struct State {
     items: Vec<isize>,
     /// A finished label edit waiting for `finish_rename`.
     pending: Option<(Sel, String)>,
+    /// The row cut with Ctrl+X, waiting for Ctrl+V.
+    cut: Option<Sel>,
+    /// The row being dragged.
+    drag: Option<Sel>,
+    /// True once the tree has capture for the drag.
+    captured: bool,
 }
 
 /// What a tree row stands for.
@@ -57,6 +63,9 @@ enum Sel {
 /// Posted to the main window when a label edit ends, so the rows are rebuilt
 /// after the tree has finished with the item.
 pub(super) const WM_PANEL_RENAME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 15;
+
+/// Posted to the tree by a drag start, so the tree takes the mouse once it has finished with it.
+const WM_DRAG_CAPTURE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 16;
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -118,6 +127,9 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
                 shelf_ids: Vec::new(),
                 items: Vec::new(),
                 pending: None,
+                cut: None,
+                drag: None,
+                captured: false,
             })
         });
     }
@@ -359,6 +371,18 @@ pub(super) fn on_notify(lparam: LPARAM) -> bool {
         context_menu();
         return true;
     }
+    if hdr.code == TVN_BEGINDRAGW && from_tree {
+        let nm = unsafe { &*(lparam.0 as *const NMTREEVIEWW) };
+        if let Some(sel) = sel_of_item(nm.itemNew.hItem) {
+            with_state(|st| unsafe {
+                st.drag = Some(sel);
+                SendMessageW(st.tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(nm.itemNew.hItem.0)));
+                // The tree lets go of the mouse after this notification, so take it afterwards.
+                let _ = PostMessageW(Some(st.tree), WM_DRAG_CAPTURE, WPARAM(0), LPARAM(0));
+            });
+        }
+        return true;
+    }
     if hdr.code == TVN_ENDLABELEDITW && from_tree {
         let info = unsafe { &*(lparam.0 as *const NMTVDISPINFOW) };
         if !info.item.pszText.is_null() {
@@ -540,6 +564,177 @@ fn holds(shelves: usize, notes: usize) -> String {
     }
 }
 
+/// The tree row under the client point (x, y), or 0.
+fn row_at(x: i32, y: i32) -> isize {
+    with_state(|st| unsafe {
+        let mut hit = TVHITTESTINFO {
+            pt: POINT { x, y },
+            ..Default::default()
+        };
+        SendMessageW(st.tree, TVM_HITTEST, None, Some(LPARAM(&mut hit as *mut _ as isize)));
+        hit.hItem.0
+    })
+    .unwrap_or(0)
+}
+
+/// Ends a drag. A drop on a row goes to that shelf, or the shelf of that note; a drop
+/// on empty space goes to the top. `at` is None when the drag was cancelled.
+fn end_drag(at: Option<(i32, i32)>) {
+    let Some(sel) = with_state(|st| unsafe {
+        SendMessageW(st.tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(0)));
+        st.captured = false;
+        st.drag.take()
+    })
+    .flatten() else {
+        return;
+    };
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    if let Some((x, y)) = at {
+        let item = row_at(x, y);
+        let target = if item == 0 { Some(None) } else { drop_shelf(sel_of_item(HTREEITEM(item))) };
+        if let Some(target) = target {
+            move_into(sel, target);
+        }
+    }
+}
+
+/// The shelf a row stands for as a drop target: a shelf is itself, a note is its shelf.
+fn drop_shelf(row: Option<Sel>) -> Option<Option<String>> {
+    match row? {
+        Sel::Shelf(id) => Some(Some(id)),
+        Sel::Note(id) => with_app(|app| app.vault.as_ref()?.library().iter().find(|e| e.id == id).map(|e| e.shelf.clone())).flatten(),
+    }
+}
+
+/// Ctrl+X: marks the selected row to move.
+fn cut_selected() {
+    let sel = selected().map(|(_, sel)| sel);
+    with_state(|st| st.cut = sel);
+}
+
+/// Ctrl+V: moves the cut row onto the selected shelf (or the selected note's shelf, or the top).
+fn paste_cut() {
+    let Some(sel) = with_state(|st| st.cut.clone()).flatten() else {
+        return;
+    };
+    let target = match selected() {
+        Some((_, row)) => match drop_shelf(Some(row)) {
+            Some(t) => t,
+            None => return,
+        },
+        None => None,
+    };
+    if move_into(sel, target) {
+        with_state(|st| st.cut = None);
+    }
+}
+
+/// Moves a note or shelf onto `target` (None for the top). Returns true when the
+/// library was changed. A name already on that shelf asks to rename: Yes moves it
+/// under a free name and opens the name for typing.
+fn move_into(sel: Sel, target: Option<String>) -> bool {
+    enum Verdict {
+        Gone,
+        Loop,
+        Same,
+        Free,
+        Taken(String, String),
+    }
+    let verdict = with_app(|app| {
+        let v = app.vault.as_ref()?;
+        let to_name = |t: &Option<String>| match t {
+            Some(id) => v.shelves().iter().find(|s| &s.id == id).map(|s| s.name.clone()).unwrap_or_default(),
+            None => "The library".to_string(),
+        };
+        Some(match &sel {
+            Sel::Note(id) => {
+                let Some(note) = v.library().iter().find(|e| &e.id == id) else {
+                    return Some(Verdict::Gone);
+                };
+                if note.shelf == target {
+                    return Some(Verdict::Same);
+                }
+                let others: Vec<_> = v.library().iter().filter(|e| &e.id != id).cloned().collect();
+                if super::library_dialog::name_taken(&others, target.as_deref(), &note.name) {
+                    let free = free_name(&note.name, |n| super::library_dialog::name_taken(&others, target.as_deref(), n));
+                    Verdict::Taken(to_name(&target), free)
+                } else {
+                    Verdict::Free
+                }
+            }
+            Sel::Shelf(id) => {
+                let Some(shelf) = v.shelves().iter().find(|s| &s.id == id) else {
+                    return Some(Verdict::Gone);
+                };
+                if target.as_ref().is_some_and(|t| v.shelf_subtree(id).contains(t)) {
+                    return Some(Verdict::Loop);
+                }
+                if shelf.parent == target {
+                    return Some(Verdict::Same);
+                }
+                let taken = |n: &str| {
+                    v.shelves().iter().any(|s| &s.id != id && s.parent == target && s.name.trim().to_lowercase() == n.trim().to_lowercase())
+                };
+                if taken(&shelf.name) {
+                    Verdict::Taken(to_name(&target), free_name(&shelf.name, taken))
+                } else {
+                    Verdict::Free
+                }
+            }
+        })
+    })
+    .flatten();
+    let (new_name, rename) = match verdict {
+        None | Some(Verdict::Gone) | Some(Verdict::Same) => return false,
+        Some(Verdict::Loop) => {
+            message("A shelf can't be moved into itself or one of its own shelves.", MB_OK | MB_ICONWARNING);
+            return false;
+        }
+        Some(Verdict::Free) => (None, false),
+        Some(Verdict::Taken(shelf, free)) => {
+            let what = if matches!(sel, Sel::Note(_)) { "a note" } else { "a shelf" };
+            let ask = format!("{shelf} already holds {what} with that name. Move it and rename it?");
+            if message(&ask, MB_YESNO | MB_ICONQUESTION) != IDYES {
+                return false;
+            }
+            (Some(free), true)
+        }
+    };
+    let outcome = with_app(|app| {
+        let vault = app.vault.as_mut()?;
+        Some(match &sel {
+            Sel::Note(id) => vault.move_library_note(id, target.as_deref(), new_name.as_deref()),
+            Sel::Shelf(id) => vault.move_shelf(id, target.as_deref(), new_name.as_deref()),
+        })
+    })
+    .flatten();
+    match outcome {
+        Some(Ok(())) => {
+            refresh_select(Some(sel));
+            layout(main_hwnd());
+            if rename {
+                begin_rename();
+            }
+            true
+        }
+        Some(Err(e)) => {
+            save_failed(&e.to_string(), "moved");
+            false
+        }
+        None => false,
+    }
+}
+
+/// `name` with " (2)", " (3)" and so on added until `taken` says no.
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    (2..)
+        .map(|n| format!("{name} ({n})"))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| name.to_string())
+}
+
 /// Ctrl+Shift+N: adds a shelf named "New shelf" inside the selected shelf (or the
 /// selected note's shelf, or the top) and opens its name for typing.
 pub(super) fn new_shelf() {
@@ -680,6 +875,40 @@ unsafe extern "system" fn tree_proc(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
+    if msg == WM_DRAG_CAPTURE {
+        let held = unsafe { GetKeyState(VK_LBUTTON.0 as i32) } < 0;
+        with_state(|st| unsafe {
+            if st.drag.is_some() && held {
+                SetCapture(st.tree);
+                st.captured = true;
+            } else {
+                st.drag = None;
+            }
+        });
+        return LRESULT(0);
+    }
+    if with_state(|st| st.drag.is_some()).unwrap_or(false) {
+        let at = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
+        match msg {
+            WM_MOUSEMOVE => {
+                let item = row_at(at.0, at.1);
+                with_state(|st| unsafe {
+                    SendMessageW(st.tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(item)));
+                });
+                return LRESULT(0);
+            }
+            WM_LBUTTONUP => {
+                end_drag(Some(at));
+                return LRESULT(0);
+            }
+            WM_CAPTURECHANGED if with_state(|st| st.captured).unwrap_or(false) => end_drag(None),
+            WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
+                end_drag(None);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
     if msg == WM_KEYDOWN {
         let vk = VIRTUAL_KEY(wparam.0 as u16);
         if vk == VK_RETURN {
@@ -699,6 +928,14 @@ unsafe extern "system" fn tree_proc(
             return LRESULT(0);
         }
         let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        if down(VK_CONTROL) && !down(VK_SHIFT) && vk == VIRTUAL_KEY(b'X' as u16) {
+            cut_selected();
+            return LRESULT(0);
+        }
+        if down(VK_CONTROL) && !down(VK_SHIFT) && vk == VIRTUAL_KEY(b'V' as u16) {
+            paste_cut();
+            return LRESULT(0);
+        }
         if down(VK_CONTROL) && on_editor_key(vk, true, down(VK_SHIFT)) {
             return LRESULT(0);
         }
