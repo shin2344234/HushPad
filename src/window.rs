@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, GetWindowTextLengthW, GetWindowTextW, HTBOTTOM,
     HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    IDC_ARROW, IDYES, IsChild, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONWARNING,
+    IDC_ARROW, IDYES, IsChild, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONWARNING, PostMessageW,
     MB_OK, MB_YESNO, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
@@ -79,6 +79,9 @@ pub const WM_SHOW_REQUEST: u32 = WM_APP + 2;
 const WM_TRAY: u32 = WM_APP + 1;
 /// A background job (Argon2, Windows Hello) finished.
 const WM_WORK_DONE: u32 = WM_APP + 3;
+/// Files were dropped on the editor and some were skipped. lParam owns a boxed
+/// `String` with the warning. Posted so the drag source isn't held up by the box.
+const WM_SKIP_NOTICE: u32 = WM_APP + 14;
 /// Debug builds: lock now, for scripts that check what locking leaves behind.
 #[cfg(debug_assertions)]
 const WM_DEBUG_LOCK: u32 = WM_APP + 9;
@@ -1224,6 +1227,26 @@ fn insert_image(bytes: &[u8]) {
     }
 }
 
+/// Image files dropped on the editor go in as images, in order, at the caret.
+/// Files that aren't images, or are over the limit, are skipped with a warning.
+fn on_drop_files(files: &[std::path::PathBuf]) {
+    let (mut too_big, mut not_image) = (0, 0);
+    for path in files {
+        match images::load_drop(path) {
+            Ok(bytes) => insert_image(&bytes),
+            Err(images::Skip::TooBig) => too_big += 1,
+            Err(images::Skip::NotImage) => not_image += 1,
+        }
+    }
+    if let Some(text) = images::skip_message(too_big, not_image) {
+        let notice = Box::into_raw(Box::new(text));
+        let posted = unsafe { PostMessageW(Some(main_hwnd()), WM_SKIP_NOTICE, WPARAM(0), LPARAM(notice as isize)) };
+        if posted.is_err() {
+            drop(unsafe { Box::from_raw(notice) });
+        }
+    }
+}
+
 fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
     let letter = |c: u8| ctrl && vk.0 == u16::from(c);
     if vk == VK_ESCAPE {
@@ -1857,6 +1880,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         editor::control::WM_EDITOR_PASTE_IMAGE => {
             let focus = with_app(|app| app.tabs.get(app.active).map(|e| e.hwnd)).flatten().unwrap_or(hwnd);
             return LRESULT(isize::from(paste_image(focus)));
+        }
+        editor::control::WM_EDITOR_DROP_FILES => {
+            on_drop_files(unsafe { &*(lparam.0 as *const Vec<std::path::PathBuf>) });
+            return LRESULT(1);
+        }
+        WM_SKIP_NOTICE => {
+            let text = unsafe { Box::from_raw(lparam.0 as *mut String) };
+            let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+            unsafe {
+                MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
+            }
+            return LRESULT(0);
         }
         editor::control::WM_EDITOR_DROP => {
             return LRESULT(drop_tab(hwnd, lparam.0).map_or(0, |t| t.0 as isize));

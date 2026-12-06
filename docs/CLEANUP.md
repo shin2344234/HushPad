@@ -165,3 +165,7 @@ Nothing needed cleaning. Only `cargo test` ran. No process started and no file m
 ## HP-73 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran. No process started and no file moved. `Vault::open_blob` still carries `#[allow(dead_code)]` in `src/vault.rs`; it is used now, and the attribute can go when HP-46 releases that file.
+
+## HP-70 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran. No process started and no file moved. The app was not run, so dropping files from Explorer onto the editor is untested by hand; `docs/manual-checks.md` should list it.
