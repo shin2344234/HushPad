@@ -4,7 +4,7 @@ title: v1 release check
 status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:21Z'
-updated_date: '2026-12-06T19:29:33Z'
+updated_date: '2026-12-06T19:49:37Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -69,6 +69,7 @@ dependencies:
   - HP-59
   - HP-60
   - HP-80
+  - HP-90
 type: task
 ordinal: 61000
 ---
