@@ -415,7 +415,7 @@ fn hello_unlock(dir: &std::path::Path, owner: Option<usize>) -> Result<Vault, He
     })?;
     Vault::open_with_hello(dir, header, &key).map_err(|e| match e {
         VaultError::WrongKey => failure(
-            "Windows Hello's key no longer matches this vault. Use your recovery key, and Hello will be set up again."
+            "Windows Hello's key no longer matches this vault. Use your recovery key, and Hello will be set up again. If you didn't change your Windows Hello PIN, someone may have edited vault.json."
                 .into(),
             true,
         ),

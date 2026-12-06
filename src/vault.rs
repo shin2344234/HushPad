@@ -970,7 +970,16 @@ impl Vault {
         let (nonce, sealed) = (unhex(nonce)?, unhex(sealed)?);
         let (key, old_wrap) = match open(wrapping, &nonce, HELLO_WRAP_AAD, &sealed) {
             Some(key) => (key, false),
-            None => (open(wrapping, &nonce, OLD_HELLO_WRAP_AAD, &sealed).ok_or(Error::WrongKey)?, true),
+            None => match open(wrapping, &nonce, OLD_HELLO_WRAP_AAD, &sealed) {
+                Some(key) => (key, true),
+                // A counter that opens under this Hello key proves the key is the
+                // right one, so a wrap that still won't open was edited (SR-14).
+                // Without that proof the Hello key changed, such as after a PIN reset.
+                None if header.counter.as_ref().is_some_and(|c| open_counter(&counter_key(wrapping), c).is_some()) => {
+                    return Err(Error::Tampered);
+                }
+                None => return Err(Error::WrongKey),
+            },
         };
         let mut vault = Self::with_key(dir, header, &key)?;
         if old_wrap {
@@ -2206,6 +2215,23 @@ mod tests {
             Vault::open_with_recovery(&tmp.0, read_header(&tmp.0).unwrap(), &[1u8; 32]),
             Err(Error::Tampered)
         ));
+    }
+
+    #[test]
+    fn an_edited_hello_wrap_reads_as_tampering_not_a_lost_hello_key() {
+        let (tmp, _vault) = vault_with_hello("edited-wrap");
+        edit_header(&tmp.0, |h| {
+            for w in &mut h.wraps {
+                if let Wrap::Hello { sealed, .. } = w {
+                    let flipped = if sealed.starts_with('0') { "1" } else { "0" };
+                    sealed.replace_range(0..1, flipped);
+                }
+            }
+        });
+        let header = read_header(&tmp.0).unwrap();
+        assert!(matches!(Vault::open_with_hello(&tmp.0, header.clone(), &HELLO), Err(Error::Tampered)));
+        // A Hello key that changed, such as after a PIN reset, is still just a wrong key.
+        assert!(matches!(Vault::open_with_hello(&tmp.0, header, &[9u8; 32]), Err(Error::WrongKey)));
     }
 
     #[test]
