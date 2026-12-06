@@ -1,9 +1,10 @@
 ---
 id: HP-13
 title: 'F31: add caret, hit testing and caret keys'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:07Z'
+updated_date: '2026-12-06T05:57:11Z'
 labels: []
 milestone: m-0
 dependencies:
