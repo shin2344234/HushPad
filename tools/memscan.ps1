@@ -37,7 +37,7 @@ public static class MemScan {
         IntPtr found = IntPtr.Zero;
         EnumChildWindows(main, (h, l) => {
             var c = new StringBuilder(64); GetClassNameW(h, c, 64);
-            if (c.ToString() == "RICHEDIT50W" && IsWindowVisible(h)) found = h;
+            if (c.ToString() == "HushpadEditor" && IsWindowVisible(h)) found = h;
             return true;
         }, IntPtr.Zero);
         return found;
@@ -46,7 +46,7 @@ public static class MemScan {
         int n = 0;
         EnumChildWindows(main, (h, l) => {
             var c = new StringBuilder(64); GetClassNameW(h, c, 64);
-            if (c.ToString() == "RICHEDIT50W") n++;
+            if (c.ToString() == "HushpadEditor") n++;
             return true;
         }, IntPtr.Zero);
         return n;
