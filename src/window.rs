@@ -90,6 +90,8 @@ const TIMER_LOCK: usize = 3;
 const TIMER_CLIPBOARD: usize = 4;
 const FORMAT_DELAY_MS: u32 = 30;
 const SAVE_DELAY_MS: u32 = 500;
+/// How long after a failed save the next try runs.
+const SAVE_RETRY_MS: u32 = 5000;
 /// HIWORD of WM_COMMAND's wParam when an edit control's text changes.
 const EN_CHANGE: usize = 0x0300;
 const EM_SETSEL: u32 = 0x00B1;
@@ -100,6 +102,7 @@ pub const BG: COLORREF = COLORREF(0x0022_1F1E);
 pub const TEXT: COLORREF = COLORREF(0x00DE_DDDC);
 pub const MUTED: COLORREF = COLORREF(0x0085_7E7A);
 const BORDER: COLORREF = COLORREF(0x0042_3D3A);
+const SAVE_BAR_BG: COLORREF = COLORREF(0x0032_32B4);
 const FIELD_BG: COLORREF = COLORREF(0x0031_2D2B);
 
 // Sizes in pixels at 96 DPI.
@@ -141,6 +144,10 @@ struct Handles {
     icon_font: Cell<HFONT>,
     /// The clipboard's sequence number after Hushpad's last copy.
     clip_seq: Cell<u32>,
+    /// A save is failing, so the red bar shows.
+    save_failing: Cell<bool>,
+    /// The value of `save_failing` the layout was last built for.
+    save_bar_laid_out: Cell<bool>,
     /// Hover text for the strip buttons.
     tooltips: Cell<HWND>,
     /// Where the window was before maximizing, while it's maximized.
@@ -182,7 +189,6 @@ struct App {
     settings: Settings,
     /// Tab order or the active tab changed since the last save.
     order_dirty: bool,
-    save_error_shown: bool,
 }
 
 thread_local! {
@@ -201,6 +207,8 @@ thread_local! {
         pw_confirm: Cell::new(HWND::default()),
         icon_font: Cell::new(HFONT::default()),
         clip_seq: Cell::new(0),
+        save_failing: Cell::new(false),
+        save_bar_laid_out: Cell::new(false),
         tooltips: Cell::new(HWND::default()),
         zoomed: Cell::new(false),
         last_focus: Cell::new(HWND::default()),
@@ -375,7 +383,6 @@ pub fn create() -> Option<HWND> {
                 screen_hover: None,
                 settings: Settings::default(),
                 order_dirty: false,
-                save_error_shown: false,
             })
         });
 
@@ -624,11 +631,16 @@ fn geometry(hwnd: HWND, count: usize) -> Geometry {
 }
 
 /// The find bar's text field, in client coordinates.
+/// Height of the red not-saved bar along the bottom edge, 0 while saves work.
+fn save_bar_h(dpi: u32) -> i32 {
+    if H.with(|h| h.save_failing.get()) { scale(BAR_H, dpi) } else { 0 }
+}
+
 fn field_rect(hwnd: HWND) -> RECT {
     let dpi = dpi_of(hwnd);
     let rc = client_rect(hwnd);
     let pad = scale(PAD, dpi);
-    let bar_top = rc.bottom - pad - scale(BAR_H, dpi);
+    let bar_top = rc.bottom - pad - scale(BAR_H, dpi) - save_bar_h(dpi);
     let h = scale(FIELD_H, dpi);
     let top = bar_top + (scale(BAR_H, dpi) - h) / 2;
     RECT {
@@ -645,7 +657,7 @@ fn layout(hwnd: HWND) {
     let pad = scale(PAD, dpi);
     let top = scale(STRIP_H, dpi);
     let find_open = with_app(|app| app.find_open).unwrap_or(false);
-    let bottom = rc.bottom - pad - if find_open { scale(BAR_H, dpi) } else { 0 };
+    let bottom = rc.bottom - pad - if find_open { scale(BAR_H, dpi) } else { 0 } - save_bar_h(dpi);
 
     with_app(|app| {
         for ed in &app.tabs {
@@ -841,9 +853,18 @@ fn schedule_format() {
     }
 }
 
-fn schedule_save() {
+/// Tries again after `SAVE_RETRY_MS` instead of the usual short delay.
+fn schedule_save_retry() {
     unsafe {
-        SetTimer(Some(main_hwnd()), TIMER_SAVE, SAVE_DELAY_MS, None);
+        SetTimer(Some(main_hwnd()), TIMER_SAVE, SAVE_RETRY_MS, None);
+    }
+}
+
+fn schedule_save() {
+    // While saves fail, edits wait for the retry rather than hammering the disk.
+    let delay = if H.with(|h| h.save_failing.get()) { SAVE_RETRY_MS } else { SAVE_DELAY_MS };
+    unsafe {
+        SetTimer(Some(main_hwnd()), TIMER_SAVE, delay, None);
     }
 }
 
@@ -1593,6 +1614,9 @@ fn paint_into(hwnd: HWND, hdc: HDC, rc: RECT) {
                 }
                 SelectObject(hdc, old);
             }
+        }
+        if H.with(|h| h.save_failing.get()) {
+            session::paint_save_bar(hwnd, hdc, rc, ui_font);
         }
     });
 }

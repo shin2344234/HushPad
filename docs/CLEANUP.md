@@ -34,6 +34,14 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran, no app, vault 
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
 
+## HP-40 (2026-12-06)
+Built a copy of the source with a temporary panic trigger in the session scratchpad (`hp40` and `hp40-target`), ran its debug exe once on the sample vault (PID stopped by itself, it panicked) and left the repo source untouched. The scratch copy stays in the scratchpad. No hushpad process was left and the installed Hushpad was not touched. The test crash file in %TEMP% was left in place.
+
+## HP-7 (2026-12-06)
+Started one debug sample process (PID 9028) and stopped it by PID, no hushpad process left. To fail saves I added a deny-write ACE for my user on the sample vault folder in %TEMP%\Hushpad-sample, then removed it with `icacls <dir> /remove:d <user>` and confirmed no deny entry remains. The installed Hushpad and the real vault were not touched. The check script is in the session scratchpad.
+
+## HP-39 (2026-12-06)
+Started two debug sample processes (PIDs 22832 and 68260), stopped each by PID, no hushpad process left. The first never got past a script compile error. I toggled Hide from screenshots in the sample vault under %TEMP%\Hushpad-sample, which start-up recreates. The installed Hushpad and the real vault were not touched. Scripts and screenshots stay in the session scratchpad.
 ## HP-2 (2026-12-06)
 
 The spike is `examples/hp2_spike.rs`, kept in the repo as an example target. The app build (`cargo build --release`, checked) does not compile it, and its extra `windows` features are dev-dependencies only. It starts no window and no app, only its own short-lived process, which exits on its own. Nothing was moved or removed. To archive it later, move the file to `C:\working\_archive
