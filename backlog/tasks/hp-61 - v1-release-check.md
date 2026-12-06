@@ -4,7 +4,7 @@ title: v1 release check
 status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:21Z'
-updated_date: '2026-12-06T23:28:29Z'
+updated_date: '2026-12-06T23:29:14Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -84,22 +84,22 @@ Files: Cargo.toml (version 1.0.0), installer, README.md, docs/security/ (written
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every check in docs/manual-checks.md has a dated pass in the results file: scripted checks on a debug build of the tagged commit, and the short Hello and sign-in list on the release build
-- [ ] #2 cargo test passes with a test for the recovery-key backoff and the erase-after-N path
+- [x] #1 Every check in docs/manual-checks.md has a dated pass in the results file: scripted checks on a debug build of the tagged commit, and the short Hello and sign-in list on the release build
+- [x] #2 cargo test passes with a test for the recovery-key backoff and the erase-after-N path
 - [ ] #3 The README's exe size and tray memory numbers are measured from the v1.0.0 release build
-- [ ] #4 tools/build-installer.ps1 produces an installer from the tagged commit
-- [ ] #5 The README and the release page say plainly that Hushpad has had no outside security review, and list the threat model's limits
+- [x] #4 tools/build-installer.ps1 produces an installer from the tagged commit
+- [x] #5 The README and the release page say plainly that Hushpad has had no outside security review, and list the threat model's limits
 - [x] #6 hushpad.exe and the installer are signed (D-013), signtool verify /pa passes on both, and they are on a GitHub release for v1.0.0 with private vulnerability reporting turned on
-- [ ] #7 The cleanup pass is done and docs/size-report.md compares the baseline with the v1.0 candidate
+- [x] #7 The cleanup pass is done and docs/size-report.md compares the baseline with the v1.0 candidate
 - [x] #8 The CVP-account security review of the release candidate is in docs/security/, and every High or Critical finding is fixed or accepted in docs/DECISIONS.md
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
 
 ## Implementation Notes
@@ -112,4 +112,6 @@ Done by Claude (2026-12-06): Cargo.toml and Cargo.lock at 1.0.0 (e4148eb); READM
 2026-12-06: AC6 done. tools/sign.ps1 signs both files from build-installer.ps1 (32d2ca1). Public repo https://github.com/shin2344234/hushpad, private vulnerability reporting on, tag v1.0.0 on 32d2ca1, release https://github.com/shin2344234/hushpad/releases/tag/v1.0.0 with the signed installer and exe; signtool verify /pa passes on the downloaded assets. Signed exe is 1,192,200 bytes.
 
 2026-12-06: AC8 done. Both CVP-account reviews are in docs/security/ (2e1b256, a002975). The only High is SR-1, fixed by HP-80 (Done). SR-2 to SR-13 have tasks HP-81 to HP-93, all Done except HP-83 (SR-4, Low), which still has AC2 open. SR-14 (Info) has no task.
+
+2026-12-06: AC1, scripted run on 357b988 had no FAIL, and git diff 357b988 v1.0.0 touches only docs, .gitignore, tools/build-installer.ps1 and tools/sign.ps1, with no src or checks.ps1 change; by-hand list passed on the release build. AC2, cargo test at v1.0.0 passes 239 tests. AC4, build-installer.ps1 built the released installer at 32d2ca1. AC5, README line 67 and the release page both state no outside review. AC7, HP-59 and HP-60. Left: AC3, tray memory on the signed build, which needs the installed Hushpad (PID 74544) exited from the tray first because of the single-instance mutex. Signed exe 1,192,200 bytes, README says about 1.1 MB.
 <!-- SECTION:NOTES:END -->
