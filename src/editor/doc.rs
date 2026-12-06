@@ -17,7 +17,7 @@ use super::inline;
 use super::render::{HIDE, MARKER, Renderer, ShapedLine};
 use super::scroll::Scroll;
 use super::table::{self, Table};
-use super::undo::{Edit, History, Kind};
+use super::undo::{Edit, History, Kind, Sealed};
 use crate::images::{self, Picture};
 use crate::vault::ImageSource;
 
@@ -857,6 +857,17 @@ impl Document {
         self.buf.insert(at, text);
     }
 
+    /// Locking: hands the undo and redo steps to `seal` (the vault key's cipher) and drops the
+    /// plaintext. Keep the result in memory only. None when there is nothing to undo or redo.
+    pub fn seal_history(&mut self, seal: impl FnOnce(&[u8]) -> Vec<u8>) -> Option<Sealed> {
+        self.history.seal(seal)
+    }
+
+    /// Unlocking: puts a sealed history back. One that does not open leaves the history empty.
+    pub fn restore_history(&mut self, sealed: Sealed, open: impl FnOnce(&[u8]) -> Option<Zeroizing<Vec<u8>>>) {
+        self.history = History::open(sealed, open);
+    }
+
     /// Wipes the text, the undo steps and the shaped rows' offsets, as the note closes or locks.
     pub fn wipe(&mut self) {
         self.history.clear();
@@ -1368,6 +1379,23 @@ mod tests {
         assert!(!a.redo().unwrap());
         b.wipe();
         assert!(!b.undo().unwrap());
+    }
+
+    #[test]
+    fn a_lock_seals_the_history_and_ctrl_z_still_works_after_the_unlock() {
+        let mut d = doc(300.0);
+        type_str(&mut d, "one two");
+        d.undo().unwrap();
+        let sealed = d.seal_history(|p| p.iter().map(|b| b ^ 9).collect()).unwrap();
+        d.wipe();
+        assert!(!d.undo().unwrap());
+        // The note's text comes back from the vault; the history comes back from the seal.
+        type_str(&mut d, "one ");
+        d.restore_history(sealed, |c| Some(Zeroizing::new(c.iter().map(|b| b ^ 9).collect())));
+        assert!(d.redo().unwrap());
+        assert_eq!(d.text(), "one two");
+        assert!(d.undo().unwrap() && d.undo().unwrap());
+        assert_eq!(d.text(), "");
     }
 
     #[test]

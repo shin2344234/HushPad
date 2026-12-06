@@ -137,3 +137,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-29 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The new tests send key messages to a message-only window and use the fake clipboard, so no real clipboard was touched. No processes were started and no files were moved.
+
+## HP-24 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The new tests touch no file outside a temp vault folder that the test helper removes. No processes were started and no files were moved.

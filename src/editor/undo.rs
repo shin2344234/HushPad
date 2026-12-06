@@ -12,6 +12,8 @@
 
 use std::collections::VecDeque;
 
+use zeroize::Zeroizing;
+
 use super::buffer::Buffer;
 
 /// The most steps kept. The oldest goes first.
@@ -36,6 +38,7 @@ impl Edit {
 
 /// What made a step. Only single typed or deleted runs join the step before.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Kind {
     Type,
     Back,
@@ -153,6 +156,117 @@ impl History {
     }
 }
 
+/// A history sealed under the vault key. The bytes are ciphertext only, held in memory across a
+/// lock and never written anywhere, so quitting drops them.
+pub struct Sealed(Vec<u8>);
+
+impl Sealed {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+fn put(out: &mut Vec<u8>, n: usize) {
+    out.extend_from_slice(&(n as u64).to_le_bytes());
+}
+
+fn put_text(out: &mut Vec<u8>, b: &Buffer) {
+    put(out, b.len());
+    out.extend_from_slice(b.as_str().as_bytes());
+}
+
+fn step_len(s: &Step) -> usize {
+    25 + s.edits.iter().map(|e| 24 + e.old.len() + e.new.len()).sum::<usize>()
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take(&mut self, n: usize) -> Option<&[u8]> {
+        let (head, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(head)
+    }
+
+    fn num(&mut self) -> Option<usize> {
+        let b: [u8; 8] = self.take(8)?.try_into().ok()?;
+        usize::try_from(u64::from_le_bytes(b)).ok()
+    }
+
+    fn text(&mut self) -> Option<Buffer> {
+        let n = self.num()?;
+        Some(Buffer::from_str(std::str::from_utf8(self.take(n)?).ok()?))
+    }
+
+    fn step(&mut self) -> Option<Step> {
+        let before = self.num()?;
+        let after = self.num()?;
+        let kind = match self.take(1)?[0] {
+            0 => Kind::Type,
+            1 => Kind::Back,
+            2 => Kind::Forward,
+            _ => Kind::Other,
+        };
+        let n = self.num()?;
+        let mut edits = Vec::new();
+        for _ in 0..n {
+            let at = self.num()?;
+            let old = self.text()?;
+            let new = self.text()?;
+            edits.push(Edit { at, old, new });
+        }
+        Some(Step { edits, before, after, kind })
+    }
+
+    fn steps(&mut self) -> Option<Vec<Step>> {
+        let n = self.num()?;
+        let mut v = Vec::new();
+        for _ in 0..n {
+            v.push(self.step()?);
+        }
+        Some(v)
+    }
+}
+
+impl History {
+    /// Encodes every step, hands the bytes to `seal`, then drops the plaintext steps. Returns None
+    /// when there is nothing to keep. The encoded copy is one exact-size allocation that is wiped
+    /// when it goes out of scope.
+    pub fn seal(&mut self, seal: impl FnOnce(&[u8]) -> Vec<u8>) -> Option<Sealed> {
+        if self.undo.is_empty() && self.redo.is_empty() {
+            return None;
+        }
+        let size = 16 + self.undo.iter().chain(&self.redo).map(step_len).sum::<usize>();
+        let mut plain = Zeroizing::new(Vec::with_capacity(size));
+        for list in [self.undo.iter().collect::<Vec<_>>(), self.redo.iter().collect()] {
+            put(&mut plain, list.len());
+            for s in list {
+                put(&mut plain, s.before);
+                put(&mut plain, s.after);
+                plain.push(s.kind as u8);
+                put(&mut plain, s.edits.len());
+                for e in &s.edits {
+                    put(&mut plain, e.at);
+                    put_text(&mut plain, &e.old);
+                    put_text(&mut plain, &e.new);
+                }
+            }
+        }
+        let sealed = seal(&plain);
+        self.clear();
+        Some(Sealed(sealed))
+    }
+
+    /// Opens a sealed history. A history that does not open, wrong key or damaged bytes, comes back
+    /// empty, so the note edits normally and Ctrl+Z has nothing to undo.
+    pub fn open(sealed: Sealed, open: impl FnOnce(&[u8]) -> Option<Zeroizing<Vec<u8>>>) -> History {
+        let Some(plain) = open(&sealed.0) else { return History::default() };
+        let mut r = Reader(&plain);
+        let (Some(undo), Some(redo)) = (r.steps(), r.steps()) else { return History::default() };
+        History { undo: undo.into(), redo }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +344,61 @@ mod tests {
         let r = RETIRED.with(|r| std::mem::take(&mut *r.borrow_mut()));
         assert!(r.len() > MAX_STEPS, "{}", r.len());
         assert!(r.iter().all(|&w| w), "an undo buffer was freed unwiped");
+    }
+
+    /// A stand-in cipher for the tests: reversible, and it leaves no plaintext run.
+    fn xor(b: &[u8], k: u8) -> Vec<u8> {
+        b.iter().map(|x| x ^ k).collect()
+    }
+
+    #[test]
+    fn a_sealed_history_opens_with_its_steps_and_its_redo_line() {
+        let mut h = History::default();
+        ins(&mut h, 0, "hello ");
+        ins(&mut h, 6, "wor\u{e9}ld");
+        h.record(Kind::Back, vec![Edit::remove(1, "e")], 2, 1);
+        h.record(Kind::Other, vec![Edit::remove(0, "h"), Edit::insert(0, "J")], 0, 1);
+        let s = h.take_undo().unwrap();
+        h.done_undo(s);
+        let (steps, redo) = (h.len(), h.can_redo());
+        let sealed = h.seal(|p| xor(p, 7)).unwrap();
+        assert!(!h.can_undo() && !h.can_redo());
+        let mut back = History::open(sealed, |c| Some(Zeroizing::new(xor(c, 7))));
+        assert_eq!((back.len(), back.can_redo()), (steps, redo));
+        let s = back.take_redo().unwrap();
+        assert_eq!((s.edits[1].new.as_str(), s.before, s.after), ("J", 0, 1));
+        back.done_redo(s);
+        let s = back.take_undo().unwrap();
+        assert_eq!((s.edits[0].old.as_str(), s.kind == Kind::Other), ("h", true));
+        back.done_undo(s);
+        let s = back.take_undo().unwrap();
+        assert_eq!(s.edits[0].old.as_str(), "e");
+        let s = back.take_undo().unwrap();
+        assert_eq!(s.edits[0].new.as_str(), "wor\u{e9}ld");
+    }
+
+    #[test]
+    fn sealing_wipes_the_plaintext_steps_and_the_ciphertext_has_no_readable_text() {
+        RETIRED.with(|r| r.borrow_mut().clear());
+        let mut h = History::default();
+        h.record(Kind::Other, vec![Edit::insert(0, "correct horse battery")], 0, 21);
+        let sealed = h.seal(|p| xor(p, 0x5a)).unwrap();
+        assert!(!sealed.0.windows(7).any(|w| w == b"correct"));
+        let r = RETIRED.with(|r| std::mem::take(&mut *r.borrow_mut()));
+        assert!(!r.is_empty() && r.iter().all(|&w| w), "a step buffer was freed unwiped");
+        assert!(History::default().seal(|p| p.to_vec()).is_none());
+    }
+
+    #[test]
+    fn a_history_that_fails_to_open_comes_back_empty() {
+        let mut h = History::default();
+        ins(&mut h, 0, "a");
+        let sealed = h.seal(|p| p.to_vec()).unwrap();
+        assert!(!History::open(sealed, |_| None).can_undo());
+        let mut h = History::default();
+        ins(&mut h, 0, "a");
+        let sealed = h.seal(|p| p.to_vec()).unwrap();
+        let cut = |c: &[u8]| Some(Zeroizing::new(c[..c.len() - 3].to_vec()));
+        assert!(!History::open(sealed, cut).can_undo());
     }
 }

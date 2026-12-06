@@ -906,6 +906,22 @@ impl Vault {
 
     // ---- Note passwords ----
 
+    // Nothing calls the two blob methods until the editor control is switched on (HP-32).
+    #[allow(dead_code)]
+    /// Encrypts in-memory data under the vault key for the editor's undo history. The result is
+    /// the nonce then the ciphertext. `aad` ties it to its use, such as the note's id.
+    pub fn seal_blob(&self, aad: &[u8], plain: &[u8]) -> Vec<u8> {
+        let (nonce, sealed) = seal(&self.key, aad, plain);
+        [nonce.as_slice(), &sealed].concat()
+    }
+
+    /// Opens what `seal_blob` made. None for a wrong key, other `aad` or damaged bytes.
+    #[allow(dead_code)]
+    pub fn open_blob(&self, aad: &[u8], blob: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let (nonce, sealed) = blob.split_at_checked(NONCE_LEN)?;
+        open(&self.key, nonce, aad, sealed)
+    }
+
     pub fn escrow_public(&self) -> Option<[u8; 32]> {
         hex32(&self.header.escrow.as_ref()?.public).ok()
     }
@@ -1214,6 +1230,39 @@ mod tests {
         // Deleting the note takes its images with it.
         v.delete_note(ID_A).unwrap();
         assert!(!tmp.0.join(format!("images/{kept}.nm")).exists());
+    }
+
+    #[test]
+    fn sealed_blobs_open_only_with_the_vault_key_and_their_aad_and_touch_no_file() {
+        let tmp = TempDir::new("blob");
+        let vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let files = || {
+            let mut v: Vec<_> = walk(&tmp.0);
+            v.sort();
+            v
+        };
+        let before = files();
+        let blob = vault.seal_blob(b"undo:a", b"secret steps");
+        assert_eq!(files(), before);
+        assert!(!blob.windows(6).any(|w| w == b"secret"));
+        assert_eq!(vault.open_blob(b"undo:a", &blob).unwrap().as_slice(), b"secret steps");
+        assert!(vault.open_blob(b"undo:b", &blob).is_none());
+        assert!(vault.open_blob(b"undo:a", &blob[..10]).is_none());
+        let other = Vault::create(&TempDir::new("blob2").0, &[2u8; 32], FAST).unwrap();
+        assert!(other.open_blob(b"undo:a", &blob).is_none());
+    }
+
+    fn walk(dir: &Path) -> Vec<(PathBuf, u64, Vec<u8>)> {
+        let mut out = Vec::new();
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push((p.clone(), e.metadata().unwrap().len(), fs::read(&p).unwrap()));
+            }
+        }
+        out
     }
 
     #[test]
