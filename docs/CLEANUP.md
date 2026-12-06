@@ -89,3 +89,7 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktr
 ## HP-20 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. The new clipboard test uses a per-thread fake clipboard, so the real one was never touched. No processes were started and no files were moved.
+
+## HP-21 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. The new drag test uses a message-only window that it destroys, and releases the Ctrl key it holds in its own thread key table. No processes were started and no files were moved.
