@@ -10,7 +10,7 @@
 use windows::core::Result;
 
 use super::buffer::Buffer;
-use super::caret::{Caret, CaretKey, CaretState, caret_x};
+use super::caret::{Caret, CaretKey, CaretState, caret_x, hit_test};
 use super::render::{Renderer, ShapedLine};
 use super::scroll::Scroll;
 
@@ -54,6 +54,11 @@ pub struct Document {
     decoder: CharDecoder,
     /// The fixed end of a selection, as a byte offset. The caret is the other end.
     anchor: Option<usize>,
+    clicks: Clicks,
+    /// What the mouse button now held selects and grows by.
+    unit: Unit,
+    /// The text the press selected. A drag keeps all of it selected.
+    origin: std::ops::Range<usize>,
     on_change: Box<dyn FnMut()>,
 }
 
@@ -72,6 +77,9 @@ impl Document {
             width,
             decoder: CharDecoder::default(),
             anchor: None,
+            clicks: Clicks::default(),
+            unit: Unit::Char,
+            origin: 0..0,
             on_change,
         })
     }
@@ -160,9 +168,12 @@ impl Document {
 
     /// The caret as a byte offset into the text.
     pub fn offset(&self) -> usize {
-        let Caret { row, col } = self.caret.caret;
-        let r = &self.rows[row];
-        r.starts.get(col).copied().unwrap_or(r.end) as usize
+        self.offset_of(self.caret.caret)
+    }
+
+    fn offset_of(&self, c: Caret) -> usize {
+        let r = &self.rows[c.row];
+        r.starts.get(c.col).copied().unwrap_or(r.end) as usize
     }
 
     /// The row and column that show byte offset `at`.
@@ -282,12 +293,99 @@ impl Document {
         self.reveal();
     }
 
+    /// The byte offset nearest to a point, given in view pixels from the text
+    /// area's top-left corner.
+    fn hit(&self, x: f32, y: f32) -> usize {
+        let c = hit_test(&self.rows, self.renderer.line_height(), x + self.scroll.left, y + self.scroll.top);
+        self.offset_of(c)
+    }
+
+    /// Counts a left press toward a double or triple click. `time` is in ms.
+    pub fn count_click(&mut self, time: u32, x: i32, y: i32, max_ms: u32, max_dist: i32) -> u32 {
+        self.clicks.register(time, x, y, max_ms, max_dist)
+    }
+
+    /// A left press at a point in view pixels. One click puts the caret there,
+    /// or with `shift` extends the selection to it. Two select the word, three
+    /// the paragraph.
+    pub fn mouse_down(&mut self, x: f32, y: f32, shift: bool, clicks: u32) {
+        let at = self.hit(x, y);
+        let text = self.buf.as_str();
+        self.unit = match clicks {
+            2 => Unit::Word,
+            3.. => Unit::Para,
+            _ => Unit::Char,
+        };
+        if shift && self.unit == Unit::Char {
+            let from = self.anchor.unwrap_or_else(|| self.offset());
+            self.origin = from..from;
+            self.anchor = Some(from);
+            self.caret = CaretState::at(self.locate(at));
+        } else {
+            self.origin = match self.unit {
+                Unit::Char => at..at,
+                Unit::Word => word_range(text, at),
+                Unit::Para => para_range(text, at),
+            };
+            self.anchor = Some(self.origin.start);
+            self.caret = CaretState::at(self.locate(self.origin.end));
+        }
+        self.reveal();
+    }
+
+    /// The pointer moved with the left button held: grows the selection from
+    /// the press, by whole words or paragraphs after a double or triple click.
+    pub fn mouse_drag(&mut self, x: f32, y: f32) {
+        let at = self.hit(x, y);
+        let text = self.buf.as_str();
+        let grown = match self.unit {
+            Unit::Char => at..at,
+            Unit::Word => word_range(text, at),
+            Unit::Para => para_range(text, at),
+        };
+        let (anchor, to) = if grown.start < self.origin.start {
+            (self.origin.end, grown.start)
+        } else {
+            (self.origin.start, grown.end)
+        };
+        self.anchor = Some(anchor);
+        self.caret = CaretState::at(self.locate(to));
+        self.reveal();
+    }
+
     /// Wipes the text and the shaped rows' offsets, as the note closes or locks.
     pub fn wipe(&mut self) {
         self.buf.clear();
         self.rows = vec![ShapedLine::default()];
         self.caret = CaretState::default();
         self.scroll = Scroll::default();
+    }
+}
+
+/// What a mouse press selects: a point, a word or a paragraph.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Char,
+    Word,
+    Para,
+}
+
+/// Counts left presses that land close together in time and place.
+#[derive(Default)]
+struct Clicks {
+    last: Option<(u32, i32, i32)>,
+    count: u32,
+}
+
+impl Clicks {
+    /// 1 for a lone press, then 2, then 3. A fourth starts over at 1.
+    fn register(&mut self, time: u32, x: i32, y: i32, max_ms: u32, max_dist: i32) -> u32 {
+        let near = self.last.is_some_and(|(t, lx, ly)| {
+            time.wrapping_sub(t) <= max_ms && (x - lx).abs() <= max_dist && (y - ly).abs() <= max_dist
+        });
+        self.count = if near { self.count % 3 + 1 } else { 1 };
+        self.last = Some((time, x, y));
+        self.count
     }
 }
 
@@ -330,6 +428,31 @@ fn word_edge(text: &str, at: usize, forward: bool) -> usize {
         while it.next_if(|&(_, c)| Some(class(c)) == kind).is_some() {}
         it.peek().map_or(0, |&(i, c)| i + c.len_utf8())
     }
+}
+
+/// The word, or the run of spaces or punctuation, that holds byte offset `at`.
+/// A line break is a run of its own.
+fn word_range(text: &str, at: usize) -> std::ops::Range<usize> {
+    let next = text[at..].chars().next();
+    let Some(c) = next.or_else(|| text[..at].chars().next_back()) else { return at..at };
+    let pivot = if next.is_some() { at } else { at - c.len_utf8() };
+    if c == '\r' || c == '\n' {
+        let start = if c == '\n' && text[..pivot].ends_with('\r') { pivot - 1 } else { pivot };
+        let end = if c == '\r' && text[pivot + 1..].starts_with('\n') { pivot + 2 } else { pivot + 1 };
+        return start..end;
+    }
+    let kind = class(c);
+    let same = |c: char| class(c) == kind && c != '\r' && c != '\n';
+    let start = text[..pivot].char_indices().rev().take_while(|&(_, c)| same(c)).last().map_or(pivot, |(i, _)| i);
+    let end = pivot + text[pivot..].char_indices().find(|&(_, c)| !same(c)).map_or(text.len() - pivot, |(i, _)| i);
+    start..end
+}
+
+/// The line, up to and including its break, that holds byte offset `at`.
+fn para_range(text: &str, at: usize) -> std::ops::Range<usize> {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
+    start..end
 }
 
 #[cfg(test)]
@@ -576,5 +699,60 @@ mod tests {
         d.select_all();
         type_str(&mut d, "x");
         assert_eq!(d.selection(), None);
+    }
+
+    #[test]
+    fn the_mouse_selects_by_drag_shift_click_word_and_paragraph() {
+        let mut d = doc(600.0);
+        type_str(&mut d, "one two\nthree four");
+        d.set_view_height(200.0);
+        // x of the left edge of column 5 ("two" starts at byte 4, "t" is column 4) plus a little.
+        let x4 = caret_x(&d.rows()[0], 4) + 2.0;
+        d.mouse_down(x4, 2.0, false, 1);
+        assert_eq!(d.selection(), None);
+        assert_eq!(d.offset(), 4);
+        d.mouse_drag(900.0, 2.0);
+        assert_eq!(d.selection(), Some(4..7));
+        // Dragging back past the press flips the ends.
+        d.mouse_drag(0.0, 2.0);
+        assert_eq!(d.selection(), Some(0..4));
+        // Shift+click extends from the existing anchor, and from the caret when none exists.
+        d.key(CaretKey::End, 5);
+        d.mouse_down(0.0, 2.0, true, 1);
+        assert_eq!(d.selection(), Some(0..7));
+        // A double click selects the word, and a drag then grows by words.
+        let lh = d.renderer().line_height();
+        d.mouse_down(x4, 2.0, false, 2);
+        assert_eq!(d.selection(), Some(4..7));
+        d.mouse_drag(0.0, 2.0);
+        assert_eq!(d.selection(), Some(0..7));
+        d.mouse_drag(900.0, lh + 2.0);
+        assert_eq!(d.selection(), Some(4..18));
+        // A triple click selects the line with its break, and a drag grows by lines.
+        d.mouse_down(x4, 2.0, false, 3);
+        assert_eq!(d.selection(), Some(0..8));
+        d.mouse_drag(2.0, lh + 2.0);
+        assert_eq!(d.selection(), Some(0..18));
+    }
+
+    #[test]
+    fn words_and_paragraphs_found_around_an_offset() {
+        let t = "ab  cd\r\n\r\nx.y";
+        assert_eq!(word_range(t, 1), 0..2);
+        assert_eq!(word_range(t, 2), 2..4);
+        assert_eq!(word_range(t, 4), 4..6);
+        assert_eq!(word_range(t, 6), 6..8);
+        assert_eq!(word_range(t, t.len()), 12..13);
+        assert_eq!(word_range(t, 11), 11..12);
+        assert_eq!(word_range("", 0), 0..0);
+        assert_eq!(para_range("a\nbc\nd", 3), 2..5);
+        assert_eq!(para_range("a\nbc\nd", 6), 5..6);
+        let mut c = Clicks::default();
+        assert_eq!(c.register(1000, 5, 5, 500, 2), 1);
+        assert_eq!(c.register(1200, 6, 5, 500, 2), 2);
+        assert_eq!(c.register(1300, 6, 5, 500, 2), 3);
+        assert_eq!(c.register(1400, 6, 5, 500, 2), 1);
+        assert_eq!(c.register(2500, 6, 5, 500, 2), 1);
+        assert_eq!(c.register(2600, 20, 5, 500, 2), 1);
     }
 }
