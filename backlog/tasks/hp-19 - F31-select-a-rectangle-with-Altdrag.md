@@ -1,9 +1,10 @@
 ---
 id: HP-19
 title: 'F31: select a rectangle with Alt+drag'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:09Z'
+updated_date: '2026-12-06T06:29:18Z'
 labels: []
 milestone: m-0
 dependencies:
