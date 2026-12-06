@@ -686,6 +686,41 @@ pub fn exists(dir: &Path) -> bool {
     header_path(dir).is_file()
 }
 
+fn backup_path(dir: &Path) -> PathBuf {
+    dir.join("vault.json.bak")
+}
+
+/// True when vault.json is gone but the folder still holds notes: the folder
+/// is damaged, and setup there would orphan them (SR-12).
+pub fn damaged(dir: &Path) -> bool {
+    if exists(dir) {
+        return false;
+    }
+    dir.join("index.nm").exists()
+        || fs::read_dir(dir.join("notes")).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// Puts the copy of vault.json kept after the last unlock back in place, when
+/// vault.json is missing. Returns whether the vault folder has a vault.json now.
+pub fn restore_backup(dir: &Path) -> bool {
+    if exists(dir) {
+        return true;
+    }
+    // Only a copy that parses as a header is put back.
+    let Ok(text) = fs::read_to_string(backup_path(dir)) else {
+        return false;
+    };
+    match serde_json::from_str::<Header>(&text) {
+        Ok(h) if h.format == FORMAT => write_atomic(&header_path(dir), text.as_bytes()).is_ok(),
+        _ => false,
+    }
+}
+
+fn write_backup(dir: &Path, header: &Header) {
+    let json = serde_json::to_string_pretty(header).expect("the header always serializes");
+    let _ = write_atomic(&backup_path(dir), json.as_bytes());
+}
+
 pub fn read_header(dir: &Path) -> Result<Header> {
     let text = fs::read_to_string(header_path(dir))?;
     let header: Header = serde_json::from_str(&text).map_err(|_| Error::Corrupt("vault.json".into()))?;
@@ -890,6 +925,11 @@ pub struct Vault {
 
 impl Vault {
     pub fn create(dir: &Path, recovery_entropy: &[u8; 32], kdf: KdfParams) -> Result<Vault> {
+        // A folder that already has a note list belongs to a vault whose key
+        // this call can't know. Writing a new one would orphan its notes.
+        if dir.join("index.nm").exists() {
+            return Err(Error::Corrupt("The vault folder".into()));
+        }
         fs::create_dir_all(dir.join("notes"))?;
         let key = Zeroizing::new(random::<32>());
         let salt: [u8; 16] = random();
@@ -928,6 +968,10 @@ impl Vault {
             Some(_) => return Err(Error::Tampered),
             None => true,
         };
+        // The tag held, so this header is the vault's own: keep a second copy.
+        if !legacy {
+            write_backup(dir, &header);
+        }
         Ok(Vault {
             dir: dir.to_path_buf(),
             escrow_pub: header.escrow.as_ref().and_then(|e| hex32(&e.public).ok()),
@@ -1645,6 +1689,7 @@ impl Vault {
         let mut header = self.header.clone();
         if !self.legacy {
             header.auth = Some(header_tag(&self.key, &header));
+            write_backup(&self.dir, &header);
         }
         write_header(&self.dir, &header)
     }
@@ -2587,6 +2632,55 @@ mod tests {
         let mut v = reopen(&tmp.0);
         v.load().unwrap();
         assert_eq!(find(&v, &work).parent.as_deref(), Some(deep.as_str()));
+    }
+
+    #[test]
+    fn a_folder_with_notes_and_no_vault_json_is_damaged_and_refuses_setup() {
+        let tmp = TempDir::new("damaged");
+        let entropy = [3u8; 32];
+        assert!(!damaged(&tmp.0), "a folder that isn't there is a first run");
+        Vault::create(&tmp.0, &entropy, FAST).unwrap();
+        assert!(!damaged(&tmp.0));
+        fs::remove_file(header_path(&tmp.0)).unwrap();
+        fs::remove_file(backup_path(&tmp.0)).unwrap();
+        assert!(damaged(&tmp.0));
+        let index = fs::read(tmp.0.join("index.nm")).unwrap();
+        assert!(Vault::create(&tmp.0, &entropy, FAST).is_err());
+        assert_eq!(fs::read(tmp.0.join("index.nm")).unwrap(), index, "setup left index.nm alone");
+        // A notes folder with a file in it counts too.
+        fs::remove_file(tmp.0.join("index.nm")).unwrap();
+        assert!(!damaged(&tmp.0));
+        fs::write(tmp.0.join("notes").join("x.nm"), b"x").unwrap();
+        assert!(damaged(&tmp.0));
+    }
+
+    #[test]
+    fn a_vault_opens_from_the_copy_kept_at_unlock_when_vault_json_is_gone() {
+        let tmp = TempDir::new("backup");
+        let entropy = [4u8; 32];
+        let mut v = Vault::create(&tmp.0, &entropy, FAST).unwrap();
+        v.save_note(ID_A, "kept").unwrap();
+        v.save_index(&[ID_A.to_string()], 0).unwrap();
+        // The copy is made at unlock, so a later unlock refreshes it.
+        let header = read_header(&tmp.0).unwrap();
+        drop(Vault::open_with_recovery(&tmp.0, header, &entropy).unwrap());
+        fs::remove_file(header_path(&tmp.0)).unwrap();
+        assert!(!exists(&tmp.0));
+        assert!(restore_backup(&tmp.0));
+        let header = read_header(&tmp.0).unwrap();
+        let mut v = Vault::open_with_recovery(&tmp.0, header, &entropy).unwrap();
+        let loaded = v.load().unwrap();
+        assert!(loaded.notes.iter().any(|(id, t)| id == ID_A && t.as_deref() == Some("kept")));
+    }
+
+    #[test]
+    fn a_damaged_copy_of_vault_json_is_not_put_back() {
+        let tmp = TempDir::new("badbackup");
+        Vault::create(&tmp.0, &[5u8; 32], FAST).unwrap();
+        fs::remove_file(header_path(&tmp.0)).unwrap();
+        fs::write(backup_path(&tmp.0), b"{ not json").unwrap();
+        assert!(!restore_backup(&tmp.0));
+        assert!(!exists(&tmp.0));
     }
 
     #[test]

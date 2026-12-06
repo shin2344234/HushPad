@@ -296,3 +296,6 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 
 ## HP-91 (2026-12-06)
 - Nothing needed cleaning. Only unit tests and a release build ran, with temp vaults the tests remove. No app was started, and no port, emulator or archive was used.
+
+## HP-92 (2026-12-06)
+- Nothing needed cleaning. Only unit tests and a release build ran, with temp vaults the tests remove. No app was started, and no port, emulator or archive was used.
