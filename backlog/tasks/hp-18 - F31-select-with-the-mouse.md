@@ -1,9 +1,10 @@
 ---
 id: HP-18
 title: 'F31: select with the mouse'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:08Z'
+updated_date: '2026-12-06T06:19:29Z'
 labels: []
 milestone: m-0
 dependencies:
