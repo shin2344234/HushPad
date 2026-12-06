@@ -16,22 +16,27 @@ use windows::Win32::UI::Controls::{
     TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_BEGINDRAGW, TVN_ENDLABELEDITW, TVN_GETINFOTIPW, NMTREEVIEWW, TVGN_DROPHILITE, TVS_EDITLABELS, TVS_HASBUTTONS, TVS_HASLINES,
     TVS_INFOTIP, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, ReleaseCapture, SetCapture, VK_ESCAPE, VK_F2, VK_LBUTTON, VK_RETURN, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, ReleaseCapture, SetCapture, VK_ESCAPE, VK_DOWN, VK_F2, VK_LBUTTON, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetCursorPos, MoveWindow, PostMessageW, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETFONT,
+    CreateWindowExW, ES_AUTOHSCROLL, GetCursorPos, GetWindowTextW, SetWindowTextW, MoveWindow, PostMessageW, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETFONT,
     WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
-use windows::core::{PWSTR, w};
+use windows::core::{PCWSTR, PWSTR, w};
 use zeroize::Zeroize;
 
 use super::*;
 
 /// Panel width at 96 DPI.
 const PANEL_W: i32 = 280;
+const NO_MATCH_TEXT: &str = "Nothing in the library matches.";
+/// Search box height at 96 DPI.
+const SEARCH_H: i32 = 26;
 const EMPTY_TEXT: &str = "The library is empty. To put a note here, right-click its tab and choose Move to library.";
 
 struct State {
+    /// The search box above the tree.
+    search: HWND,
     tree: HWND,
     empty: HWND,
     open: bool,
@@ -65,6 +70,7 @@ enum Sel {
 pub(super) const WM_PANEL_RENAME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 15;
 
 /// Posted to the tree by a drag start, so the tree takes the mouse once it has finished with it.
+const EM_SETCUEBANNER: u32 = 0x1501;
 const WM_DRAG_CAPTURE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 16;
 
 thread_local! {
@@ -84,6 +90,24 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
                 TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_INFOTIP | TVS_EDITLABELS,
             );
+        let search = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("EDIT"),
+            None,
+            WS_CHILD | WS_BORDER | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            0,
+            0,
+            0,
+            0,
+            Some(parent),
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .unwrap_or_default();
+        let hint: Vec<u16> = "Search the library".encode_utf16().chain(Some(0)).collect();
+        SendMessageW(search, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.as_ptr() as isize)));
+        let _ = SetWindowSubclass(search, Some(search_proc), 2, 0);
         let tree = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             WC_TREEVIEWW,
@@ -119,6 +143,7 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
         let _ = SetWindowSubclass(tree, Some(tree_proc), 1, 0);
         STATE.with(|s| {
             *s.borrow_mut() = Some(State {
+                search,
                 tree,
                 empty,
                 open: false,
@@ -138,6 +163,27 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
 /// The panel's controls, to give the UI font.
 pub(super) fn controls() -> [HWND; 2] {
     with_state(|st| [st.tree, st.empty]).unwrap_or_default()
+}
+
+/// The search box, which takes the field font and colors like the find bar.
+pub(super) fn search_edit() -> HWND {
+    with_state(|st| st.search).unwrap_or_default()
+}
+
+/// The text in the search box.
+fn query() -> String {
+    let edit = search_edit();
+    let mut buf = [0u16; 256];
+    let n = unsafe { GetWindowTextW(edit, &mut buf) }.max(0) as usize;
+    let text = String::from_utf16_lossy(&buf[..n]);
+    buf.zeroize();
+    text
+}
+
+/// The search text changed: shows the rows that match it.
+pub(super) fn on_search_changed() {
+    refresh();
+    layout(main_hwnd());
 }
 
 /// Whether the panel shows right now. A locked or still-locking window shows none.
@@ -188,6 +234,7 @@ pub(super) fn close() {
 fn clear() {
     with_state(|st| {
         unsafe {
+            let _ = SetWindowTextW(st.search, w!(""));
             SendMessageW(st.tree, TVM_DELETEITEM, None, Some(LPARAM(TVI_ROOT.0)));
         }
         st.dates.clear();
@@ -209,13 +256,37 @@ fn refresh_select(keep: Option<Sel>) {
     if !with_state(|st| st.open).unwrap_or(false) {
         return;
     }
-    let Some((shelves, library)) =
-        with_app(|app| app.vault.as_ref().map(|v| (v.shelves().to_vec(), v.library().to_vec()))).flatten()
-    else {
+    let query = query();
+    let searching = !query.trim().is_empty();
+    let Some((shelves, library)) = with_app(|app| {
+        let v = app.vault.as_ref()?;
+        let (mut shelves, mut library) = (v.shelves().to_vec(), v.library().to_vec());
+        if searching {
+            let needle: Vec<u16> = query.trim().encode_utf16().collect();
+            let (keep_shelves, keep_notes) = crate::search::library_filter(&shelves, &library, &query, |id| {
+                // A note with its own password reads as None, so it matches by name only.
+                let Ok(Some(mut text)) = v.read_library_note(id) else {
+                    return false;
+                };
+                let mut wide: Vec<u16> = text.encode_utf16().collect();
+                let found = !crate::search::find_all(&wide, &needle, 1).is_empty();
+                text.zeroize();
+                wide.zeroize();
+                found
+            });
+            shelves.retain(|s| keep_shelves.contains(&s.id));
+            library.retain(|e| keep_notes.contains(&e.id));
+        }
+        Some((shelves, library))
+    })
+    .flatten() else {
         return;
     };
     with_state(|st| {
         unsafe {
+            let message = if searching { NO_MATCH_TEXT } else { EMPTY_TEXT };
+            let wide: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+            let _ = SetWindowTextW(st.empty, PCWSTR(wide.as_ptr()));
             SendMessageW(st.tree, TVM_DELETEITEM, None, Some(LPARAM(TVI_ROOT.0)));
             let (bg, fg) = (crate::theme::field_bg().0 as isize, crate::theme::text().0 as isize);
             SendMessageW(st.tree, TVM_SETBKCOLOR, None, Some(LPARAM(bg)));
@@ -334,8 +405,12 @@ pub(super) fn place(hwnd: HWND, top: i32, bottom: i32) {
     with_state(|st| {
         let has_rows = !st.dates.is_empty();
         unsafe {
-            let _ = MoveWindow(st.tree, left, top, w, h, true);
-            let _ = MoveWindow(st.empty, left + scale(8, dpi), top + scale(8, dpi), w - scale(16, dpi), h.min(scale(120, dpi)), true);
+            let bar = scale(SEARCH_H, dpi).min(h);
+            let (rows_top, rows_h) = (top + bar, h - bar);
+            let _ = MoveWindow(st.search, left, top, w, bar, true);
+            let _ = ShowWindow(st.search, if open { SW_SHOW } else { SW_HIDE });
+            let _ = MoveWindow(st.tree, left, rows_top, w, rows_h, true);
+            let _ = MoveWindow(st.empty, left + scale(8, dpi), rows_top + scale(8, dpi), w - scale(16, dpi), rows_h.min(scale(120, dpi)), true);
             let _ = ShowWindow(st.tree, if open && has_rows { SW_SHOW } else { SW_HIDE });
             let _ = ShowWindow(st.empty, if open && !has_rows { SW_SHOW } else { SW_HIDE });
         }
@@ -937,6 +1012,40 @@ unsafe extern "system" fn tree_proc(
             return LRESULT(0);
         }
         if down(VK_CONTROL) && on_editor_key(vk, true, down(VK_SHIFT)) {
+            return LRESULT(0);
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// Esc clears the search, or closes the panel when it is already empty. Down and Enter
+/// go to the rows.
+unsafe extern "system" fn search_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if msg == WM_KEYDOWN {
+        let vk = VIRTUAL_KEY(wparam.0 as u16);
+        if vk == VK_ESCAPE {
+            if query().is_empty() {
+                toggle();
+            } else {
+                unsafe {
+                    let _ = SetWindowTextW(hwnd, w!(""));
+                }
+            }
+            return LRESULT(0);
+        }
+        if vk == VK_DOWN || vk == VK_RETURN {
+            if let Some(tree) = with_state(|st| st.tree) {
+                unsafe {
+                    let _ = SetFocus(Some(tree));
+                }
+            }
             return LRESULT(0);
         }
     }

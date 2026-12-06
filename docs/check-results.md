@@ -567,3 +567,12 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 10:57:25 | PASS | open.password-asked | the password note opens locked and asks for its password
 - 2026-12-06 10:57:29 | PASS | open.password-opens | its own password opens it
 - 2026-12-06 10:57:31 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')
+
+## Run 2026-12-06 11:07, d45d121
+- 2026-12-06 11:07:45 | PASS | search.setup | three notes are put away and the search box shows (rows Work,-Small,Big,Sealed)
+- 2026-12-06 11:07:46 | PASS | search.text | text in a note on a shelf matches and keeps the shelf (rows Work,-Small)
+- 2026-12-06 11:07:47 | PASS | search.text-case | text matches in any case (rows Big)
+- 2026-12-06 11:07:47 | PASS | search.name | a note name matches (rows Sealed)
+- 2026-12-06 11:07:48 | PASS | search.shelf | a shelf name matches and keeps what is on it (rows Work,-Small)
+- 2026-12-06 11:07:49 | PASS | search.password-text | a note with its own password does not match by its text (rows , message 'Nothing in the library matches.')
+- 2026-12-06 11:07:49 | PASS | search.clear | clearing the box shows every row again (rows Work,-Small,Big,Sealed)

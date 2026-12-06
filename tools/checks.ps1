@@ -1469,6 +1469,38 @@ $checks["move"] = {
     Expect "move.files" (@(Get-ChildItem $notes -File).Count -eq $files) ("no note file moved or lost (files {0})" -f @(Get-ChildItem $notes -File).Count)
 }
 
+function Panel-Search { @([Hp]::Children($script:hwnd, "Edit", $true)) | Select-Object -First 1 }
+function Search-For([string]$text) { [Hp]::SetText((Panel-Search), $text); Start-Sleep -Milliseconds 700 }
+
+$checks["search"] = {
+    Start-App
+    [Hp]::SetClientSize($script:hwnd, (Scale 900), (Scale 500))
+    Start-Sleep -Milliseconds 500
+    Focus-App
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 700
+    Panel-NewShelf
+    $null = Panel-Name "Work"
+    # The sample's tabs: the long sample page, the note with the password "sample" (Groceries), and a plain two-line note.
+    $ok = (Put-Away 2 "Sealed" 0) -and (Put-Away 1 "Big" 0) -and (Put-Away 0 "Small" 1)
+    $rows = { Rows-Text @(Panel-Rows) }
+    Expect "search.setup" ($ok -and (& $rows) -eq "Work,-Small,Big,Sealed" -and (Panel-Search)) ("three notes are put away and the search box shows (rows {0})" -f (& $rows))
+    if (-not $ok) { return }
+
+    Search-For "Plain first"
+    Expect "search.text" ((& $rows) -eq "Work,-Small") ("text in a note on a shelf matches and keeps the shelf (rows {0})" -f (& $rows))
+    Search-For "INLINE CODE"
+    Expect "search.text-case" ((& $rows) -eq "Big") ("text matches in any case (rows {0})" -f (& $rows))
+    Search-For "sealed"
+    Expect "search.name" ((& $rows) -eq "Sealed") ("a note name matches (rows {0})" -f (& $rows))
+    Search-For "wor"
+    Expect "search.shelf" ((& $rows) -eq "Work,-Small") ("a shelf name matches and keeps what is on it (rows {0})" -f (& $rows))
+    Search-For "groceries"
+    Expect "search.password-text" (@(Panel-Rows).Count -eq 0 -and (Panel-Message) -match "Nothing in the library matches") ("a note with its own password does not match by its text (rows {0}, message '{1}')" -f (& $rows), (Panel-Message))
+    Search-For ""
+    Expect "search.clear" ((& $rows) -eq "Work,-Small,Big,Sealed") ("clearing the box shows every row again (rows {0})" -f (& $rows))
+}
+
 # ---- Run ----
 
 if ($NoRun) { return }

@@ -533,7 +533,7 @@ fn apply_theme(hwnd: HWND) {
     library_panel::apply_theme();
     // The find bar and the lock-screen fields are child controls.
     let (find, recovery, pw, pw2) = H.with(|h| (h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()));
-    for edit in [find, recovery, pw, pw2] {
+    for edit in [find, recovery, pw, pw2, library_panel::search_edit()] {
         if !edit.0.is_null() {
             unsafe {
                 let _ = InvalidateRect(Some(edit), None, true);
@@ -655,7 +655,7 @@ fn update_fonts(hwnd: HWND) {
                 let _ = DeleteObject(old.into());
             }
         }
-        for edit in [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()] {
+        for edit in [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get(), library_panel::search_edit()] {
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(field.0 as usize)), Some(LPARAM(1)));
         }
         library_panel::set_font(ui);
@@ -1972,6 +1972,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 } else {
                     find_step(FindMode::FromSelectionStart);
                 }
+            } else if source == library_panel::search_edit() {
+                library_panel::on_search_changed();
             } else if ![H.with(|h| h.recovery_edit.get()), H.with(|h| h.pw_edit.get()), H.with(|h| h.pw_confirm.get())]
                 .contains(&source)
             {
@@ -2077,7 +2079,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
         }
         WM_CTLCOLOREDIT
-            if H.with(|h| [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()])
+            if H.with(|h| [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get(), library_panel::search_edit()])
                 .contains(&HWND(lparam.0 as _)) =>
         {
             let hdc = HDC(wparam.0 as _);

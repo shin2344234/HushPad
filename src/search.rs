@@ -3,9 +3,12 @@
 //! Text here is RichEdit's: UTF-16 with `\r` between paragraphs. Folding
 //! case one code unit at a time keeps every offset valid in the original.
 
+use std::collections::HashSet;
+
 use zeroize::Zeroize;
 
 use crate::secret;
+use crate::vault::{LibraryEntry, Shelf};
 
 const CR: u16 = b'\r' as u16;
 
@@ -42,6 +45,53 @@ pub fn find_all(text: &[u16], needle: &[u16], limit: usize) -> Vec<(u32, u32)> {
         }
     }
     out
+}
+
+/// The shelves and notes the library panel keeps for `query`, as id sets. A note
+/// stays when its name or its text has the query, or a shelf above it has the
+/// query in its name. A shelf stays when its name has the query, when it sits in
+/// such a shelf, or when it holds a kept note. `text_has` is asked only for a
+/// note whose name and shelves did not match, so a note with its own password,
+/// which it answers false for, matches by name alone.
+pub fn library_filter(
+    shelves: &[Shelf],
+    entries: &[LibraryEntry],
+    query: &str,
+    mut text_has: impl FnMut(&str) -> bool,
+) -> (HashSet<String>, HashSet<String>) {
+    let q = query.trim().to_lowercase();
+    let has = |name: &str| name.to_lowercase().contains(&q);
+    // A shelf and every shelf above it, nearest first. A damaged index that loops stops at 64.
+    let chain = |start: Option<&str>| {
+        let mut out: Vec<&Shelf> = Vec::new();
+        let mut at = start;
+        while let Some(shelf) = at.and_then(|id| shelves.iter().find(|s| s.id == id)) {
+            if out.len() >= 64 {
+                break;
+            }
+            out.push(shelf);
+            at = shelf.parent.as_deref();
+        }
+        out
+    };
+    let mut keep_shelves = HashSet::new();
+    let mut keep_notes = HashSet::new();
+    for shelf in shelves {
+        let above = chain(Some(&shelf.id));
+        if above.iter().any(|s| has(&s.name)) {
+            keep_shelves.insert(shelf.id.clone());
+        }
+    }
+    for note in entries {
+        let above = chain(note.shelf.as_deref());
+        if has(&note.name) || above.iter().any(|s| has(&s.name)) || text_has(&note.id) {
+            keep_notes.insert(note.id.clone());
+            for s in above {
+                keep_shelves.insert(s.id.clone());
+            }
+        }
+    }
+    (keep_shelves, keep_notes)
 }
 
 /// The paragraph around a match, cut to about `max` units, split into the
@@ -144,5 +194,45 @@ mod tests {
         assert!(s.after.ends_with('\u{2026}'));
         assert_eq!(s.hit, "needle");
         assert!(s.before.chars().count() + s.after.chars().count() <= 40);
+    }
+
+    #[test]
+    fn library_filter_matches_names_shelves_and_text() {
+        let shelf = |id: &str, name: &str, parent: Option<&str>| Shelf {
+            id: id.into(),
+            name: name.into(),
+            parent: parent.map(String::from),
+        };
+        let note = |id: &str, name: &str, shelf: Option<&str>| LibraryEntry {
+            id: id.into(),
+            name: name.into(),
+            shelf: shelf.map(String::from),
+            date: 0,
+        };
+        let shelves = [shelf("a", "Work", None), shelf("b", "Deep", Some("a")), shelf("c", "Home", None)];
+        let notes = [note("1", "Plans", Some("b")), note("2", "Budget", Some("c")), note("3", "Sealed", None)];
+        let ids = |s: HashSet<String>| {
+            let mut v: Vec<String> = s.into_iter().collect();
+            v.sort();
+            v.join(",")
+        };
+        // A name match keeps the note and the shelves above it.
+        let (s, n) = library_filter(&shelves, &notes, "plan", |_| false);
+        assert_eq!((ids(s), ids(n)), ("a,b".to_string(), "1".to_string()));
+        // A shelf name keeps what is under it.
+        let (s, n) = library_filter(&shelves, &notes, "WORK", |_| false);
+        assert_eq!((ids(s), ids(n)), ("a,b".to_string(), "1".to_string()));
+        // Text matches only where the closure says so, and a closure answer of false (a locked note) means name only.
+        let (s, n) = library_filter(&shelves, &notes, "milk", |id| id == "2");
+        assert_eq!((ids(s), ids(n)), ("c".to_string(), "2".to_string()));
+        let (s, n) = library_filter(&shelves, &notes, "milk", |_| false);
+        assert!(s.is_empty() && n.is_empty());
+        // The text is not read for a note whose name matched.
+        let mut asked = Vec::new();
+        library_filter(&shelves, &notes, "budget", |id| {
+            asked.push(id.to_string());
+            false
+        });
+        assert_eq!(asked, vec!["1".to_string(), "3".to_string()]);
     }
 }
