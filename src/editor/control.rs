@@ -10,7 +10,7 @@
 
 use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT, ScreenToClient};
 use windows::Win32::UI::Controls::{SetScrollInfo, ShowScrollBar};
 #[cfg(not(test))]
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -27,8 +27,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_COPY, WM_CUT, WM_PASTE, WM_TIMER, KillTimer, SetTimer,
     RegisterClassExW, SPI_GETWHEELSCROLLLINES, SendMessageW, SystemParametersInfoW, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND, WM_IME_CHAR, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CHILD,
-    WS_VISIBLE,
+    WS_VISIBLE, WM_ERASEBKGND, WM_KILLFOCUS, WM_PAINT, WM_SETFOCUS,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetCaretBlinkTime;
 use windows::core::{PCWSTR, w};
 use zeroize::Zeroizing;
 
@@ -42,7 +43,7 @@ const CLASS: PCWSTR = w!("HushpadEditor");
 /// HIWORD of WM_COMMAND's wParam when an edit control's text changes.
 const EN_CHANGE: usize = 0x0300;
 /// Space kept clear on each side of the text, in pixels at 96 dpi.
-const PAD: i32 = 8;
+pub(super) const PAD: i32 = 8;
 /// IME flags for WM_IME_SETCONTEXT: the composition window and the candidate windows.
 const ISC_SHOWUICOMPOSITIONWINDOW: isize = 0x8000_0000_u32 as i32 as isize;
 const ISC_SHOWUIALLCANDIDATEWINDOW: isize = 0x0000_000F;
@@ -163,6 +164,9 @@ fn has_bar(hwnd: HWND) -> bool {
 /// size, so this runs after every edit, caret move, size change and scroll.
 fn sync_bar(hwnd: HWND) {
     let Some(d) = doc(hwnd) else { return };
+    // Every edit, caret move and scroll comes through here, so the view repaints and the caret shows.
+    d.caret_on = true;
+    repaint(hwnd);
     let want = !d.wraps();
     unsafe {
         if want != has_bar(hwnd) {
@@ -180,6 +184,13 @@ fn sync_bar(hwnd: HWND) {
             };
             SetScrollInfo(hwnd, SB_HORZ, &info, true);
         }
+    }
+}
+
+/// Asks for a paint of the whole window.
+fn repaint(hwnd: HWND) {
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
     }
 }
 
@@ -525,6 +536,8 @@ fn down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
 
 /// The timer that empties the clipboard after a copy.
 const TIMER_CLEAR: usize = 1;
+/// The timer that blinks the caret while the window has the focus.
+const TIMER_BLINK: usize = 2;
 
 #[cfg(not(test))]
 fn clip_put(owner: HWND, text: &str) -> Option<u32> {
@@ -751,6 +764,48 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             sync_bar(hwnd);
             return LRESULT(0);
         }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            unsafe {
+                BeginPaint(hwnd, &mut ps);
+                if let Some(d) = doc(hwnd) {
+                    let _ = super::paint::paint(hwnd, d, d.focused && d.caret_on);
+                }
+                let _ = EndPaint(hwnd, &ps);
+            }
+            return LRESULT(0);
+        }
+        WM_SETFOCUS => {
+            if let Some(d) = doc(hwnd) {
+                d.focused = true;
+                d.caret_on = true;
+                // 0 or u32::MAX means the user turned blinking off: the caret stays on.
+                let ms = unsafe { GetCaretBlinkTime() };
+                if ms != 0 && ms != u32::MAX {
+                    unsafe { SetTimer(Some(hwnd), TIMER_BLINK, ms, None) };
+                }
+            }
+            repaint(hwnd);
+            return LRESULT(0);
+        }
+        WM_KILLFOCUS => {
+            if let Some(d) = doc(hwnd) {
+                d.focused = false;
+            }
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_BLINK);
+            }
+            repaint(hwnd);
+            return LRESULT(0);
+        }
+        WM_TIMER if wparam.0 == TIMER_BLINK => {
+            if let Some(d) = doc(hwnd) {
+                d.caret_on = !d.caret_on;
+            }
+            repaint(hwnd);
+            return LRESULT(0);
+        }
         WM_TIMER if wparam.0 == TIMER_CLEAR => {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_CLEAR) };
             if let Some(d) = doc(hwnd) {
@@ -856,6 +911,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             return unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(ime_flags(lparam.0))) };
         }
         WM_NCDESTROY => {
+            super::paint::forget(hwnd);
             // Revoking fails for a window that never registered, which then holds no OLE count.
             unsafe {
                 if windows::Win32::System::Ole::RevokeDragDrop(hwnd).is_ok() {
@@ -1268,6 +1324,41 @@ mod tests {
             return LRESULT(0);
         }
         unsafe { DefWindowProcW(h, m, w, l) }
+    }
+
+    #[test]
+    fn a_child_window_paints_through_its_own_direct2d_target() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let module = GetModuleHandleW(None).unwrap();
+            let parent = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                PCWSTR::null(),
+                WS_POPUP,
+                0,
+                0,
+                300,
+                300,
+                None,
+                None,
+                Some(module.into()),
+                None,
+            )
+            .unwrap();
+            let hwnd = create(Some(parent), 8).unwrap();
+            let _ = windows::Win32::UI::WindowsAndMessaging::MoveWindow(hwnd, 0, 0, 300, 200, false);
+            type_str(hwnd, "# Title
+some text");
+            let d = doc(hwnd).unwrap();
+            assert!(super::super::paint::paint(hwnd, d, true).is_ok());
+            // A second paint reuses the target, and a resize keeps it working.
+            let _ = windows::Win32::UI::WindowsAndMessaging::MoveWindow(hwnd, 0, 0, 200, 100, false);
+            assert!(super::super::paint::paint(hwnd, doc(hwnd).unwrap(), false).is_ok());
+            assert_eq!(send(hwnd, WM_PAINT, 0, 0), 0);
+            assert_eq!(send(hwnd, WM_ERASEBKGND, 0, 0), 1);
+            let _ = DestroyWindow(parent);
+        }
     }
 
     #[test]

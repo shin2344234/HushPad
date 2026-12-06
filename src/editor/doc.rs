@@ -11,7 +11,7 @@ use windows::core::Result;
 use zeroize::Zeroizing;
 
 use super::buffer::Buffer;
-use super::caret::{Caret, CaretKey, CaretState, caret_x, hit_test};
+use super::caret::{Caret, CaretKey, CaretState, caret_pos, caret_x, hit_test};
 use super::image::{self, Pictures, Shown};
 use super::inline;
 use super::render::{HIDE, MARKER, Renderer, ShapedLine};
@@ -86,6 +86,9 @@ pub struct Document {
     rect: Option<[(f32, f32); 2]>,
     /// The clipboard's sequence number after this note's last copy, or 0.
     pub clip_seq: u32,
+    /// True while the window has the focus and the blink is in its on half, so the caret draws.
+    pub focused: bool,
+    pub caret_on: bool,
     /// A press inside the selection: the selected range, and whether the pointer has moved since.
     drag: Option<(std::ops::Range<usize>, bool)>,
     /// This note's undo and redo steps.
@@ -121,6 +124,8 @@ impl Document {
             origin: 0..0,
             rect: None,
             clip_seq: 0,
+            focused: false,
+            caret_on: true,
             drag: None,
             history: History::default(),
             on_change,
@@ -180,6 +185,40 @@ impl Document {
         self.pictures.clear();
         let at = self.offset();
         self.reshape(at)
+    }
+
+    /// The caret's top-left corner in pixels of text, from the text's top-left corner.
+    pub fn caret_point(&self) -> (f32, f32) {
+        caret_pos(&self.rows, self.caret.caret, self.renderer.line_height())
+    }
+
+    /// The selection as rectangles (left, top, right, bottom) in pixels of text, one per row it touches.
+    /// A selection that runs past a row's end covers a space's width beyond it, so a line break shows.
+    pub fn selection_rects(&self) -> Vec<(f32, f32, f32, f32)> {
+        let lh = self.renderer.line_height();
+        let mut out = Vec::new();
+        for range in self.selected_ranges() {
+            for (i, row) in self.rows.iter().enumerate() {
+                let (first, end) = (row.first() as usize, row.end as usize);
+                // A row that ends a line owns the line break after it.
+                let broken = !row.wrapped && i + 1 < self.rows.len();
+                let owned = end + usize::from(broken);
+                if range.start >= owned.max(first + 1) || range.end <= first {
+                    continue;
+                }
+                let col = |at: usize| row.starts.partition_point(|s| (*s as usize) < at);
+                let from = if range.start <= first { 0.0 } else { caret_x(row, col(range.start)) };
+                let to = if range.end >= owned {
+                    row.width() + if broken { self.renderer.em() * 0.3 } else { 0.0 }
+                } else {
+                    caret_x(row, col(range.end))
+                };
+                if to > from {
+                    out.push((from, i as f32 * lh, to, (i + 1) as f32 * lh));
+                }
+            }
+        }
+        out
     }
 
     /// Pixels of text above the top of the view.

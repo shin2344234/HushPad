@@ -148,3 +148,7 @@ Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in t
 
 ## HP-22 (2026-12-06)
 Nothing needed cleaning. The task added code and tests only, started no process and left no files outside the repo.
+
+## HP-74 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran. The paint tests draw into bitmaps and a hidden popup window, which the test destroys. No processes were started and no files were moved.

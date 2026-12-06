@@ -4,6 +4,7 @@ title: 'F31: replace RichEdit and stop loading Msftedit.dll'
 status: To Do
 assignee: []
 created_date: '2026-12-06T05:26:12Z'
+updated_date: '2026-12-06T15:14:14Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -24,6 +25,7 @@ dependencies:
   - HP-29
   - HP-30
   - HP-31
+  - HP-74
 type: feature
 ordinal: 32000
 ---
@@ -49,3 +51,9 @@ Files: src/editor.rs, src/window.rs, src/main.rs.
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Split (step 3): the new control has no WM_PAINT, so painting is HP-74 and goes first. After HP-74 this task swaps Editor over to the control and wires HP-67, HP-70, HP-72 and HP-73 leftovers as far as needed.
+<!-- SECTION:NOTES:END -->

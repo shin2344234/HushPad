@@ -33,6 +33,7 @@ pub(crate) mod control;
 mod doc;
 mod image;
 mod inline;
+mod paint;
 mod render;
 mod scroll;
 mod table;
