@@ -365,6 +365,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     sync_bar(hwnd);
                     return LRESULT(0);
                 }
+                if (ctrl && !shift && letter(b'Z')) || (ctrl && (letter(b'Y') || (shift && letter(b'Z')))) {
+                    let _ = if letter(b'Z') && !shift { d.undo() } else { d.redo() };
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
                 if ctrl && vk == u16::from(b'A') {
                     d.select_all();
                     sync_bar(hwnd);
@@ -832,6 +837,34 @@ mod tests {
         HELD.with(|h| h.borrow_mut().extend_from_slice(holds));
         send(hwnd, WM_KEYDOWN, usize::from(vk), 0);
         HELD.with(|h| h.borrow_mut().clear());
+    }
+
+    #[test]
+    fn ctrl_z_and_ctrl_y_undo_and_redo_typing_and_a_drag_move() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
+        type_str(hwnd, "abcdef xyz");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "abcdef ");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Y'));
+        assert_eq!(text(hwnd), "abcdef xyz");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        chord(hwnd, &[VK_CONTROL.0, VK_SHIFT.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "abcdef xyz");
+        let pt = |x: i32, y: i32| (x & 0xFFFF) as isize | ((y as isize) << 16);
+        let cx = |col: usize| crate::editor::caret::caret_x(&doc(hwnd).unwrap().rows()[0], col) as i32 + 1;
+        let drag = |from: usize, to: usize| {
+            send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + cx(from), 4));
+            send(hwnd, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + cx(to), 4));
+            send(hwnd, WM_LBUTTONUP, 0, pt(PAD + cx(to), 4));
+        };
+        drag(0, 3);
+        drag(1, 10);
+        assert_eq!(text(hwnd), "def xyzabc");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "abcdef xyz");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Y'));
+        assert_eq!(text(hwnd), "def xyzabc");
     }
 
     #[test]

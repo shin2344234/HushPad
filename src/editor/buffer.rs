@@ -120,13 +120,13 @@ fn retire(mut bytes: Vec<u8>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::RefCell;
 
     thread_local! {
         /// One entry per released allocation: whether it was all zero.
-        pub(super) static RETIRED: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+        pub(crate) static RETIRED: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
     }
 
     fn retired() -> Vec<bool> {

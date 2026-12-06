@@ -14,6 +14,7 @@ use super::buffer::Buffer;
 use super::caret::{Caret, CaretKey, CaretState, caret_x, hit_test};
 use super::render::{Renderer, ShapedLine};
 use super::scroll::Scroll;
+use super::undo::{Edit, History, Kind};
 
 /// Joins the UTF-16 units of WM_CHAR into characters. A character outside the
 /// basic plane, such as an emoji from the Win+. panel, arrives as two units.
@@ -66,6 +67,8 @@ pub struct Document {
     pub clip_seq: u32,
     /// A press inside the selection: the selected range, and whether the pointer has moved since.
     drag: Option<(std::ops::Range<usize>, bool)>,
+    /// This note's undo and redo steps.
+    history: History,
     on_change: Box<dyn FnMut()>,
 }
 
@@ -90,6 +93,7 @@ impl Document {
             rect: None,
             clip_seq: 0,
             drag: None,
+            history: History::default(),
             on_change,
         })
     }
@@ -241,6 +245,7 @@ impl Document {
     pub fn insert(&mut self, text: &str) -> Result<()> {
         let at = self.offset();
         self.buf.insert(at, text);
+        self.history.record(Kind::Type, vec![Edit::insert(at, text)], at, at + text.len());
         self.changed(at + text.len())
     }
 
@@ -251,7 +256,9 @@ impl Document {
         if n == 0 {
             return Ok(());
         }
+        let gone = Edit::remove(at - n, &self.buf.as_str()[at - n..at]);
         self.buf.delete(at - n..at);
+        self.history.record(Kind::Back, vec![gone], at, at - n);
         self.changed(at - n)
     }
 
@@ -262,7 +269,9 @@ impl Document {
         if n == 0 {
             return Ok(());
         }
+        let gone = Edit::remove(at, &self.buf.as_str()[at..at + n]);
         self.buf.delete(at..at + n);
+        self.history.record(Kind::Forward, vec![gone], at, at);
         self.changed(at)
     }
 
@@ -335,9 +344,13 @@ impl Document {
     pub fn cut_selection(&mut self) -> Result<bool> {
         let ranges = self.selected_ranges();
         let Some(first) = ranges.first().map(|r| r.start) else { return Ok(false) };
+        let before = self.offset();
+        let mut edits = Vec::new();
         for r in ranges.into_iter().rev() {
+            edits.push(Edit::remove(r.start, &self.buf.as_str()[r.clone()]));
             self.buf.delete(r);
         }
+        self.history.record(Kind::Other, edits, before, first);
         self.changed(first)?;
         Ok(true)
     }
@@ -347,14 +360,19 @@ impl Document {
         if text.is_empty() {
             return Ok(());
         }
-        let mut at = self.offset();
+        let before = self.offset();
+        let mut at = before;
+        let mut edits = Vec::new();
         if self.rect.is_none()
             && let Some(r) = self.selection()
         {
             at = r.start;
+            edits.push(Edit::remove(at, &self.buf.as_str()[r.clone()]));
             self.buf.delete(r);
         }
         self.buf.insert(at, text);
+        edits.push(Edit::insert(at, text));
+        self.history.record(Kind::Other, edits, before, at + text.len());
         self.changed(at + text.len())
     }
 
@@ -502,25 +520,64 @@ impl Document {
         }
         let text = Zeroizing::new(self.buf.as_str()[r.clone()].to_owned());
         let n = text.len();
+        let before = self.offset();
+        let mut edits = Vec::new();
         let start = if copy {
             self.buf.insert(at, &text);
+            edits.push(Edit::insert(at, &text));
             at
         } else if at > r.end {
             self.buf.insert(at, &text);
-            self.buf.delete(r);
+            edits.push(Edit::insert(at, &text));
+            self.buf.delete(r.clone());
+            edits.push(Edit::remove(r.start, &text));
             at - n
         } else {
-            self.buf.delete(r);
+            self.buf.delete(r.clone());
+            edits.push(Edit::remove(r.start, &text));
             self.buf.insert(at, &text);
+            edits.push(Edit::insert(at, &text));
             at
         };
+        self.history.record(Kind::Other, edits, before, start + n);
         self.changed(start + n)?;
         self.anchor = Some(start);
         Ok(())
     }
 
-    /// Wipes the text and the shaped rows' offsets, as the note closes or locks.
+    /// Ctrl+Z: undoes the newest step and puts the caret where it began.
+    /// Returns whether there was a step.
+    pub fn undo(&mut self) -> Result<bool> {
+        let Some(step) = self.history.take_undo() else { return Ok(false) };
+        for e in step.edits.iter().rev() {
+            self.splice(e.at, e.new.len(), e.old.as_str());
+        }
+        let caret = step.before.min(self.buf.len());
+        self.history.done_undo(step);
+        self.changed(caret)?;
+        Ok(true)
+    }
+
+    /// Ctrl+Y: redoes the step Ctrl+Z took back. Returns whether there was one.
+    pub fn redo(&mut self) -> Result<bool> {
+        let Some(step) = self.history.take_redo() else { return Ok(false) };
+        for e in &step.edits {
+            self.splice(e.at, e.old.len(), e.new.as_str());
+        }
+        let caret = step.after.min(self.buf.len());
+        self.history.done_redo(step);
+        self.changed(caret)?;
+        Ok(true)
+    }
+
+    fn splice(&mut self, at: usize, remove: usize, text: &str) {
+        self.buf.delete(at..at + remove);
+        self.buf.insert(at, text);
+    }
+
+    /// Wipes the text, the undo steps and the shaped rows' offsets, as the note closes or locks.
     pub fn wipe(&mut self) {
+        self.history.clear();
         self.buf.clear();
         self.rows = vec![ShapedLine::default()];
         self.caret = CaretState::default();
@@ -927,6 +984,70 @@ mod tests {
         d.mouse_drag(x4, lh + 2.0);
         d.key(CaretKey::End, 5);
         assert!(d.rect_selection().is_empty());
+    }
+
+    #[test]
+    fn ctrl_z_undoes_a_word_at_a_time_and_ctrl_y_redoes_it() {
+        let mut d = doc(300.0);
+        type_str(&mut d, "one two three");
+        assert!(d.undo().unwrap());
+        assert_eq!(d.text(), "one two ");
+        assert!(d.undo().unwrap());
+        assert_eq!(d.text(), "one ");
+        assert_eq!(d.offset(), 4);
+        assert!(d.redo().unwrap());
+        assert_eq!(d.text(), "one two ");
+        assert!(d.redo().unwrap());
+        assert_eq!(d.text(), "one two three");
+        assert!(!d.redo().unwrap());
+        while d.undo().unwrap() {}
+        assert_eq!(d.text(), "");
+        assert!(!d.undo().unwrap());
+    }
+
+    #[test]
+    fn backspace_delete_cut_and_paste_each_undo_as_one_step() {
+        let mut d = doc(300.0);
+        d.insert("abcdef").unwrap();
+        d.backspace().unwrap();
+        d.backspace().unwrap();
+        assert_eq!(d.text(), "abcd");
+        d.undo().unwrap();
+        assert_eq!(d.text(), "abcdef");
+        d.redo().unwrap();
+        d.key(CaretKey::Home, 5);
+        d.delete().unwrap();
+        d.delete().unwrap();
+        assert_eq!(d.text(), "cd");
+        d.undo().unwrap();
+        assert_eq!(d.text(), "abcd");
+        d.select_all();
+        assert!(d.cut_selection().unwrap());
+        assert_eq!(d.text(), "");
+        d.undo().unwrap();
+        assert_eq!(d.text(), "abcd");
+        d.select_all();
+        d.paste("xyz").unwrap();
+        assert_eq!(d.text(), "xyz");
+        d.undo().unwrap();
+        assert_eq!(d.text(), "abcd");
+        d.redo().unwrap();
+        assert_eq!(d.text(), "xyz");
+        assert_eq!(d.offset(), 3);
+    }
+
+    #[test]
+    fn each_note_has_its_own_history_and_a_new_edit_drops_redo() {
+        let mut a = doc(300.0);
+        let mut b = doc(300.0);
+        type_str(&mut a, "alpha");
+        type_str(&mut b, "beta");
+        a.undo().unwrap();
+        assert_eq!((a.text(), b.text()), ("", "beta"));
+        type_str(&mut a, "x");
+        assert!(!a.redo().unwrap());
+        b.wipe();
+        assert!(!b.undo().unwrap());
     }
 
     #[test]
