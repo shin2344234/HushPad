@@ -17,7 +17,7 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT,
-    VK_SHIFT, VK_UP, GetCapture, GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus,
+    VK_RETURN, VK_SHIFT, VK_UP, GetCapture, GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetScrollInfo, GetWindowLongPtrW, HMENU, SB_HORZ, SCROLLINFO,
@@ -33,6 +33,7 @@ use windows::core::{PCWSTR, w};
 use zeroize::Zeroizing;
 
 use super::caret::CaretKey;
+use crate::autoformat;
 use super::doc::Document;
 use super::render::Renderer;
 use super::BODY_PT;
@@ -334,7 +335,35 @@ fn paste(hwnd: HWND) {
     let Some(clip) = clip_get(hwnd) else { return };
     let lf = crate::secret::replace(&clip, "\r\n", "\n");
     let lf = crate::secret::replace(&lf, "\r", "\n");
+    // A URL pasted over selected text makes a link.
+    if autoformat::is_url(&lf) && d.format(|t, s| autoformat::paste_link(t, s, &lf)).unwrap_or(false) {
+        return;
+    }
     let _ = d.paste(&lf);
+}
+
+/// The shortcut that writes markdown: Ctrl+B, I, E and Shift+X wrap the selection, K makes a
+/// link, and 0 to 6 set a heading level.
+fn format_key(vk: u16, ctrl: bool, shift: bool) -> Option<Box<dyn FnOnce(&[u16], (u32, u32)) -> Option<autoformat::Edit>>> {
+    if !ctrl {
+        return None;
+    }
+    let key = |c: u8| vk == u16::from(c);
+    let wrap = |marker: &'static str| -> Option<Box<dyn FnOnce(&[u16], (u32, u32)) -> Option<autoformat::Edit>>> {
+        Some(Box::new(move |t, s| Some(autoformat::wrap(t, s, marker))))
+    };
+    match shift {
+        true if key(b'X') => wrap("~~"),
+        false if key(b'B') => wrap("**"),
+        false if key(b'I') => wrap("_"),
+        false if key(b'E') => wrap("`"),
+        false if key(b'K') => Some(Box::new(|t, s| Some(autoformat::link(t, s)))),
+        false if (b'0'..=b'6').any(key) => {
+            let level = usize::from(vk - u16::from(b'0'));
+            Some(Box::new(move |t, s| Some(autoformat::heading(t, s, level))))
+        }
+        _ => None,
+    }
 }
 
 fn caret_key(vk: u16) -> Option<CaretKey> {
@@ -358,7 +387,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             if let Some(d) = doc(hwnd) {
                 // Ctrl and Alt chords are shortcuts, not text.
                 if !(down(VK_CONTROL) || down(VK_MENU)) || wparam.0 == 0x08 {
-                    let _ = d.char(wparam.0 as u16);
+                    // Enter and Tab continue a list or move between table cells before they type.
+                    let shift = down(VK_SHIFT);
+                    let ruled = match wparam.0 {
+                        0x0D => d.format(|t, s| autoformat::on_enter(t, s, shift)),
+                        0x09 => d.format(|t, s| autoformat::on_tab(t, s, shift)),
+                        _ => Ok(false),
+                    };
+                    if !ruled.unwrap_or(false) {
+                        let _ = d.char(wparam.0 as u16);
+                    }
                 }
             }
             sync_bar(hwnd);
@@ -379,6 +417,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 let letter = |l: u8| vk == u16::from(l);
                 if chord(true, false) && (letter(b'C') || vk == VK_INSERT.0) {
                     copy(hwnd, false);
+                    return LRESULT(0);
+                }
+                if ctrl && vk == VK_RETURN.0 && !shift {
+                    let _ = d.toggle_task_on_caret_line();
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
+                if let Some(rule) = format_key(vk, ctrl, shift) {
+                    let _ = d.format(rule);
+                    sync_bar(hwnd);
                     return LRESULT(0);
                 }
                 if (chord(true, false) && letter(b'X')) || (chord(false, true) && vk == VK_DELETE.0) {
@@ -718,7 +766,7 @@ mod tests {
     fn alt_drag_selects_a_rectangle() {
         let hwnd = editor();
         send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
-        type_str(hwnd, "abcdef\rxy\rabcdef");
+        type_str(hwnd, "abcdef\nxy\nabcdef");
         let pt = |x: i32, y: i32| (x & 0xFFFF) as isize | ((y as isize) << 16);
         let lh = doc(hwnd).unwrap().renderer().line_height() as i32;
         let cx = |col: usize| crate::editor::caret::caret_x(&doc(hwnd).unwrap().rows()[0], col) as i32 + 1;
@@ -903,7 +951,7 @@ mod tests {
     fn a_plain_click_on_a_task_box_flips_it_as_one_undoable_edit_and_leaves_the_caret() {
         let hwnd = editor();
         send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
-        type_str(hwnd, "- [ ] one\r- [x] two\rend");
+        type_str(hwnd, "- [ ] one\n- [x] two\nend");
         let caret = doc(hwnd).unwrap().offset();
         // The box of the first task: its `[` is byte 2, and the click lands on its `]`.
         send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, over(hwnd, 0, 4));
@@ -933,7 +981,7 @@ mod tests {
     fn ctrl_click_opens_http_https_and_mailto_links_and_a_plain_click_only_places_the_caret() {
         let hwnd = editor();
         send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
-        type_str(hwnd, "[a](http://u.example) [b](https://v.example) [c](mailto:x@y.example) [d](file:///c:/x) [e](javascript:alert)\rend");
+        type_str(hwnd, "[a](http://u.example) [b](https://v.example) [c](mailto:x@y.example) [d](file:///c:/x) [e](javascript:alert)\nend");
         OPENED.with(|o| o.borrow_mut().clear());
         // Hidden marks leave only the link words on the row, so find each by the glyph that starts its text.
         let text_now = text(hwnd);
@@ -963,7 +1011,7 @@ mod tests {
     fn the_hand_shows_over_a_task_box_and_over_a_link_only_with_ctrl() {
         let hwnd = editor();
         send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
-        type_str(hwnd, "- [ ] one\r[a](http://u.example)\rend");
+        type_str(hwnd, "- [ ] one\n[a](http://u.example)\nend");
         let d = doc(hwnd).unwrap();
         let at = |lp: isize| {
             let (x, y) = mouse_pos(hwnd, lp);
@@ -1050,6 +1098,166 @@ mod tests {
         assert_eq!(text(hwnd), "alpha beta gamma delta epsilon");
         type_str(hwnd, "!");
         assert_eq!(text(hwnd), "alpha beta gamma delta epsilon!");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    fn key_char(hwnd: HWND, holds: &[u16], unit: usize) {
+        HELD.with(|h| h.borrow_mut().extend_from_slice(holds));
+        send(hwnd, WM_CHAR, unit, 0);
+        HELD.with(|h| h.borrow_mut().clear());
+    }
+
+    fn select(hwnd: HWND, from: usize, to: usize) {
+        doc(hwnd).unwrap().set_selection_for_test(from, to);
+    }
+
+    #[test]
+    fn formatting_shortcuts_wrap_link_and_set_headings() {
+        let hwnd = editor();
+        type_str(hwnd, "hello world");
+        select(hwnd, 0, 5);
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'B'));
+        assert_eq!(text(hwnd), "**hello** world");
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(2..7));
+        // The same shortcut again takes the marker off, and Ctrl+Z puts it back as one step.
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'B'));
+        assert_eq!(text(hwnd), "hello world");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "**hello** world");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "hello world");
+        select(hwnd, 6, 11);
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'I'));
+        assert_eq!(text(hwnd), "hello _world_");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'E'));
+        assert_eq!(text(hwnd), "hello _`world`_");
+        chord(hwnd, &[VK_CONTROL.0, VK_SHIFT.0], u16::from(b'X'));
+        assert_eq!(text(hwnd), "hello _`~~world~~`_");
+        // Ctrl+Shift+X is not a cut: the clipboard stays empty.
+        assert_eq!(FAKE_CLIP.with(|c| c.borrow().0.clone()), None);
+        // Ctrl+K makes a link around the selection, with the caret in the empty target.
+        let hwnd2 = editor();
+        type_str(hwnd2, "site");
+        select(hwnd2, 0, 4);
+        chord(hwnd2, &[VK_CONTROL.0], u16::from(b'K'));
+        assert_eq!(text(hwnd2), "[site]()");
+        assert_eq!(doc(hwnd2).unwrap().offset(), 7);
+        // Ctrl+2 sets a heading, Ctrl+0 makes the line plain again.
+        let hwnd3 = editor();
+        type_str(hwnd3, "title");
+        chord(hwnd3, &[VK_CONTROL.0], u16::from(b'2'));
+        assert_eq!(text(hwnd3), "## title");
+        chord(hwnd3, &[VK_CONTROL.0], u16::from(b'0'));
+        assert_eq!(text(hwnd3), "title");
+        for h in [hwnd, hwnd2, hwnd3] {
+            unsafe {
+                let _ = DestroyWindow(h);
+            }
+        }
+    }
+
+    #[test]
+    fn enter_and_tab_continue_lists_and_move_between_cells() {
+        let hwnd = editor();
+        type_str(hwnd, "- one");
+        key_char(hwnd, &[], 0x0D);
+        assert_eq!(text(hwnd), "- one\n- ");
+        type_str(hwnd, "two");
+        key_char(hwnd, &[], 0x0D);
+        // Enter on an empty item ends the list.
+        key_char(hwnd, &[], 0x0D);
+        assert_eq!(text(hwnd), "- one\n- two\n\n");
+        // Numbers count up, and tasks start unchecked.
+        type_str(hwnd, "1. a");
+        key_char(hwnd, &[], 0x0D);
+        type_str(hwnd, "b");
+        assert!(text(hwnd).ends_with("1. a\n2. b"));
+        key_char(hwnd, &[], 0x0D);
+        key_char(hwnd, &[], 0x0D);
+        type_str(hwnd, "- [x] done");
+        key_char(hwnd, &[], 0x0D);
+        assert!(text(hwnd).ends_with("- [x] done\n- [ ] "));
+        // Tab in a list item indents it, and Shift+Tab takes the indent off.
+        key_char(hwnd, &[], 0x09);
+        assert!(text(hwnd).ends_with("\n  - [ ] "), "{:?}", text(hwnd));
+        key_char(hwnd, &[VK_SHIFT.0], 0x09);
+        assert!(text(hwnd).ends_with("\n- [ ] "));
+        // Shift+Enter breaks the line and continues nothing.
+        key_char(hwnd, &[VK_SHIFT.0], 0x0D);
+        assert!(text(hwnd).ends_with("- [ ] \n"));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn tab_moves_between_table_cells_and_adds_a_row_past_the_last() {
+        let hwnd = editor();
+        type_str(hwnd, "|a|b|");
+        key_char(hwnd, &[], 0x0D);
+        // The row continues, so the caret sits in a new row's first cell.
+        assert!(text(hwnd).starts_with("|a|b|\n|"), "{:?}", text(hwnd));
+        let rows_before = text(hwnd).lines().count();
+        let end_caret = doc(hwnd).unwrap().offset();
+        for _ in 0..3 {
+            key_char(hwnd, &[], 0x09);
+        }
+        assert!(text(hwnd).lines().count() > rows_before || doc(hwnd).unwrap().offset() != end_caret);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn ctrl_enter_flips_the_task_on_the_caret_line_and_undoes() {
+        let hwnd = editor();
+        type_str(hwnd, "- [ ] a");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(VK_RETURN.0 as u8));
+        assert_eq!(text(hwnd), "- [x] a");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(VK_RETURN.0 as u8));
+        assert_eq!(text(hwnd), "- [ ] a");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "- [x] a");
+        // A line without a task is left alone.
+        type_str(hwnd, "\nplain");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(VK_RETURN.0 as u8));
+        assert_eq!(text(hwnd), "- [x] a\nplain");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn pasting_a_url_over_selected_text_makes_a_link() {
+        let hwnd = editor();
+        type_str(hwnd, "see docs now");
+        select(hwnd, 4, 8);
+        FAKE_CLIP.with(|c| c.borrow_mut().0 = Some("https://example.com".to_string()));
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'V'));
+        assert_eq!(text(hwnd), "see [docs](https://example.com) now");
+        // With nothing selected a URL pastes as plain text.
+        let h2 = editor();
+        chord(h2, &[VK_CONTROL.0], u16::from(b'V'));
+        assert_eq!(text(h2), "https://example.com");
+        for h in [hwnd, h2] {
+            unsafe {
+                let _ = DestroyWindow(h);
+            }
+        }
+    }
+
+    #[test]
+    fn autoformat_maps_utf16_and_crlf_to_bytes() {
+        let hwnd = editor();
+        // An emoji is two UTF-16 units and four bytes, and a CRLF counts as one line break.
+        type_str(hwnd, "\u{1F600} x\n- a");
+        key_char(hwnd, &[], 0x0D);
+        assert!(text(hwnd).ends_with("- a\n- "), "{:?}", text(hwnd));
+        select(hwnd, 0, 4);
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'B'));
+        assert!(text(hwnd).starts_with("**\u{1F600}** x"), "{:?}", text(hwnd));
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

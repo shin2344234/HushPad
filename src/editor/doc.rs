@@ -476,6 +476,13 @@ impl Document {
         self.reveal();
     }
 
+    #[cfg(test)]
+    pub fn set_selection_for_test(&mut self, from: usize, to: usize) {
+        self.rect = None;
+        self.anchor = Some(from);
+        self.caret = CaretState::at(self.locate(to));
+    }
+
     /// Ctrl+A: selects the whole note.
     pub fn select_all(&mut self) {
         self.rect = None;
@@ -595,6 +602,11 @@ impl Document {
     /// The caret stays where it was. Returns whether there was a box.
     pub fn toggle_task_at(&mut self, x: f32, y: f32) -> Result<bool> {
         let Some(task) = self.task_at(x, y) else { return Ok(false) };
+        self.flip_task(task)?;
+        Ok(true)
+    }
+
+    fn flip_task(&mut self, task: crate::markdown::Task) -> Result<()> {
         let at = task.open as usize + 1;
         let new = if task.checked { " " } else { "x" };
         // A box the text no longer matches (an uppercase X) flips by its real letter.
@@ -603,7 +615,53 @@ impl Document {
         self.buf.delete(at..at + 1);
         self.buf.insert(at, new);
         self.history.record(Kind::Other, vec![Edit::remove(at, &old), Edit::insert(at, new)], keep, keep);
-        self.changed(keep)?;
+        self.changed(keep)
+    }
+
+    /// Runs an autoformat rule on the text and the selection. The rules read the note as UTF-16
+    /// with a lone CR between lines, so the text is converted for them and the edit is mapped
+    /// back to bytes. The edit is one undo step. Returns false when the rule declined.
+    pub fn format(&mut self, rule: impl FnOnce(&[u16], (u32, u32)) -> Option<crate::autoformat::Edit>) -> Result<bool> {
+        let (units, at) = rule_units(self.buf.as_str());
+        let unit_of = |byte: usize| at.partition_point(|b| *b < byte).min(units.len()) as u32;
+        let (from, to) = match self.rect {
+            Some(_) => (self.offset(), self.offset()),
+            None => self.selection().map_or((self.offset(), self.offset()), |r| (r.start, r.end)),
+        };
+        let Some(edit) = rule(&units, (unit_of(from), unit_of(to))) else { return Ok(false) };
+        let (start, end) = (at[edit.start as usize], at[edit.end as usize]);
+        let insert = edit.insert.replace('\r', "\n");
+        let before = self.offset();
+        let mut edits = Vec::new();
+        if start != end {
+            edits.push(Edit::remove(start, &self.buf.as_str()[start..end]));
+            self.buf.delete(start..end);
+        }
+        if !insert.is_empty() {
+            self.buf.insert(start, &insert);
+            edits.push(Edit::insert(start, &insert));
+        }
+        let (_, after) = rule_units(self.buf.as_str());
+        let pick = |u: u32| after[(u as usize).min(after.len() - 1)];
+        let (anchor, caret) = (pick(edit.select.0), pick(edit.select.1));
+        if !edits.is_empty() {
+            self.history.record(Kind::Other, edits, before, caret);
+        }
+        self.changed(caret)?;
+        if anchor != caret {
+            self.anchor = Some(anchor);
+        }
+        Ok(true)
+    }
+
+    /// Ctrl+Enter: checks or unchecks the task on the caret's line, as one undoable edit.
+    /// Returns whether the line had a task.
+    pub fn toggle_task_on_caret_line(&mut self) -> Result<bool> {
+        let line = line_span(self.buf.as_str(), self.offset());
+        let Some(task) = self.tasks.iter().copied().find(|t| line.contains(&(t.open as usize))) else {
+            return Ok(false);
+        };
+        self.flip_task(task)?;
         Ok(true)
     }
 
@@ -819,6 +877,27 @@ impl Document {
 
 /// The byte range of the line that holds `at`, one past its line break, so a
 /// line's start is in the range only for that line.
+/// The note as the autoformat rules read it: UTF-16 with one CR for each line break, and the
+/// byte offset of each unit and of the end.
+fn rule_units(text: &str) -> (Vec<u16>, Vec<usize>) {
+    let mut units = Vec::with_capacity(text.len());
+    let mut at = Vec::with_capacity(text.len() + 1);
+    let mut chars = text.char_indices().peekable();
+    while let Some((b, c)) = chars.next() {
+        if c == '\r' && chars.peek().is_some_and(|n| n.1 == '\n') {
+            chars.next();
+        }
+        let mut buf = [0u16; 2];
+        let encoded: &[u16] = if c == '\n' || c == '\r' { &[b'\r' as u16] } else { c.encode_utf16(&mut buf) };
+        for u in encoded {
+            units.push(*u);
+            at.push(b);
+        }
+    }
+    at.push(text.len());
+    (units, at)
+}
+
 fn line_span(text: &str, at: usize) -> std::ops::Range<usize> {
     let at = at.min(text.len());
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
