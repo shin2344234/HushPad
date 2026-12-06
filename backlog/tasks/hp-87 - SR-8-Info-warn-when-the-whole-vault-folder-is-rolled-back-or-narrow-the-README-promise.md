@@ -3,9 +3,10 @@ id: HP-87
 title: >-
   SR-8 (Info): warn when the whole vault folder is rolled back, or narrow the
   README promise
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:29:18Z'
+updated_date: '2026-12-06T21:56:08Z'
 labels:
   - security
   - sr-info
