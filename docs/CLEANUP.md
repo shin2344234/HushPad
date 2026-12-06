@@ -105,3 +105,7 @@ Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in t
 ## HP-58 (2026-12-06)
 
 Nothing needed cleaning. Only docs/manual-checks.md changed, and no build, app or process ran.
+
+## HP-35 (2026-12-06)
+
+Nothing needed cleaning. The debug app and checks.ps1 ran. Each run stopped its own PID. One debug instance I opened by hand (PID 72684) was stopped. The sample vault in %TEMP%\Hushpad-sample is recreated by every run and was left alone.

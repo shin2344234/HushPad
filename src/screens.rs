@@ -152,6 +152,7 @@ pub enum Action {
     LockMenu,
     ToggleLockOnSleep,
     ToggleCapture,
+    ToggleWrap,
     ToggleStartup,
     ChangeHotkey,
     WipeMenu,
@@ -164,6 +165,7 @@ pub struct SettingsView {
     /// Shown only when the timer is set to never.
     pub lock_on_sleep: Option<bool>,
     pub hide_from_capture: bool,
+    pub wrap_long_lines: bool,
     pub start_at_login: bool,
     pub hotkey: String,
     pub wipe_after: String,
@@ -490,6 +492,8 @@ pub fn settings_layout(view: &SettingsView, hdc: HDC, area: RECT, dpi: u32, font
     }
     b.gap(GAP_S);
     b.check("Hide from screenshots and screen sharing", view.hide_from_capture, true, Action::ToggleCapture);
+    b.gap(GAP_S);
+    b.check("Wrap long lines", view.wrap_long_lines, true, Action::ToggleWrap);
     b.gap(GAP_S);
     b.check("Start Hushpad when I sign in", view.start_at_login, true, Action::ToggleStartup);
     b.gap(GAP_S);

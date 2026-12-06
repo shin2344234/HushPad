@@ -135,3 +135,7 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 - 2026-12-06 08:02:56 | PASS | export.file | the markdown file was written
 - 2026-12-06 08:02:56 | PASS | export.image-link | the image link points at a file beside the markdown (Sample%20note%20images/image-1.png)
 - 2026-12-06 08:02:56 | PASS | export.image-png | the image file is a PNG
+
+## Run 2026-12-06 08:21, eae565f
+- 2026-12-06 08:21:32 | PASS | wrap.default-on | a fresh sample vault has Wrap long lines on
+- 2026-12-06 08:21:35 | PASS | wrap.saved-off | turning the switch off is saved in the vault settings

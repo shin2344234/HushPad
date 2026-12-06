@@ -8,7 +8,7 @@
 powershell -ExecutionPolicy Bypass -File tools\checks.ps1
 ```
 
-`-Only capture,winlock,clipboard,locktimer,passwords,recovery,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
+`-Only capture,winlock,clipboard,locktimer,passwords,recovery,wrap,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
 
 Each section below says which of its steps the script covers. The sample vault has no Windows Hello, so the script drives Windows messages and the sample's own screens, and whatever needs real Hello, a sign-in, another app or the installer stays on a human list. The Hello and sign-in part is the next section.
 

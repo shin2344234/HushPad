@@ -204,6 +204,7 @@ fn view(app: &App) -> Option<SettingsView> {
         lock_after: LOCK_STEPS.get(s.lock_after).map_or("", |step| step.1).to_string(),
         lock_on_sleep: never.then_some(s.lock_on_sleep),
         hide_from_capture: s.hide_from_capture,
+        wrap_long_lines: s.wrap_long_lines,
         start_at_login: starts_at_login(),
         hotkey: if page.capturing { "Press the new shortcut\u{2026}".into() } else { hotkey_text(s.hotkey) },
         wipe_after: match s.wipe_after {
@@ -306,6 +307,7 @@ fn on_action(action: Action) {
             update_settings(|s| s.hide_from_capture = !s.hide_from_capture);
             apply_capture();
         }
+        Action::ToggleWrap => update_settings(|s| s.wrap_long_lines = !s.wrap_long_lines),
         Action::ToggleStartup => {
             let want = !starts_at_login();
             if !set_start_at_login(want) {

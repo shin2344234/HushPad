@@ -85,6 +85,9 @@ pub struct Settings {
     /// The global shortcut that shows and hides the window.
     #[serde(default)]
     pub hotkey: Hotkey,
+    /// Wrap long lines at the window edge. Off shows a horizontal scrollbar.
+    #[serde(default = "on")]
+    pub wrap_long_lines: bool,
 }
 
 fn on() -> bool {
@@ -99,6 +102,7 @@ impl Default for Settings {
             wipe_after: None,
             hide_from_capture: true,
             hotkey: Hotkey::default(),
+            wrap_long_lines: true,
         }
     }
 }
@@ -1374,6 +1378,18 @@ mod tests {
         let s: Settings = serde_json::from_str(old).unwrap();
         assert!(s.hide_from_capture);
         assert_eq!(s.hotkey, Hotkey::default());
+        assert!(s.wrap_long_lines);
+    }
+
+    #[test]
+    fn wrap_setting_survives_a_header_round_trip() {
+        let tmp = TempDir::new("wrap-setting");
+        Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let mut header = read_header(&tmp.0).unwrap();
+        assert!(header.settings.wrap_long_lines);
+        header.settings.wrap_long_lines = false;
+        write_header(&tmp.0, &header).unwrap();
+        assert!(!read_header(&tmp.0).unwrap().settings.wrap_long_lines);
     }
 
     #[test]

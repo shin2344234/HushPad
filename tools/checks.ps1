@@ -592,9 +592,9 @@ $checks["recovery"] = {
     # Set erase after 5 in the sample, then copy its vault.
     Start-App
     Open-Settings
-    [Hp]::CursorToClient($script:hwnd, (Scale 360), (Scale (Row 263)))
+    [Hp]::CursorToClient($script:hwnd, (Scale 360), (Scale (Row 299)))
     Focus-App
-    Click-At 360 (Row 263)
+    Click-At 360 (Row 299)
     Pick-Menu 2
     Close-Settings
     Start-Sleep -Seconds 2
@@ -645,13 +645,27 @@ $checks["recovery"] = {
     Expect "recovery.real-vault-untouched" ($realBefore -eq $realAfter) "the real vault folder %APPDATA%\Hushpad is unchanged by the run"
 }
 
+# Wrap long lines switch (F20). The row sits under the screenshot row, 36 pixels down.
+$rowWrap = 191
+$checks["wrap"] = {
+    Start-App
+    Open-Settings
+    Expect "wrap.default-on" ((Vault-Header (Join-Path $env:TEMP "Hushpad-sample")).settings.wrap_long_lines -ne $false) "a fresh sample vault has Wrap long lines on"
+    Click-At 31 (Row $rowWrap)
+    Close-Settings
+    Start-Sleep -Seconds 2
+    Stop-App
+    $sample = Join-Path $env:TEMP "Hushpad-sample"
+    Expect "wrap.saved-off" ((Vault-Header $sample).settings.wrap_long_lines -eq $false) "turning the switch off is saved in the vault settings"
+}
+
 # Shortcut and tooltips, steps 2 and 3 of "Start at sign-in and shortcut". Step 1 (sign out
 # and back in) stays manual. The old shortcut is not pressed: the installed copy may own
 # it, and the debug build shares that sign-in entry and shortcut with the installed one.
 $checks["shortcut"] = {
     Start-App
     Open-Settings
-    Click-At 357 (Row 227)                              # the shortcut row
+    Click-At 357 (Row 263)                              # the shortcut row
     Start-Sleep -Milliseconds 400
     # Ctrl+Alt+F9 as real key events.
     [Hp]::CursorToClient($script:hwnd, (Scale 200), (Scale 100))
