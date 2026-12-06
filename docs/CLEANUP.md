@@ -169,3 +169,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-70 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran. No process started and no file moved. The app was not run, so dropping files from Explorer onto the editor is untested by hand; `docs/manual-checks.md` should list it.
+
+## HP-72 (2026-12-06)
+
+Nothing needed cleaning. No code changed and no process started. A search of src/ found no open_url, on_editor_click, wants_hand_cursor, paint_overlays or grid.rs left in window.rs; HP-32 removed them. The remaining open_url is in src/editor/control.rs, which HP-31 put there. The EM_SETSEL and EN_CHANGE constants in window.rs serve the plain edit boxes (find, note lock), not the editor.
