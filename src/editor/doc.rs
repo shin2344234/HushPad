@@ -59,6 +59,8 @@ pub struct Document {
     unit: Unit,
     /// The text the press selected. A drag keeps all of it selected.
     origin: std::ops::Range<usize>,
+    /// The corners of an Alt+drag rectangle, in text pixels: press, then pointer.
+    rect: Option<[(f32, f32); 2]>,
     on_change: Box<dyn FnMut()>,
 }
 
@@ -80,6 +82,7 @@ impl Document {
             clicks: Clicks::default(),
             unit: Unit::Char,
             origin: 0..0,
+            rect: None,
             on_change,
         })
     }
@@ -200,6 +203,7 @@ impl Document {
         };
         self.caret = CaretState::at(self.locate(caret_at));
         self.anchor = None;
+        self.rect = None;
         self.reveal();
         Ok(())
     }
@@ -258,6 +262,7 @@ impl Document {
     /// Moves the caret. `page_rows` is how many rows fit in the view.
     pub fn key(&mut self, key: CaretKey, page_rows: usize) {
         self.anchor = None;
+        self.rect = None;
         self.caret.press(&self.rows, key, page_rows);
         self.reveal();
     }
@@ -271,6 +276,7 @@ impl Document {
 
     /// Moves the caret with Shift held: the selection grows from where the caret was.
     pub fn select_key(&mut self, key: CaretKey, page_rows: usize) {
+        self.rect = None;
         let from = self.anchor.unwrap_or_else(|| self.offset());
         self.caret.press(&self.rows, key, page_rows);
         self.anchor = Some(from);
@@ -279,6 +285,7 @@ impl Document {
 
     /// Ctrl+Left or Ctrl+Right: moves by word. With `extend` (Shift held) it selects.
     pub fn word_key(&mut self, forward: bool, extend: bool) {
+        self.rect = None;
         let from = self.anchor.filter(|_| extend).unwrap_or_else(|| self.offset());
         let to = word_edge(self.buf.as_str(), self.offset(), forward);
         self.caret = CaretState::at(self.locate(to));
@@ -288,6 +295,7 @@ impl Document {
 
     /// Ctrl+A: selects the whole note.
     pub fn select_all(&mut self) {
+        self.rect = None;
         self.anchor = Some(0);
         self.caret = CaretState::at(self.locate(self.buf.as_str().len()));
         self.reveal();
@@ -309,6 +317,7 @@ impl Document {
     /// or with `shift` extends the selection to it. Two select the word, three
     /// the paragraph.
     pub fn mouse_down(&mut self, x: f32, y: f32, shift: bool, clicks: u32) {
+        self.rect = None;
         let at = self.hit(x, y);
         let text = self.buf.as_str();
         self.unit = match clicks {
@@ -333,9 +342,47 @@ impl Document {
         self.reveal();
     }
 
+    /// An Alt+left press: starts a rectangle at a point in view pixels. Dragging
+    /// then grows it, and `rect_selection` lists the text inside.
+    pub fn rect_down(&mut self, x: f32, y: f32) {
+        let p = (x + self.scroll.left, y + self.scroll.top);
+        self.anchor = None;
+        self.unit = Unit::Char;
+        self.rect = Some([p, p]);
+        let at = self.hit(x, y);
+        self.caret = CaretState::at(self.locate(at));
+        self.reveal();
+    }
+
+    /// The text inside the Alt+drag rectangle, one byte range per row it
+    /// crosses. A row too short to reach the rectangle's left edge, and a
+    /// rectangle with no width, give no range.
+    pub fn rect_selection(&self) -> Vec<std::ops::Range<usize>> {
+        let Some([a, b]) = self.rect else { return Vec::new() };
+        let lh = self.renderer.line_height();
+        let row_of = |y: f32| if y <= 0.0 { 0 } else { ((y / lh) as usize).min(self.rows.len() - 1) };
+        let (r0, r1) = (row_of(a.1.min(b.1)), row_of(a.1.max(b.1)));
+        let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+        (r0..=r1)
+            .filter_map(|row| {
+                let y = row as f32 * lh;
+                let from = self.offset_of(hit_test(&self.rows, lh, x0, y));
+                let to = self.offset_of(hit_test(&self.rows, lh, x1, y));
+                (from < to).then_some(from..to)
+            })
+            .collect()
+    }
+
     /// The pointer moved with the left button held: grows the selection from
     /// the press, by whole words or paragraphs after a double or triple click.
     pub fn mouse_drag(&mut self, x: f32, y: f32) {
+        if let Some(r) = &mut self.rect {
+            r[1] = (x + self.scroll.left, y + self.scroll.top);
+            let at = self.hit(x, y);
+            self.caret = CaretState::at(self.locate(at));
+            self.reveal();
+            return;
+        }
         let at = self.hit(x, y);
         let text = self.buf.as_str();
         let grown = match self.unit {
@@ -733,6 +780,34 @@ mod tests {
         assert_eq!(d.selection(), Some(0..8));
         d.mouse_drag(2.0, lh + 2.0);
         assert_eq!(d.selection(), Some(0..18));
+    }
+
+    #[test]
+    fn alt_drag_selects_a_rectangle_across_rows() {
+        let mut d = doc(600.0);
+        type_str(&mut d, "abcdef\nxy\nabcdef");
+        d.set_view_height(200.0);
+        let lh = d.renderer().line_height();
+        let x = |col: usize, row: usize| caret_x(&d.rows()[row], col) + 1.0;
+        let (x1, x4) = (x(1, 0), x(4, 0));
+        d.rect_down(x1, 2.0);
+        assert!(d.rect_selection().is_empty());
+        d.mouse_drag(x4, 2.0 * lh + 2.0);
+        // Columns 1 to 4 on rows 0 and 2. Row 1 ("xy") ends at column 2, so it gives 1 to 2.
+        assert_eq!(d.rect_selection(), vec![1..4, 8..9, 11..14]);
+        // Dragging left of the press gives the same rectangle shape the other way.
+        d.mouse_drag(0.0, 2.0);
+        assert_eq!(d.rect_selection(), vec![0..1]);
+        assert_eq!(d.selection(), None);
+        // A plain press or a key drops the rectangle.
+        d.mouse_drag(x4, lh + 2.0);
+        assert_eq!(d.rect_selection().len(), 2);
+        d.mouse_down(x1, 2.0, false, 1);
+        assert!(d.rect_selection().is_empty());
+        d.rect_down(x1, 2.0);
+        d.mouse_drag(x4, lh + 2.0);
+        d.key(CaretKey::End, 5);
+        assert!(d.rect_selection().is_empty());
     }
 
     #[test]

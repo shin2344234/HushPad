@@ -321,7 +321,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     let _ = SetFocus(Some(hwnd));
                     SetCapture(hwnd);
                 }
-                d.mouse_down(x, y, wparam.0 & MK_SHIFT != 0, clicks);
+                if down(VK_MENU) && !down(VK_CONTROL) {
+                    d.rect_down(x, y);
+                } else {
+                    d.mouse_down(x, y, wparam.0 & MK_SHIFT != 0, clicks);
+                }
             }
             sync_bar(hwnd);
             return LRESULT(0);
@@ -487,6 +491,32 @@ mod tests {
         send(hwnd, WM_LBUTTONDOWN, MK_SHIFT | MK_LBUTTON, pt(PAD, 4));
         send(hwnd, WM_LBUTTONUP, 0, pt(PAD, 4));
         assert_eq!(sel(hwnd), Some(0..13));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn alt_drag_selects_a_rectangle() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
+        type_str(hwnd, "abcdef\rxy\rabcdef");
+        let pt = |x: i32, y: i32| (x & 0xFFFF) as isize | ((y as isize) << 16);
+        let lh = doc(hwnd).unwrap().renderer().line_height() as i32;
+        let cx = |col: usize| crate::editor::caret::caret_x(&doc(hwnd).unwrap().rows()[0], col) as i32 + 1;
+        let rect = |h: HWND| doc(h).unwrap().rect_selection();
+        HELD.with(|h| h.borrow_mut().push(VK_MENU.0));
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + cx(1), 4));
+        send(hwnd, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + cx(4), 2 * lh + 4));
+        assert_eq!(rect(hwnd), vec![1..4, 8..9, 11..14]);
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD + cx(4), 2 * lh + 4));
+        HELD.with(|h| h.borrow_mut().retain(|k| *k != VK_MENU.0));
+        // Without Alt the same drag selects a stream of text, not a rectangle.
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + cx(1), 12));
+        send(hwnd, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + cx(4), 2 * lh + 4));
+        assert!(rect(hwnd).is_empty());
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(1..14));
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD + cx(4), 2 * lh + 4));
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
