@@ -33,3 +33,8 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran, no app, vault 
 ## HP-6 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-2 (2026-12-06)
+
+The spike is `examples/hp2_spike.rs`, kept in the repo as an example target. The app build (`cargo build --release`, checked) does not compile it, and its extra `windows` features are dev-dependencies only. It starts no window and no app, only its own short-lived process, which exits on its own. Nothing was moved or removed. To archive it later, move the file to `C:\working\_archive
+ote master\HP-2\examples\` and delete the `[dev-dependencies.windows]` block from `Cargo.toml`.

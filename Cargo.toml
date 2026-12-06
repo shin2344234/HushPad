@@ -61,3 +61,19 @@ strip = true
 
 [build-dependencies]
 embed-resource = "3.0.12"
+
+# HP-2 spike only (D-015, approved by Seth 2026-12-06 "hp-2 yes"). Dev-dependency
+# features do not reach the app build under resolver 2.
+[dev-dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+]
