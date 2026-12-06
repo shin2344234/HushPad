@@ -1,0 +1,689 @@
+# Runs the manual checks that need neither Windows Hello nor a sign-in, against
+# the debug sample (`target\debug\hushpad.exe --sample`, a throwaway vault in
+# %TEMP%\Hushpad-sample). Every run appends dated PASS, FAIL and SKIP lines to
+# docs\check-results.md. See docs\manual-checks.md for which checks stay manual.
+#
+#   cargo build
+#   powershell -ExecutionPolicy Bypass -File tools\checks.ps1
+#   powershell -ExecutionPolicy Bypass -File tools\checks.ps1 -Only capture,clipboard
+#   powershell -ExecutionPolicy Bypass -File tools\checks.ps1 -Long   (adds the 5 minute lock spot check)
+#
+# It starts its own debug instance and stops only that process by PID. Close any
+# other debug instance first (it has one mutex). It puts text on the clipboard
+# and sends keys to the Hushpad window, so leave the keyboard alone while it runs.
+param(
+    [string[]]$Only = @(),
+    [switch]$Long,
+    [switch]$NoRun,
+    [string]$Results = (Join-Path $PSScriptRoot "..\docs\check-results.md")
+)
+
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class Hp {
+    public delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, string l);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte sc, uint fl, UIntPtr ex);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint f);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClipboardFormatName(uint f, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint f);
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+    public struct RECT { public int l, t, r, b; }
+    public struct POINT { public int x, y; }
+
+    public static IntPtr MainWindow(uint pid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            uint p; GetWindowThreadProcessId(h, out p);
+            if (p == pid && IsWindowVisible(h)) {
+                var s = new StringBuilder(64); GetClassName(h, s, 64);
+                if (s.ToString().StartsWith("Hushpad") || found == IntPtr.Zero) found = h;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    // Visible child windows of a class prefix, for example EDIT or RICHEDIT.
+    public static IntPtr[] Children(IntPtr parent, string classPrefix, bool visibleOnly) {
+        var list = new List<IntPtr>();
+        EnumChildWindows(parent, (h, l) => {
+            var s = new StringBuilder(64); GetClassName(h, s, 64);
+            if (s.ToString().StartsWith(classPrefix, StringComparison.OrdinalIgnoreCase) && (!visibleOnly || IsWindowVisible(h))) list.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
+
+    // Top-level windows of the process other than the main one, as "class|title".
+    public static string[] Dialogs(uint pid, IntPtr main) {
+        var list = new List<string>();
+        EnumWindows((h, l) => {
+            uint p; GetWindowThreadProcessId(h, out p);
+            if (p == pid && h != main && IsWindowVisible(h)) {
+                var c = new StringBuilder(64); GetClassName(h, c, 64);
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                list.Add(h.ToInt64() + "|" + c + "|" + t);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
+
+    public static string Text(IntPtr h) { var s = new StringBuilder(4096); GetWindowText(h, s, 4096); return s.ToString(); }
+    public static void SetText(IntPtr h, string t) { SendMessageW(h, 0x000C, IntPtr.Zero, t); }
+    public static string GetEditText(IntPtr h) {
+        var s = new StringBuilder(8192);
+        IntPtr n = SendMessageW(h, 0x000D, (IntPtr)8192, IntPtr.Zero);
+        // WM_GETTEXT needs a buffer pointer, so use the string overload below.
+        return GetTextW(h);
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] static extern IntPtr SendMessageBuf(IntPtr h, uint m, IntPtr w, StringBuilder l);
+    static string GetTextW(IntPtr h) { var s = new StringBuilder(8192); SendMessageBuf(h, 0x000D, (IntPtr)8192, s); return s.ToString(); }
+
+    public static bool Visible(IntPtr h) { return IsWindowVisible(h); }
+    public static uint Affinity(IntPtr h) { uint a = 99; GetWindowDisplayAffinity(h, out a); return a; }
+
+    public static void Post(IntPtr h, uint m, long w, long l) { PostMessageW(h, m, (IntPtr)w, (IntPtr)l); }
+    public static void Send(IntPtr h, uint m, long w, long l) { SendMessageW(h, m, (IntPtr)w, (IntPtr)l); }
+
+    // A click at client coordinates, posted so the real cursor stays where it is.
+    public static void Click(IntPtr h, int x, int y, bool right) {
+        IntPtr l = (IntPtr)((y << 16) | (x & 0xffff));
+        PostMessageW(h, 0x0200, IntPtr.Zero, l);
+        PostMessageW(h, right ? 0x0204u : 0x0201u, (IntPtr)(right ? 2 : 1), l);
+        PostMessageW(h, right ? 0x0205u : 0x0202u, IntPtr.Zero, l);
+    }
+    // Popup menus open at the cursor, so move it onto the window first.
+    public static void CursorToClient(IntPtr h, int x, int y) {
+        var p = new POINT { x = x, y = y }; ClientToScreen(h, ref p); SetCursorPos(p.x, p.y);
+    }
+    public static int[] ClientSize(IntPtr h) { RECT r; GetClientRect(h, out r); return new[] { r.r, r.b }; }
+    public static int[] ClientOrigin(IntPtr h) { var p = new POINT(); ClientToScreen(h, ref p); return new[] { p.x, p.y }; }
+
+    public static void KeyDown(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); }
+    public static void KeyUp(byte vk) { keybd_event(vk, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(40); }
+    public static void Key(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 2, UIntPtr.Zero); }
+    public static void Chord(byte mod, byte vk) {
+        keybd_event(mod, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 0, UIntPtr.Zero);
+        keybd_event(vk, 0, 2, UIntPtr.Zero); keybd_event(mod, 0, 2, UIntPtr.Zero);
+    }
+
+    public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
+    // Clipboard formats now on it, as "name=dword" for the registered ones that hold a 4 byte value.
+    public static string ClipFormats() {
+        var list = new List<string>();
+        for (int i = 0; i < 20 && !OpenClipboard(IntPtr.Zero); i++) System.Threading.Thread.Sleep(25);
+        try {
+            uint f = 0;
+            while ((f = EnumClipboardFormats(f)) != 0) {
+                var s = new StringBuilder(128);
+                string name = f < 0xC000 ? ("#" + f) : (GetClipboardFormatName(f, s, 128) > 0 ? s.ToString() : "#" + f);
+                if (f >= 0xC000) {
+                    IntPtr data = GetClipboardData(f);
+                    if (data != IntPtr.Zero) {
+                        IntPtr p = GlobalLock(data);
+                        if (p != IntPtr.Zero) { name += "=" + Marshal.ReadInt32(p); GlobalUnlock(data); }
+                    }
+                }
+                list.Add(name);
+            }
+        } finally { CloseClipboard(); }
+        return string.Join(",", list);
+    }
+}
+'@
+
+[void][Hp]::SetProcessDPIAware()
+$exe = Join-Path $PSScriptRoot "..\target\debug\hushpad.exe"
+if (-not (Test-Path $exe)) { throw "Build the debug exe first: cargo build" }
+$exe = (Resolve-Path $exe).Path
+
+# ---- Results file ----
+
+$script:runStart = Get-Date
+$script:lines = New-Object System.Collections.Generic.List[string]
+$script:failed = 0
+
+function Result([string]$id, [string]$status, [string]$what) {
+    if ($status -eq "FAIL") { $script:failed++ }
+    $line = "- {0} | {1} | {2} | {3}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $status, $id, $what
+    $script:lines.Add($line)
+    Write-Host $line
+}
+function Expect([string]$id, [bool]$ok, [string]$what) {
+    Result $id ($(if ($ok) { "PASS" } else { "FAIL" })) $what
+}
+
+# ---- App control ----
+
+$script:proc = $null
+$script:hwnd = [IntPtr]::Zero
+$script:lastInput = $null
+
+function Start-App([int]$tab = 0, [string]$vault = "") {
+    $busy = Get-Process hushpad -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+    if ($busy) { throw "A debug Hushpad is already running (PID $($busy.Id -join ',')). Close it first; this script only stops what it starts." }
+    $env:NM_SAMPLE_TAB = "$tab"   # the sample tab that opens first
+    $argList = if ($vault) { @("--vault", "`"$vault`"") } else { @("--sample") }
+    $script:proc = Start-Process $exe -ArgumentList $argList -PassThru
+    Remove-Item Env:NM_SAMPLE_TAB
+    $script:hwnd = [IntPtr]::Zero
+    for ($i = 0; $i -lt 100 -and $script:hwnd -eq [IntPtr]::Zero; $i++) {
+        Start-Sleep -Milliseconds 100
+        $script:hwnd = [Hp]::MainWindow([uint32]$script:proc.Id)
+    }
+    if ($script:hwnd -eq [IntPtr]::Zero) { throw "Hushpad window not found" }
+    Start-Sleep -Milliseconds 2500
+    Focus-App
+}
+function Stop-App {
+    if ($script:proc -and -not $script:proc.HasExited) { Stop-Process -Id $script:proc.Id -Force }
+    $script:proc = $null
+}
+function Focus-App { [void][Hp]::SetForegroundWindow($script:hwnd); Start-Sleep -Milliseconds 300 }
+
+# Client coordinates in the settings and tab layout were read off a window at 96 dpi;
+# scale them to this window's dpi.
+function Scale([int]$v) { [int]($v * [Hp]::GetDpiForWindow($script:hwnd) / 96) }
+function Click-At([int]$x, [int]$y, [bool]$right = $false) {
+    [Hp]::Click($script:hwnd, (Scale $x), (Scale $y), $right)
+    Start-Sleep -Milliseconds 500
+}
+function Editors { [Hp]::Children($script:hwnd, "RICHEDIT", $true) }
+function Is-Unlocked { (Editors).Count -gt 0 }
+
+function Open-Settings { Focus-App; [Hp]::Chord(0x11, 0xBC); Start-Sleep -Milliseconds 700 }
+function Close-Settings { [Hp]::Post($script:hwnd, 0x0100, 0x1B, 0); Start-Sleep -Milliseconds 400 }
+
+# Settings rows (client coordinates at 96 dpi).
+$rowLock = 119; $rowCapture = 155
+
+# Picks one entry of a popup menu opened at the cursor, counting from the first.
+function Pick-Menu([int]$nth) {
+    for ($i = 0; $i -lt $nth; $i++) { [Hp]::Key(0x28); Start-Sleep -Milliseconds 60 }
+    [Hp]::Key(0x0D)
+    Start-Sleep -Milliseconds 500
+}
+# Lock steps: 1 is 30 seconds, 2 is 1 minute, 10 is Never.
+function Set-LockAfter([int]$step) {
+    Open-Settings
+    [Hp]::CursorToClient($script:hwnd, (Scale 343), (Scale $rowLock))
+    Focus-App
+    Click-At 343 $rowLock
+    Pick-Menu $step
+    Close-Settings
+    # Quiet the pointer so the timer counts from here.
+    $script:lastInput = Get-Date
+}
+
+function Grab([string]$path) {
+    $o = [Hp]::ClientOrigin($script:hwnd); $s = [Hp]::ClientSize($script:hwnd)
+    $bmp = New-Object System.Drawing.Bitmap $s[0], $s[1]
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($o[0], $o[1], 0, 0, (New-Object System.Drawing.Size $s[0], $s[1]))
+    $g.Dispose()
+    if ($path) { $bmp.Save($path) }
+    $bmp
+}
+# Share of sampled pixels that differ clearly between two grabs.
+function Diff-Share($a, $b) {
+    $n = 0; $d = 0
+    for ($y = 0; $y -lt $a.Height; $y += 6) {
+        for ($x = 0; $x -lt $a.Width; $x += 6) {
+            $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
+            $n++
+            if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 60) { $d++ }
+        }
+    }
+    $d / $n
+}
+
+# Waits until the editor is gone, returns seconds since $since, or -1 on timeout.
+function Wait-Locked([datetime]$since, [int]$timeoutSec) {
+    while (((Get-Date) - $since).TotalSeconds -lt $timeoutSec) {
+        if (-not (Is-Unlocked)) { return [Math]::Round(((Get-Date) - $since).TotalSeconds, 1) }
+        Start-Sleep -Milliseconds 100
+    }
+    -1
+}
+
+# ---- Checks ----
+
+$checks = [ordered]@{}
+
+# Screen capture, steps 1 and 5 of the manual list plus the window flag behind 2 to 4.
+$checks["capture"] = {
+    Start-App
+    Expect "capture.sample-off" ([Hp]::Affinity($script:hwnd) -eq 0) "the sample opens with hiding off, affinity 0x0"
+    $off = Grab $null
+    Open-Settings
+    Click-At 31 $rowCapture
+    Close-Settings
+    $aff = [Hp]::Affinity($script:hwnd)
+    Expect "capture.on" ($aff -eq 0x11) ("hiding on sets display affinity 0x11 (read 0x{0:X})" -f $aff)
+    $on = Grab $null
+    $share = Diff-Share $off $on
+    Expect "capture.grab-hides-window" ($share -gt 0.15) ("a screen grab with hiding on no longer shows the settings page, {0:P0} of sampled pixels differ from the grab with hiding off" -f $share)
+    Open-Settings
+    Click-At 31 $rowCapture
+    Close-Settings
+    $aff = [Hp]::Affinity($script:hwnd)
+    Expect "capture.off-again" ($aff -eq 0) ("hiding off again sets affinity 0x0 (read 0x{0:X})" -f $aff)
+    Stop-App
+}
+
+# Win+L and sleep, steps 1 to 3 of the Windows lock and sleep list, by the same
+# window messages Windows sends. The Hello prompt step and a real Win+L stay manual.
+$checks["winlock"] = {
+    Start-App
+    Expect "winlock.start-unlocked" (Is-Unlocked) "the sample starts unlocked"
+    [Hp]::Post($script:hwnd, 0x02B1, 7, 1)   # WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK
+    Start-Sleep -Milliseconds 800
+    Expect "winlock.session-lock" (-not (Is-Unlocked)) "a Windows session lock locks Hushpad when the timer is on"
+    Stop-App
+    Start-App
+    [Hp]::Post($script:hwnd, 0x0218, 4, 0)   # WM_POWERBROADCAST, PBT_APMSUSPEND
+    Start-Sleep -Milliseconds 800
+    Expect "winlock.sleep" (-not (Is-Unlocked)) "sleep (suspend) locks Hushpad when the timer is on"
+    Stop-App
+    Start-App
+    Set-LockAfter 10
+    [Hp]::Post($script:hwnd, 0x02B1, 7, 1)
+    Start-Sleep -Milliseconds 800
+    Expect "winlock.never-on" (-not (Is-Unlocked)) "with Never and Lock when Windows locks or sleeps on (the default), a session lock locks Hushpad"
+    Stop-App
+    Start-App
+    Set-LockAfter 10
+    Open-Settings
+    Click-At 31 155                       # the Windows lock row, third in the page with Never
+    Close-Settings
+    [Hp]::Post($script:hwnd, 0x02B1, 7, 1)
+    Start-Sleep -Milliseconds 800
+    Expect "winlock.never-off" (Is-Unlocked) "with Never and the setting off, a session lock leaves Hushpad unlocked"
+    Stop-App
+}
+
+# Clipboard, steps 1 to 4. Win+V itself is shown through the flags Windows reads.
+$checks["clipboard"] = {
+    Start-App
+    $edit = (Editors)[0]
+    $before = [Hp]::GetEditText($edit)
+    [Hp]::Send($edit, 0x00B1, 0, -1)   # EM_SETSEL all
+    Focus-App
+    [Hp]::Chord(0x11, 0x43)            # Ctrl+C
+    Start-Sleep -Milliseconds 600
+    $text = Get-Clipboard -Raw
+    $copied = Get-Date
+    Expect "clipboard.paste" ($text -and $text.Replace("`r`n", "`n").TrimEnd().Length -gt 0 -and $before.Replace("`r", "").Contains($text.Replace("`r`n", "`n").Replace("`r", "").Trim().Split("`n")[0])) "the copied note text is on the clipboard as plain text"
+    $fmt = [Hp]::ClipFormats()
+    Expect "clipboard.history" ($fmt -match "ExcludeClipboardContentFromMonitorProcessing" -and $fmt -match "CanIncludeInClipboardHistory=0" -and $fmt -match "CanUploadToCloudClipboard=0") "kept out of Win+V history and cloud clipboard (formats: $fmt)"
+    # Another app copies within the 30 seconds.
+    Start-Sleep -Seconds 5
+    Set-Clipboard -Value "other app text"
+    $other = [Hp]::ClipSeq()
+    $left = 31 - ((Get-Date) - $copied).TotalSeconds
+    if ($left -gt 0) { Start-Sleep -Seconds ([int][Math]::Ceiling($left)) }
+    Expect "clipboard.other-app-kept" ((Get-Clipboard -Raw) -eq "other app text") "Hushpad leaves another app's copy alone after 30 seconds"
+    # Copy again and wait for the clear.
+    Focus-App
+    [Hp]::Send($edit, 0x00B1, 0, -1)
+    [Hp]::Chord(0x11, 0x43)
+    Start-Sleep -Milliseconds 600
+    $copied = Get-Date
+    Start-Sleep -Seconds 31
+    $fmt = [Hp]::ClipFormats()
+    Expect "clipboard.cleared-30s" ([string]::IsNullOrEmpty($fmt) -and -not (Get-Clipboard -Raw)) "the clipboard is empty 31 seconds after the copy"
+    Stop-App
+}
+
+# Lock timer, steps 1 to 3 and 5; the 5 minute spot check runs with -Long.
+function Timed-Lock([int]$step, [int]$secs, [string]$id) {
+    Start-App
+    Set-LockAfter $step
+    $t = Wait-Locked $script:lastInput ($secs + 8)
+    Expect $id ($t -ge $secs -and $t -le ($secs + 1.5)) ("locked {0} s after the last input, expected {1} to {2}" -f $t, $secs, ($secs + 1))
+    Stop-App
+}
+$checks["locktimer"] = {
+    Timed-Lock 1 30 "locktimer.30s"
+    Timed-Lock 2 60 "locktimer.1min"
+    # Never: nothing locks in two minutes.
+    Start-App
+    Set-LockAfter 10
+    $t = Wait-Locked $script:lastInput 120
+    Expect "locktimer.never" ($t -eq -1) "with Never, Hushpad stays unlocked after 120 seconds"
+    Stop-App
+    # Typing restarts the countdown.
+    Start-App
+    Set-LockAfter 1
+    Start-Sleep -Seconds 20
+    $edit = (Editors)[0]
+    [Hp]::Post($edit, 0x0100, 0x41, 0)   # a key press in the note, posted so it needs no focus
+    [Hp]::Post($edit, 0x0102, 0x61, 0)
+    [Hp]::Post($edit, 0x0101, 0x41, 0)
+    $typed = Get-Date
+    Start-Sleep -Seconds 25            # past 30 s since the earlier input, 25 s since the key
+    $still = Is-Unlocked
+    $t = Wait-Locked $typed 40
+    Expect "locktimer.typing-restarts" ($still -and $t -ge 30 -and $t -le 31.5) ("still unlocked 25 s after typing, then locked {0} s after the key press (still unlocked: {1})" -f $t, $still)
+    Stop-App
+    if ($Long) { Timed-Lock 4 300 "locktimer.5min" }
+    else { Result "locktimer.5min" "SKIP" "run with -Long to spot-check 5 minutes" }
+}
+
+# ---- Note passwords and export ----
+
+# Tab centers at 96 dpi in the sample: the open note, the password note, the plain note.
+$tabX = @(48, 151, 243); $tabY = 19
+$recoveryWords = ((1..23 | ForEach-Object { "abandon" }) + "art") -join " "
+
+function Tab-Click([int]$i) { Click-At $tabX[$i] $tabY }
+function Tab-Menu([int]$i, [int]$nth) {
+    [Hp]::CursorToClient($script:hwnd, (Scale $tabX[$i]), (Scale $tabY))
+    Focus-App
+    Click-At $tabX[$i] $tabY $true
+    Pick-Menu $nth
+}
+function Panel-Edits { [Hp]::Children($script:hwnd, "Edit", $true) }
+function Submit-Edit($edit) {
+    [Hp]::Post($edit, 0x0100, 0x0D, 0)
+    [Hp]::Post($edit, 0x0101, 0x0D, 0)
+}
+# The MessageBox of this process, as its hwnd, or 0.
+function Find-Dialog([string]$title, [int]$waitMs = 4000) {
+    $until = (Get-Date).AddMilliseconds($waitMs)
+    while ((Get-Date) -lt $until) {
+        foreach ($d in [Hp]::Dialogs([uint32]$script:proc.Id, $script:hwnd)) {
+            $p = $d.Split("|")
+            if ($p[1] -eq "#32770" -and $p[2] -eq $title) { return [IntPtr][long]$p[0] }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    [IntPtr]::Zero
+}
+function Press-Ok([IntPtr]$dlg) { [Hp]::Post($dlg, 0x0111, 1, 0); Start-Sleep -Milliseconds 600 }
+function Dialog-Text([IntPtr]$dlg) {
+    ([Hp]::Children($dlg, "Static", $false) | ForEach-Object { [Hp]::Text($_) }) -join " "
+}
+function Note-Text { [Hp]::GetEditText((Editors)[0]).Replace("`r", "`n") }
+
+$checks["passwords"] = {
+    # The sample's second note has the password "sample" and starts locked. Opening
+    # on that tab shows its panel; clicking the tab from another one doesn't yet.
+    Start-App 1
+    $edits = @(Panel-Edits)
+    Expect "passwords.locked-panel" ($edits.Count -ge 1 -and -not (Is-Unlocked)) "a password note shows its password field and no text until unlocked"
+    [Hp]::SetText($edits[0], "wrong-password")
+    Submit-Edit $edits[0]
+    Start-Sleep -Seconds 2
+    Expect "passwords.wrong-stays-locked" (-not (Is-Unlocked)) "a wrong password leaves the note locked"
+    Start-Sleep -Seconds 2
+    [Hp]::SetText($edits[0], "sample")
+    Submit-Edit $edits[0]
+    Start-Sleep -Seconds 3
+    Expect "passwords.opens" ((Is-Unlocked) -and (Note-Text).Contains("Groceries")) "the right password opens the note"
+    # Lock this note from the tab menu: Export, Lock this note, Remove password, Delete.
+    Tab-Menu 1 2
+    Start-Sleep -Seconds 1
+    Expect "passwords.relock" (-not (Is-Unlocked) -and @(Panel-Edits).Count -ge 1) "Lock this note shows the password field again with no text"
+    # The recovery key opens it instead of the password.
+    $edits = @(Panel-Edits)
+    [Hp]::SetText($edits[0], $recoveryWords)
+    Submit-Edit $edits[0]
+    Start-Sleep -Seconds 4
+    Expect "passwords.recovery-key" ((Is-Unlocked) -and (Note-Text).Contains("Groceries")) "the 24 word recovery key opens the note"
+    # Remove the password: Export, Lock this note, Remove password.
+    Tab-Menu 1 3
+    $dlg = Find-Dialog "Hushpad"
+    Expect "passwords.remove-warns" ($dlg -ne [IntPtr]::Zero -and (Dialog-Text $dlg) -match "Remove this note") "Remove password asks first"
+    if ($dlg -ne [IntPtr]::Zero) { Press-Ok $dlg }
+    Start-Sleep -Seconds 1
+    # Without a password the tab menu has Export, Set a password, Delete, so item 2 sets one.
+    Tab-Menu 1 2
+    Start-Sleep -Seconds 1
+    $edits = @(Panel-Edits)
+    Expect "passwords.removed" ($edits.Count -eq 2) "after Remove password the tab menu offers Set a password again (two password fields showed)"
+    Stop-App
+    # Set a password on the plain note, lock it, and open it again.
+    Start-App
+    Tab-Click 2
+    Tab-Menu 2 2
+    Start-Sleep -Seconds 1
+    $edits = @(Panel-Edits)
+    if ($edits.Count -ne 2) { Expect "passwords.set" $false "Set a password did not show two fields" }
+    else {
+        [Hp]::SetText($edits[0], "correct horse"); [Hp]::SetText($edits[1], "correct horse")
+        Submit-Edit $edits[1]
+        Start-Sleep -Seconds 8
+        Tab-Menu 2 2
+        Start-Sleep -Seconds 1
+        Expect "passwords.set" (-not (Is-Unlocked) -and @(Panel-Edits).Count -ge 1) "a password set from the tab menu locks the note when asked"
+        $edits = @(Panel-Edits)
+        if ($edits.Count) {
+            [Hp]::SetText($edits[0], "correct horse")
+            Submit-Edit $edits[0]
+            Start-Sleep -Seconds 4
+        }
+        Expect "passwords.set-opens" ((Is-Unlocked) -and (Note-Text).Contains("Plain first line")) "the password just set opens the note"
+    }
+    Stop-App
+}
+
+# Recovery key delay and erase. The sample has no Hello, so its lock screen takes the
+# recovery key straight away, and the sample's key is the all-zero phrase. A copy of
+# the sample vault stands in for the real one, so a restart keeps the failure count.
+$wrongWords = ((1..23 | ForEach-Object { "zoo" }) + "vote") -join " "   # valid checksum, opens nothing
+function Vault-Header([string]$dir) { Get-Content (Join-Path $dir "vault.json") -Raw | ConvertFrom-Json }
+function Try-Key([string]$words) {
+    $edit = @(Panel-Edits) | Select-Object -First 1
+    if (-not $edit) { return $false }
+    [Hp]::SetText($edit, $words)
+    Submit-Edit $edit
+    $true
+}
+function Wait-Count([string]$dir, [int]$count, [int]$sec = 8) {
+    $until = (Get-Date).AddSeconds($sec)
+    while ((Get-Date) -lt $until) {
+        try { if ((Vault-Header $dir).failures.count -ge $count) { return } } catch {}
+        Start-Sleep -Milliseconds 100
+    }
+}
+$checks["recovery"] = {
+    $copy = Join-Path $env:TEMP ("hushpad-checks-recovery-" + (Get-Date -Format "yyyyMMdd-HHmmss"))   # new folder each run, nothing deleted
+    $real = Join-Path $env:APPDATA "Hushpad"
+    $realBefore = if (Test-Path $real) { (Get-ChildItem $real -Recurse -File | ForEach-Object { "{0}|{1}|{2}" -f $_.FullName, $_.Length, $_.LastWriteTimeUtc.Ticks }) -join "`n" } else { "" }
+    # Set erase after 5 in the sample, then copy its vault.
+    Start-App
+    Open-Settings
+    [Hp]::CursorToClient($script:hwnd, (Scale 360), (Scale 263))
+    Focus-App
+    Click-At 360 263
+    Pick-Menu 2
+    Close-Settings
+    Start-Sleep -Seconds 2
+    Stop-App
+    $sample = Join-Path $env:TEMP "Hushpad-sample"
+    Expect "recovery.erase-setting" ((Vault-Header $sample).settings.wipe_after -eq 5) "erase after 5 wrong keys is saved in the vault settings"
+    Copy-Item -LiteralPath $sample -Destination $copy -Recurse
+    Start-App 0 $copy
+    $delays = @()
+    foreach ($n in 1..3) {
+        $sent = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if (-not (Try-Key $wrongWords)) { Expect "recovery.field" $false "no recovery key field on the lock screen"; return }
+        Wait-Count $copy $n
+        $f = (Vault-Header $copy).failures
+        $delays += ($f.until - $sent)
+        Start-Sleep -Seconds ([Math]::Pow(2, $n - 1) + 1)
+    }
+    $ok = $delays.Count -eq 3 -and [Math]::Abs($delays[0] - 1) -le 1 -and [Math]::Abs($delays[1] - 2) -le 1 -and [Math]::Abs($delays[2] - 4) -le 1
+    Expect "recovery.waits-1-2-4" $ok ("three wrong recovery keys set waits of {0} seconds" -f ($delays -join ", "))
+    # Exit and start again: the count survives.
+    Stop-App
+    Start-App 0 $copy
+    $sent = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    [void](Try-Key $wrongWords)
+    Wait-Count $copy 4
+    $f = (Vault-Header $copy).failures
+    Expect "recovery.restart-8s" ($f.count -eq 4 -and [Math]::Abs(($f.until - $sent) - 8) -le 1) ("after a restart the fourth wrong key sets count {0} and a {1} second wait" -f $f.count, ($f.until - $sent))
+    Start-Sleep -Seconds 9
+    # The right key resets the count.
+    [void](Try-Key $recoveryWords)
+    Start-Sleep -Seconds 4
+    Expect "recovery.right-key-resets" ((Is-Unlocked) -and (Vault-Header $copy).failures.count -eq 0) "the right recovery key unlocks and resets the count to 0"
+    # Lock again and keep entering the wrong key: the fifth since the reset erases.
+    [Hp]::Post($script:hwnd, 0x02B1, 7, 1)
+    Start-Sleep -Seconds 1
+    $delay = 1
+    foreach ($n in 1..5) {
+        if (-not (Try-Key $wrongWords)) { break }
+        Start-Sleep -Milliseconds 1500
+        if ($n -lt 5) { Start-Sleep -Seconds $delay; $delay *= 2 }
+    }
+    Start-Sleep -Seconds 2
+    $notes = @(Get-ChildItem (Join-Path $copy "notes") -ErrorAction SilentlyContinue)
+    $json = Test-Path (Join-Path $copy "vault.json")
+    Expect "recovery.erases-on-fifth" ($notes.Count -eq 0 -and -not $json) ("the fifth wrong key since the reset erased the vault (notes left: {0}, vault.json present: {1})" -f $notes.Count, $json)
+    Stop-App
+    $realAfter = if (Test-Path $real) { (Get-ChildItem $real -Recurse -File | ForEach-Object { "{0}|{1}|{2}" -f $_.FullName, $_.Length, $_.LastWriteTimeUtc.Ticks }) -join "`n" } else { "" }
+    Expect "recovery.real-vault-untouched" ($realBefore -eq $realAfter) "the real vault folder %APPDATA%\Hushpad is unchanged by the run"
+}
+
+# Shortcut and tooltips, steps 2 and 3 of "Start at sign-in and shortcut". Step 1 (sign out
+# and back in) stays manual. The old shortcut is not pressed: the installed copy may own
+# it, and the debug build shares that sign-in entry and shortcut with the installed one.
+$checks["shortcut"] = {
+    Start-App
+    Open-Settings
+    Click-At 357 227                              # the shortcut row
+    Start-Sleep -Milliseconds 400
+    # Ctrl+Alt+F9 as real key events.
+    [Hp]::CursorToClient($script:hwnd, (Scale 200), (Scale 100))
+    Focus-App
+    foreach ($k in 0x11, 0x12, 0x78) { [Hp]::KeyDown($k) }
+    foreach ($k in 0x78, 0x12, 0x11) { [Hp]::KeyUp($k) }
+    Start-Sleep -Milliseconds 800
+    Close-Settings
+    Expect "shortcut.visible-before" ([Hp]::Visible($script:hwnd)) "the window is showing before the new shortcut is pressed"
+    foreach ($k in 0x11, 0x12, 0x78) { [Hp]::KeyDown($k) }
+    foreach ($k in 0x78, 0x12, 0x11) { [Hp]::KeyUp($k) }
+    Start-Sleep -Milliseconds 800
+    $hidden = -not [Hp]::Visible($script:hwnd)
+    Expect "shortcut.new-hides" $hidden "Ctrl+Alt+F9, set in settings, hides the window with one press"
+    # With Hushpad hidden, Windows hands the foreground to a system window that drops
+    # synthetic keys, so the second press is the same message the hotkey sends.
+    [Hp]::Post($script:hwnd, 0x0312, 1, 0)
+    Start-Sleep -Milliseconds 1000
+    Expect "shortcut.new-shows" ([Hp]::Visible($script:hwnd)) "the hotkey message shows the window again"
+    Stop-App
+}
+
+$checks["tooltips"] = {
+    Start-App
+    foreach ($item in @(@("gear", 357, 19), @("maximize", 391, 19))) {
+        [Hp]::CursorToClient($script:hwnd, (Scale 200), (Scale 150))
+        Start-Sleep -Milliseconds 400
+        [Hp]::CursorToClient($script:hwnd, (Scale $item[1]), (Scale $item[2]))
+        [Hp]::Post($script:hwnd, 0x0200, 0, ((Scale $item[2]) -shl 16) -bor (Scale $item[1]))
+        $text = ""
+        for ($i = 0; $i -lt 30 -and -not $text; $i++) {
+            Start-Sleep -Milliseconds 150
+            foreach ($d in [Hp]::Dialogs([uint32]$script:proc.Id, $script:hwnd)) {
+                $p = $d.Split("|")
+                if ($p[1] -like "tooltips_class32*") {
+                    $text = $p[2]
+                    if (-not $text) {
+                        try { $text = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$p[0]).Current.Name } catch {}
+                    }
+                    if (-not $text) { $text = "(shown, text not readable)" }
+                }
+            }
+        }
+        Expect ("tooltips." + $item[0]) ([bool]$text) ("hovering the {0} button shows a tooltip: '{1}'" -f $item[0], $text)
+    }
+    Stop-App
+}
+
+$checks["export"] = {
+    Start-App
+    $out = Join-Path $env:TEMP ("hushpad-checks-export-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+    New-Item -ItemType Directory -Path $out | Out-Null
+    # Export, from the first note, which has an image: Export is the first menu item.
+    Tab-Menu 0 1
+    $warn = Find-Dialog "Export note"
+    Expect "export.warns" ($warn -ne [IntPtr]::Zero -and (Dialog-Text $warn) -match "isn't encrypted") "the dialog warns the file isn't encrypted"
+    $files = @(Get-ChildItem $out -Recurse -ErrorAction SilentlyContinue)
+    Expect "export.nothing-before-ok" ($files.Count -eq 0) "nothing is written before the warning is accepted"
+    if ($warn -ne [IntPtr]::Zero) { Press-Ok $warn }
+    $save = Find-Dialog "Export note" 6000
+    if ($save -eq [IntPtr]::Zero) { Expect "export.save" $false "the save dialog did not open" }
+    else {
+        $name = [Hp]::Children($save, "Edit", $true) | Select-Object -First 1
+        [Hp]::SetText($name, (Join-Path $out "Sample note.md"))
+        Press-Ok $save
+        Start-Sleep -Seconds 2
+        $md = Join-Path $out "Sample note.md"
+        Expect "export.file" (Test-Path $md) "the markdown file was written"
+        if (Test-Path $md) {
+            $text = Get-Content $md -Raw
+            $m = [regex]::Match($text, '!\[image\]\(([^)]+)\)')
+            $img = if ($m.Success) { Join-Path $out ([Uri]::UnescapeDataString($m.Groups[1].Value)) } else { "" }
+            Expect "export.image-link" ($m.Success -and (Test-Path $img)) ("the image link points at a file beside the markdown ({0})" -f $m.Groups[1].Value)
+            if ($img -and (Test-Path $img)) {
+                $b = [IO.File]::ReadAllBytes($img)
+                Expect "export.image-png" ($b.Length -gt 100 -and $b[1] -eq 0x50 -and $b[2] -eq 0x4E -and $b[3] -eq 0x47) "the image file is a PNG"
+            }
+        }
+    }
+    Stop-App
+}
+
+# ---- Run ----
+
+if ($NoRun) { return }
+
+$chosen = if ($Only.Count) { $Only | ForEach-Object { $_ -split "," } } else { $checks.Keys }
+$null = Get-Clipboard -Raw   # touch it so a locked clipboard fails early
+try {
+    foreach ($name in $chosen) {
+        if (-not $checks.Contains($name)) { Result $name "FAIL" "no such check; known: $($checks.Keys -join ', ')"; continue }
+        try { & $checks[$name] }
+        catch { Result $name "FAIL" ("script error: " + $_.Exception.Message) }
+        finally { Stop-App }
+    }
+} finally { Stop-App }
+
+$header = "`n## Run {0}, {1}`n" -f (Get-Date -Format "yyyy-MM-dd HH:mm"), (git -C (Split-Path $PSScriptRoot) rev-parse --short HEAD)
+if (-not (Test-Path $Results)) {
+    Set-Content -Path $Results -Encoding UTF8 -Value "# Check results`n`nOne section per run of tools\checks.ps1. Each line is time, result, check id, what was seen."
+}
+Add-Content -Path $Results -Encoding UTF8 -Value ($header + ($script:lines -join "`n"))
+Write-Host ("`n{0} lines written to {1}, {2} failed" -f $script:lines.Count, $Results, $script:failed)
+exit ([int]($script:failed -gt 0))
