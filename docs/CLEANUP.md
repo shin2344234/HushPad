@@ -274,3 +274,13 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - The NM_FORCE_HC variable is set only inside the `panellookhc` check and removed in a finally block.
 - The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
 - No other files, emulators or ports were used.
+
+## HP-59 (2026-12-06)
+
+- Removed the blanket `#![allow(dead_code)]` from nine src/editor files and the three `#[allow(dead_code)]` items in src/vault.rs and src/clipboard.rs, then removed or test-gated what the compiler flagged: `CaretState::click`, `Row::end` and `Sealed::len` were deleted; `Buffer::capacity`, `Document::picture_count`, `History::can_undo`, `can_redo` and `len` are now `#[cfg(test)]`. These are source edits, kept in git, so nothing went to the archive.
+- Removed the unused `Win32_UI_Controls_RichEdit` feature from Cargo.toml. To bring it back, add the line to the windows features list.
+- Reworded six comments that still named RichEdit and deleted the "nothing calls this until HP-32" notes.
+- Kept on purpose: the debug-only NM_FORCE_HC switch and the uxtheme ordinal 135/136 menu call (D-029), and examples/hp2_spike.rs with its dev-dependency (HP-2 evidence).
+- Debug Hushpad, started by `tools/checks.ps1 -Only clipboard,wrap,tasks,findpaint,panel,open`, was stopped each time by Stop-App, by PID. No hushpad process is left. The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
+- README line 72 still describes RichEdit; HP-60 owns the README numbers and text.
+- No other files, emulators or ports were used.

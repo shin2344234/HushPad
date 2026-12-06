@@ -973,8 +973,6 @@ impl Vault {
 
 }
 
-// The library panel and dialog (HP-47 on) are the first callers.
-#[allow(dead_code)]
 impl Vault {
     // ---- Library ----
 
@@ -1273,8 +1271,6 @@ impl Vault {
 
     // ---- Note passwords ----
 
-    // Nothing calls the two blob methods until the editor control is switched on (HP-32).
-    #[allow(dead_code)]
     /// Encrypts in-memory data under the vault key for the editor's undo history. The result is
     /// the nonce then the ciphertext. `aad` ties it to its use, such as the note's id.
     pub fn seal_blob(&self, aad: &[u8], plain: &[u8]) -> Vec<u8> {
@@ -1283,7 +1279,6 @@ impl Vault {
     }
 
     /// Opens what `seal_blob` made. None for a wrong key, other `aad` or damaged bytes.
-    #[allow(dead_code)]
     pub fn open_blob(&self, aad: &[u8], blob: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         let (nonce, sealed) = blob.split_at_checked(NONCE_LEN)?;
         open(&self.key, nonce, aad, sealed)

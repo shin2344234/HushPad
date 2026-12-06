@@ -2,7 +2,7 @@
 //! cell and indent moves on Tab, and formatting shortcuts.
 //!
 //! Every function takes the note as UTF-16 with `\r` between paragraphs, the
-//! way RichEdit stores it, and returns the edit to make. Positions are UTF-16.
+//! way the editor stores it, and returns the edit to make. Positions are UTF-16.
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Edit {
@@ -185,8 +185,8 @@ fn new_row(indent: &str, cells: usize) -> String {
 pub fn on_enter(text: &[u16], (sel_start, sel_end): (u32, u32), shift: bool) -> Option<Edit> {
     let (s, e) = (sel_start as usize, sel_end as usize);
     if shift {
-        // A plain paragraph break. RichEdit's own Shift+Enter inserts a soft
-        // line break character that markdown doesn't know.
+        // A plain paragraph break, since markdown doesn't know a soft
+        // line break character.
         return Some(Edit::replace(s, e, "\r", (s + 1, s + 1)));
     }
     if s != e {
@@ -295,7 +295,7 @@ pub fn on_tab(text: &[u16], (sel_start, sel_end): (u32, u32), shift: bool) -> Op
     let line_range = line_at(text, s);
     let (ls, le) = line_range;
     if e > le {
-        // Multi-line selections keep RichEdit's own Tab.
+        // Multi-line selections keep the editor's own Tab.
         return None;
     }
     let line = line_text(text, line_range);

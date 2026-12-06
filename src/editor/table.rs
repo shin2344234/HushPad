@@ -3,9 +3,6 @@
 //! shapes each cell once into glyph data, and `draw` paints the grid over the
 //! source lines' rows. Cells hold `ShapedLine` values, never text.
 
-// Nothing calls this until the editor control is switched on (HP-32).
-#![allow(dead_code)]
-
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1RenderTarget};
 use windows::core::Result;
@@ -20,7 +17,6 @@ pub const MIN_COL: f32 = 40.0;
 pub struct Row {
     /// Byte offsets of the source line, without its line break.
     pub start: usize,
-    pub end: usize,
     /// The `|---|---|` line under the header, drawn as a rule.
     pub delimiter: bool,
     pub cells: Vec<ShapedLine>,
@@ -74,7 +70,7 @@ pub fn build(renderer: &Renderer, doc: &markdown::Doc, bytes: &[usize]) -> Resul
                     cells.push(cell);
                 }
             }
-            rows.push(Row { start: at(r.start), end: at(r.end), delimiter: r.delimiter, cells });
+            rows.push(Row { start: at(r.start), delimiter: r.delimiter, cells });
         }
         out.push(Table { start: at(t.start), end: at(t.end), rows, aligns: t.aligns.clone(), widths, grid: true });
     }
@@ -171,7 +167,7 @@ mod tests {
         assert_eq!(t.rows.len(), 3);
         assert!(t.rows[1].delimiter && t.rows[1].cells.is_empty());
         assert_eq!(t.rows[0].cells.len(), 2);
-        assert_eq!((t.rows[2].start, t.rows[2].end), (SRC.find("| 1").unwrap(), SRC.len()));
+        assert_eq!(t.rows[2].start, SRC.find("| 1").unwrap());
         // Short cells get the minimum width. A long one is its text plus padding.
         assert_eq!(t.widths[0], MIN_COL);
         let long = &tables(&r, "| a long header cell here |\n|---|\n| x |")[0];

@@ -3,9 +3,6 @@
 //! flags to pick a face for each run and to hide or dim the syntax marks.
 //! HP-26 adds block syntax: headings, quotes, lists, tasks, rules and code.
 
-// Nothing calls this until the editor control is switched on (HP-32).
-#![allow(dead_code)]
-
 use super::render::{BOLD, CODE, DIM, ITALIC, LINK, MARKER, STRIKE};
 use crate::markdown::{self, Style};
 

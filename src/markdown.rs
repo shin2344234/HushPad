@@ -1,6 +1,6 @@
 //! Turns markdown source into styled ranges for the editor.
 //!
-//! Positions are UTF-16 code units, which is what RichEdit counts. The
+//! Positions are UTF-16 code units, which is what the editor counts. The
 //! editor's text uses `\r` between paragraphs. The caller passes it in
 //! unchanged and this module treats `\r` as a line break.
 

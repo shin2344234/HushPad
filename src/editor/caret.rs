@@ -5,9 +5,6 @@
 //! spot is column 0 of the next row. Mapping a glyph column to a buffer offset
 //! belongs to typing (HP-14).
 
-// Nothing calls this until the editor control is switched on (HP-32).
-#![allow(dead_code)]
-
 use super::render::ShapedLine;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -77,12 +74,6 @@ pub struct CaretState {
 impl CaretState {
     pub fn at(caret: Caret) -> Self {
         CaretState { caret, goal_x: None }
-    }
-
-    /// Places the caret from a click.
-    pub fn click(&mut self, rows: &[ShapedLine], line_height: f32, x: f32, y: f32) {
-        self.caret = hit_test(rows, line_height, x, y);
-        self.goal_x = None;
     }
 
     /// Moves the caret. `page_rows` is how many rows fit in the view.

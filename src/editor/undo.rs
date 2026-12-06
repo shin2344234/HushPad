@@ -7,9 +7,6 @@
 //! allocation before it releases it, whether the step is dropped, trimmed off
 //! the old end, or grows while typing joins it.
 
-// Nothing calls this until the editor control is switched on (HP-32).
-#![allow(dead_code)]
-
 use std::collections::VecDeque;
 
 use zeroize::Zeroizing;
@@ -65,14 +62,17 @@ fn blank(c: Option<char>) -> bool {
 }
 
 impl History {
+    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
+    #[cfg(test)]
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.undo.len()
     }
@@ -159,12 +159,6 @@ impl History {
 /// A history sealed under the vault key. The bytes are ciphertext only, held in memory across a
 /// lock and never written anywhere, so quitting drops them.
 pub struct Sealed(Vec<u8>);
-
-impl Sealed {
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-}
 
 fn put(out: &mut Vec<u8>, n: usize) {
     out.extend_from_slice(&(n as u64).to_le_bytes());

@@ -51,8 +51,7 @@ fn encode(text: &str) -> Zeroizing<Vec<u8>> {
 
 /// Reads the clipboard's plain text, with line breaks as the clipboard holds
 /// them. The result is overwritten when dropped.
-// Used by the new editor control, which nothing creates until HP-32.
-#[allow(dead_code)]
+#[cfg_attr(test, allow(dead_code))] // the editor's tests use a fake clipboard
 pub fn read_text(owner: HWND) -> Option<Zeroizing<String>> {
     unsafe {
         OpenClipboard(Some(owner)).ok()?;

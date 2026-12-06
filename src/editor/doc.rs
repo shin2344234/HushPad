@@ -4,9 +4,6 @@
 //! caret back, and calls the change hook. The control points the hook at the
 //! parent's EN_CHANGE, which marks the note unsaved and starts the autosave.
 
-// Nothing calls this until the editor control is switched on (HP-32).
-#![allow(dead_code)]
-
 use windows::core::Result;
 use zeroize::Zeroizing;
 
@@ -161,6 +158,7 @@ impl Document {
     }
 
     /// The note's images that have a picture. Draw the ones whose `grid` is set with `image::draw`.
+    #[cfg(test)]
     pub fn picture_count(&self) -> usize {
         self.pictures.len()
     }

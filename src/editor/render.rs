@@ -5,9 +5,6 @@
 //! glyph indices and metrics and no text, so the renderer never receives the
 //! note string.
 
-// Nothing calls this until the editor control is switched on (HP-32).
-#![allow(dead_code)]
-
 use std::mem::{ManuallyDrop, size_of};
 use std::ops::Range;
 

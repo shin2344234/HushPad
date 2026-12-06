@@ -3,9 +3,6 @@
 //! line's rows. `Document` adds blank rows under the hidden line so the picture
 //! has room. While the caret is on the line the markdown shows and no picture draws.
 
-// Nothing calls this until the editor control is switched on (HP-32).
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D_RECT_F, D2D_SIZE_U};

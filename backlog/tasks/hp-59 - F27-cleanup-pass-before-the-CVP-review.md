@@ -1,10 +1,10 @@
 ---
 id: HP-59
 title: 'F27: cleanup pass before the CVP review'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06T05:26:21Z'
-updated_date: '2026-12-06T17:25:33Z'
+updated_date: '2026-12-06T17:47:35Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -80,15 +80,21 @@ Files: whole crate, Cargo.toml.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Dead code, RichEdit leftovers and unused crate features are removed
-- [ ] #2 What can be simplified without changing behavior is simplified
-- [ ] #3 cargo build --release and cargo test pass with no new warnings
+- [x] #1 Dead code, RichEdit leftovers and unused crate features are removed
+- [x] #2 What can be simplified without changing behavior is simplified
+- [x] #3 cargo build --release and cargo test pass with no new warnings
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Removed blanket allow(dead_code) and the RichEdit crate feature, deleted three unused items, test-gated five, reworded stale comments. release build 0 warnings, cargo test 210 pass, live checks clipboard wrap tasks findpaint panel open pass. README RichEdit line left for HP-60.
+<!-- SECTION:NOTES:END -->

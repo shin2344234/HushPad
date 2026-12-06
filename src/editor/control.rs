@@ -2,11 +2,8 @@
 //! characters in WM_CHAR. The window never creates an IME composition window
 //! and registers no TSF text store, so Windows falls back to WM_CHAR for every
 //! input method, including the Win+. emoji panel. It tells its parent about an
-//! edit with the same EN_CHANGE notice RichEdit sends, which marks the note
+//! edit with the same EN_CHANGE notice an edit control sends, which marks the note
 //! unsaved and starts the 500 ms autosave in `window.rs`.
-
-// Nothing creates this window until the editor control is switched on (HP-32).
-#![allow(dead_code)]
 
 use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -320,6 +317,7 @@ enum Spot {
 
 /// Whether `w` is an editor window made by `create` on this thread, so its
 /// GWLP_USERDATA holds a `Document`.
+#[cfg_attr(test, allow(dead_code))]
 fn is_editor(w: HWND) -> bool {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId};

@@ -2,9 +2,6 @@
 //! allocation, and any allocation that stops being used is overwritten
 //! before it is released, so growing or shrinking leaves no stale copy.
 
-// Nothing calls this until the editor control is built (HP-11 onward).
-#![allow(dead_code)]
-
 use std::ops::Range;
 
 use zeroize::Zeroize;
@@ -38,6 +35,7 @@ impl Buffer {
         self.len
     }
 
+    #[cfg(test)]
     pub fn capacity(&self) -> usize {
         self.bytes.len()
     }

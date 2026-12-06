@@ -900,3 +900,37 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 
 ## HP-79 side-by-side comparison (2026-12-06)
 Screenshots of the notes screen with the panel open were taken by `tools/checks.ps1 -Only panellook,panellookhc` (files hp79-panellook.png and hp79-panellookhc.png in %TEMP%) and compared by eye and by pixel probes. Dark palette: the panel's background matches the notes screen (1E1F22), the first row shows the tab strip's selected fill (2B2D31), the row under the pointer shows its hover fill (25272B), and names use the tab strip's font. The search box, the scroll bar and the right-click menu are dark. High contrast was simulated with the debug-only NM_FORCE_HC switch, which turns on the system-color path without changing the desktop theme: the panel then uses COLOR_WINDOW, COLOR_BTNFACE and COLOR_WINDOWTEXT like the tab strip and the editor, and the menu keeps the system look. A real high-contrast theme still needs the manual check in docs/manual-checks.md.
+
+## Run 2026-12-06 11:47, 725164e
+- 2026-12-06 11:44:27 | PASS | clipboard.paste | the copied note text is on the clipboard as plain text
+- 2026-12-06 11:44:27 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
+- 2026-12-06 11:44:58 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
+- 2026-12-06 11:45:31 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
+- 2026-12-06 11:45:34 | PASS | wrap.default-on | a fresh sample vault has Wrap long lines on
+- 2026-12-06 11:45:37 | PASS | wrap.saved-off | turning the switch off is saved in the vault settings
+- 2026-12-06 11:45:45 | PASS | tasks.setup | the link and the open task are the note's first two lines (read '[hp38](http://127.0.0.1:65264/hp38) / - [ ] hp38 box / - [ ] # Hushpad')
+- 2026-12-06 11:45:54 | PASS | tasks.hand | the hand shows over the task box (at 8,21) and over the link only with Ctrl (at 8,1)
+- 2026-12-06 11:46:01 | PASS | tasks.click-checks | a plain click on the task box turned [ ] into [x]
+- 2026-12-06 11:46:01 | PASS | tasks.click-autosaves | the autosave wrote the note within 2 seconds of the click (1 file(s) in notes\ changed)
+- 2026-12-06 11:46:04 | PASS | tasks.click-clears | a second plain click turned [x] back into [ ]
+- 2026-12-06 11:46:20 | PASS | tasks.ctrl-click-opens | Ctrl+click on the http link opened it in the default browser (1 request(s) for /hp38 reached the listener)
+- 2026-12-06 11:46:29 | PASS | tasks.plain-click-caret | a plain click on the link opened nothing (0 request(s)) and placed the caret in it (first line now '[Qhp38](http://127.0.0.1:65264/hp38)')
+- 2026-12-06 11:46:34 | PASS | findpaint.f3-next | the editor shows the new match with no further input (changed share 0.83%)
+- 2026-12-06 11:46:35 | PASS | findpaint.f3-next-again | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 11:46:36 | PASS | findpaint.shift-f3-previous | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 11:46:38 | PASS | findpaint.search-all-hit | opening a Search all hit shows the match with no further input (changed share 0.68%)
+- 2026-12-06 11:46:43 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 11:46:43 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 11:46:43 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 11:46:44 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 11:46:44 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 11:46:52 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 11:46:52 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 11:47:04 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+- 2026-12-06 11:47:14 | PASS | open.setup | two notes are in the library and one tab is open (rows Plans,Secret, tabs 1)
+- 2026-12-06 11:47:14 | PASS | open.arrows | Down and Up move the selection (saw Plans, Secret, Plans)
+- 2026-12-06 11:47:15 | PASS | open.enter | Enter on Plans opens it as a second tab and the library keeps one note (tabs 2, rows Secret, visible editors 1)
+- 2026-12-06 11:47:16 | PASS | open.double-click | a double-click opens the other note (tabs 3, rows )
+- 2026-12-06 11:47:16 | PASS | open.password-asked | the password note opens locked and asks for its password
+- 2026-12-06 11:47:20 | PASS | open.password-opens | its own password opens it
+- 2026-12-06 11:47:22 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')

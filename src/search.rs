@@ -1,6 +1,6 @@
 //! Case-insensitive matching over a note's text, for Ctrl+Shift+F.
 //!
-//! Text here is RichEdit's: UTF-16 with `\r` between paragraphs. Folding
+//! Text here is the editor's: UTF-16 with `\r` between paragraphs. Folding
 //! case one code unit at a time keeps every offset valid in the original.
 
 use std::collections::HashSet;
