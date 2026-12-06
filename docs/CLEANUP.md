@@ -5,6 +5,10 @@
 
 Nothing needed cleaning. Tests used temp folders that they delete themselves, and no process was started.
 
+## HP-44 (2026-12-05)
+
+Installer build output went to installer/Output and target/release, both gitignored. Left in place, since the next build overwrites them. No process was started that is still running.
+
 ## HP-9 (2026-12-05)
 
 Nothing needed cleaning. Tests used temp folders that the TempDir helper removes. No processes were started and no files were moved.
@@ -23,3 +27,6 @@ Started two debug processes (PIDs 37236 and 44692). The second exited on its own
 
 ## HP-4 (2026-12-05)
 Started one debug sample process (PID 68352) and stopped it by PID; no hushpad process was left. The scripts used for the run are in the session scratchpad. The installed Hushpad was not running or touched. Nothing else to clean.
+
+## HP-10 (2026-12-05)
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, no app, vault or processes.
