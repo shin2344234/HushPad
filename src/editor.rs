@@ -43,8 +43,9 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(parent: HWND, note_id: String) -> Option<Self> {
+    pub fn new(parent: HWND, note_id: String, wrap: bool) -> Option<Self> {
         let hwnd = control::create(Some(parent), CONTROL_ID)?;
+        control::set_wrap(hwnd, wrap);
         // The window shows the active tab's editor and hides the rest.
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -184,10 +185,25 @@ mod tests {
     }
 
     #[test]
+    fn wrap_setting_decides_the_horizontal_scrollbar() {
+        use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, WS_HSCROLL};
+        let p = parent();
+        let bar = |h: HWND| unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_HSCROLL.0 != 0 };
+        let ed = Editor::new(p, "t".into(), false).unwrap();
+        assert!(bar(ed.hwnd));
+        control::set_wrap(ed.hwnd, true);
+        assert!(!bar(ed.hwnd));
+        ed.wipe();
+        let ed = Editor::new(p, "t".into(), true).unwrap();
+        assert!(!bar(ed.hwnd));
+        ed.wipe();
+    }
+
+    #[test]
     fn text_survives_save_and_load_unchanged() {
         let p = parent();
         for original in ["", "a", "a\n", "line one\n\n- item\n", "😀 **x**\n| a | b |"] {
-            let mut ed = Editor::new(p, "t".into()).unwrap();
+            let mut ed = Editor::new(p, "t".into(), true).unwrap();
             ed.set_text(original);
             let saved = ed.text_for_save();
             assert_eq!(saved.as_str(), original);
@@ -199,7 +215,7 @@ mod tests {
 
     #[test]
     fn loading_a_note_leaves_nothing_to_undo_and_sets_the_title() {
-        let mut ed = Editor::new(parent(), "t".into()).unwrap();
+        let mut ed = Editor::new(parent(), "t".into(), true).unwrap();
         ed.set_text("# loaded\r\nline two");
         assert_eq!(ed.text_for_save().as_str(), "# loaded\nline two");
         assert_eq!(ed.title, "loaded");
@@ -211,7 +227,7 @@ mod tests {
 
     #[test]
     fn find_and_selection_use_the_search_units() {
-        let mut ed = Editor::new(parent(), "t".into()).unwrap();
+        let mut ed = Editor::new(parent(), "t".into(), true).unwrap();
         ed.set_text("one two\nthree two");
         let needle: Vec<u16> = "two".encode_utf16().collect();
         assert_eq!(ed.find(&needle, 0, true), Some((4, 7)));
@@ -224,7 +240,7 @@ mod tests {
 
     #[test]
     fn an_image_goes_on_its_own_line_and_marks_the_note_unsaved() {
-        let mut ed = Editor::new(parent(), "t".into()).unwrap();
+        let mut ed = Editor::new(parent(), "t".into(), true).unwrap();
         ed.set_text("abc");
         ed.select_and_reveal(3, 3);
         ed.insert_image("0123456789abcdef");

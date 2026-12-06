@@ -564,9 +564,10 @@ fn unlock(mut v: Vault) {
             return;
         }
     };
+    let wrap = v.header.settings.wrap_long_lines;
     let mut editors = Vec::new();
     for (id, text) in &loaded.notes {
-        if let Some(mut ed) = Editor::new(hwnd, id.clone()) {
+        if let Some(mut ed) = Editor::new(hwnd, id.clone(), wrap) {
             match text {
                 Some(text) => {
                     ed.set_images(v.image_source(id));
@@ -583,7 +584,7 @@ fn unlock(mut v: Vault) {
     let fresh = editors.is_empty();
     if fresh {
         let id = vault::new_note_id();
-        if let Some(mut ed) = Editor::new(hwnd, id.clone()) {
+        if let Some(mut ed) = Editor::new(hwnd, id.clone(), wrap) {
             ed.set_images(v.image_source(&id));
             ed.unsaved = true;
             editors.push(ed);

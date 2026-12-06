@@ -942,7 +942,8 @@ fn drop_tab(hwnd: HWND, lparam: isize) -> Option<HWND> {
 fn new_editor(hwnd: HWND) -> Option<Editor> {
     let id = crate::vault::new_note_id();
     let source = with_app(|app| app.vault.as_ref().and_then(|v| v.image_source(&id))).flatten();
-    let mut ed = Editor::new(hwnd, id)?;
+    let wrap = with_app(|app| app.settings.wrap_long_lines).unwrap_or(true);
+    let mut ed = Editor::new(hwnd, id, wrap)?;
     ed.set_images(source);
     ed.unsaved = true;
     Some(ed)
