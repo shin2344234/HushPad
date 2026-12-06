@@ -539,6 +539,32 @@ pub fn wipe(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What a wrong recovery key did to the vault.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecoveryFailure {
+    /// Wait this many seconds before the next try: 1, 2, 4 and so on up to 5 minutes.
+    Wait(u64),
+    /// The erase-after-N limit was reached and every vault file is gone.
+    Erased,
+}
+
+/// Counts a wrong recovery key in the header, then either writes the new
+/// count and delay or, when the opt-in limit is reached, wipes the vault.
+pub fn recovery_failed(dir: &Path, now: u64) -> Result<RecoveryFailure> {
+    let mut header = read_header(dir)?;
+    header.failures.count += 1;
+    let delay = (1u64 << (header.failures.count - 1).min(9)).min(300);
+    header.failures.until = now + delay;
+    if let Some(limit) = header.settings.wipe_after
+        && header.failures.count >= limit
+    {
+        wipe(dir)?;
+        return Ok(RecoveryFailure::Erased);
+    }
+    write_header(dir, &header)?;
+    Ok(RecoveryFailure::Wait(delay))
+}
+
 pub fn new_note_id() -> String {
     hex(&random::<16>())
 }
@@ -954,6 +980,12 @@ impl Vault {
     pub fn write_header(&self) -> Result<()> {
         write_header(&self.dir, &self.header)
     }
+
+    /// The right recovery key was entered: the wrong-key count starts over.
+    pub fn reset_recovery_failures(&mut self) -> Result<()> {
+        self.header.failures = Failures::default();
+        self.write_header()
+    }
 }
 
 #[cfg(test)]
@@ -1266,6 +1298,50 @@ mod tests {
         v.load().unwrap();
         let failures = &v.note_lock(ID_A).unwrap().failures;
         assert_eq!((failures.count, failures.until), (3, 104));
+    }
+
+    #[test]
+    fn wrong_recovery_keys_back_off_and_persist() {
+        let tmp = TempDir::new("recovery-failures");
+        Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let waits: Vec<u64> = (0..12)
+            .map(|_| match recovery_failed(&tmp.0, 1000).unwrap() {
+                RecoveryFailure::Wait(w) => w,
+                RecoveryFailure::Erased => panic!("erase is off"),
+            })
+            .collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300]);
+        let failures = read_header(&tmp.0).unwrap().failures;
+        assert_eq!((failures.count, failures.until), (12, 1300));
+    }
+
+    #[test]
+    fn right_recovery_key_resets_the_count() {
+        let tmp = TempDir::new("recovery-reset");
+        let entropy = [1u8; 32];
+        Vault::create(&tmp.0, &entropy, FAST).unwrap();
+        recovery_failed(&tmp.0, 50).unwrap();
+        recovery_failed(&tmp.0, 50).unwrap();
+        assert_eq!(read_header(&tmp.0).unwrap().failures.count, 2);
+        let mut v = Vault::open_with_recovery(&tmp.0, read_header(&tmp.0).unwrap(), &entropy).unwrap();
+        v.reset_recovery_failures().unwrap();
+        assert_eq!(read_header(&tmp.0).unwrap().failures, Failures::default());
+        assert_eq!(recovery_failed(&tmp.0, 50).unwrap(), RecoveryFailure::Wait(1));
+    }
+
+    #[test]
+    fn nth_wrong_recovery_key_erases_the_vault() {
+        let tmp = TempDir::new("recovery-erase");
+        Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        let mut header = read_header(&tmp.0).unwrap();
+        header.settings.wipe_after = Some(3);
+        write_header(&tmp.0, &header).unwrap();
+        assert_eq!(recovery_failed(&tmp.0, 0).unwrap(), RecoveryFailure::Wait(1));
+        assert_eq!(recovery_failed(&tmp.0, 0).unwrap(), RecoveryFailure::Wait(2));
+        assert!(tmp.0.join("vault.json").exists());
+        assert_eq!(recovery_failed(&tmp.0, 0).unwrap(), RecoveryFailure::Erased);
+        assert!(!tmp.0.join("vault.json").exists());
+        assert!(!tmp.0.join("notes").exists());
     }
 
     #[test]
