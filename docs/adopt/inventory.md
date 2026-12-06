@@ -54,7 +54,7 @@ Feature IDs are new. The README has none.
 | F28 | Drag tabs to reorder | Built | `src/tabs.rs` `slot_at`, `moved_slot`, tests `drag_slots`, `moved_slot_stops_at_the_ends`; `src/window.rs` `Press::Tab { dragging }`, `move_active` | Kept and documented (P0.2). Ctrl+Shift+PgUp/PgDn move the current tab one slot, no wrap (P0.32, HP-45). Live check pending |
 | F29 | Tab close (x) and new (+) buttons on the tab strip | Partial | `src/tabs.rs` `close_rect`, `plus_rect`; test `buttons_sit_right_of_the_tab_area` | In no doc. The x button deletes the note, behind the same confirm as Ctrl+W. Missing: the close confirm must offer Move to library (default), Delete, Cancel (P0.46) |
 | F30 | Click a task box to check it; Ctrl+click a link to open it in the browser | Built (unverified) | `src/window.rs` `on_editor_click` (`toggle_task_at`, `open_url`) | In no doc |
-| F31 | Hushpad's own editor control in place of RichEdit | Missing | | Added P0.12, D-012. Rebuilds the editing behind F6 to F11, F22 and F30 |
+| F31 | Hushpad's own editor control in place of RichEdit | Missing | `src/editor/buffer.rs` (wiping text buffer, HP-10) | Added P0.12, D-012. Rebuilds the editing behind F6 to F11, F22 and F30 |
 | F32 | High contrast: follow Windows high-contrast colors | Missing | | Added P0.20. No code reads the setting today |
 | F33 | Put notes away in named folders and reopen them | Missing | | Added P0.34. Full folder management and search in v1 |
 

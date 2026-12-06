@@ -1,10 +1,10 @@
 ---
 id: HP-10
 title: 'F31: add a text buffer that wipes on free and resize'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T05:26:06Z'
-updated_date: '2026-12-06T05:36:52Z'
+updated_date: '2026-12-06T05:38:24Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -23,16 +23,16 @@ Files: src/secret.rs, new module under src/editor.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Given a buffer holds note text, when it is freed or resized, then it is overwritten first
-- [ ] #2 Unit tests cover free, grow and shrink
+- [x] #1 Given a buffer holds note text, when it is freed or resized, then it is overwritten first
+- [x] #2 Unit tests cover free, grow and shrink
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -49,3 +49,9 @@ Files: src/secret.rs, new module under src/editor.
 <!-- SECTION:NOTES:BEGIN -->
 Files: src/editor/buffer.rs, src/editor.rs
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added src/editor/buffer.rs, a UTF-8 Buffer over a zero-filled allocation. Free, grow and shrink overwrite the old allocation before release, and deletes zero the vacated tail. Six unit tests cover free, grow, shrink, delete and UTF-8 edits.
+<!-- SECTION:FINAL_SUMMARY:END -->

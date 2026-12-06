@@ -27,6 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BSTR, Interface, PCWSTR, w};
 
+mod buffer;
+
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::autoformat::Edit;
