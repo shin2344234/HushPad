@@ -154,6 +154,15 @@ pub fn set_wrap(hwnd: HWND, wrap: bool) {
     }
 }
 
+/// Selects a range of search units in the editor window `hwnd`, scrolls to it, and repaints so
+/// the selection shows at once and the scrollbar follows the new scroll position.
+pub fn select_and_reveal(hwnd: HWND, start: u32, end: u32) {
+    if let Some(d) = doc(hwnd) {
+        d.select_and_reveal(start, end);
+        sync_bar(hwnd);
+    }
+}
+
 /// Whether the window has its horizontal scrollbar.
 fn has_bar(hwnd: HWND) -> bool {
     unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_HSCROLL.0 != 0 }

@@ -1553,6 +1553,49 @@ $checks["locklib"] = {
     Expect "locklib.search-gone" ($typed -eq "") ("the search box holds no text after the lock (text '{0}')" -f $typed)
 }
 
+# ---- Repaint after find (F31, HP-75) ----
+# Grabs only the editor's own rectangle, so the find bar's "1 of 3" never counts as a change.
+function Grab-Editor($edit) {
+    $o = [Hp]::ClientOrigin($edit); $s = [Hp]::ClientSize($edit)
+    $bmp = New-Object System.Drawing.Bitmap $s[0], $s[1]
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($o[0], $o[1], 0, 0, (New-Object System.Drawing.Size $s[0], $s[1]))
+    $g.Dispose()
+    $bmp
+}
+$checks["findpaint"] = {
+    Start-App
+    $edit = (Editors)[0]
+    Focus-App
+    [Hp]::Chord(0x11, 0x46)   # Ctrl+F
+    Start-Sleep -Milliseconds 600
+    $bar = [IntPtr](@([Hp]::Children($script:hwnd, "Edit", $true)) | Where-Object { [Hp]::Visible([IntPtr]$_) } | Select-Object -First 1)
+    [Hp]::SetText($bar, "some")   # the sample note says "some" three times, all in view
+    Start-Sleep -Milliseconds 800
+    $g0 = Grab-Editor $edit
+    # Each step only presses a key in the find bar, so a change in the editor is the repaint alone.
+    $steps = @(
+        @("f3-next", { [Hp]::Key(0x72) }),
+        @("f3-next-again", { [Hp]::Key(0x72) }),
+        @("shift-f3-previous", { [Hp]::Chord(0x10, 0x72) }))
+    foreach ($s in $steps) {
+        & $s[1]
+        Start-Sleep -Milliseconds 800
+        $g1 = Grab-Editor $edit
+        $share = Diff-Share $g0 $g1
+        Expect ("findpaint." + $s[0]) ($share -gt 0.001) ("the editor shows the new match with no further input (changed share {0:P2})" -f $share)
+        $g0.Dispose(); $g0 = $g1
+    }
+    # Search all (Ctrl+Shift+F) lists the three hits; Enter opens the first and selects it.
+    [Hp]::KeyDown(0x11); [Hp]::KeyDown(0x10); [Hp]::KeyDown(0x46); [Hp]::KeyUp(0x46); [Hp]::KeyUp(0x10); [Hp]::KeyUp(0x11)
+    Start-Sleep -Milliseconds 800
+    [Hp]::Key(0x0D)
+    Start-Sleep -Milliseconds 800
+    $g1 = Grab-Editor $edit
+    $share = Diff-Share $g0 $g1
+    Expect "findpaint.search-all-hit" ($share -gt 0.001) ("opening a Search all hit shows the match with no further input (changed share {0:P2})" -f $share)
+}
+
 # ---- Run ----
 
 if ($NoRun) { return }

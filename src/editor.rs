@@ -159,9 +159,7 @@ impl Editor {
 
     /// Selects a range of `read_text` units and scrolls to show it.
     pub fn select_and_reveal(&mut self, start: u32, end: u32) {
-        if let Some(d) = self.doc() {
-            d.select_and_reveal(start, end);
-        }
+        control::select_and_reveal(self.hwnd, start, end);
     }
 
     /// Puts an image of this note on a line of its own at the caret.
@@ -260,6 +258,26 @@ mod tests {
         assert_eq!(ed.selection(), (4, 7));
         assert_eq!(ed.count_matches(&needle, 4), (2, 1));
         assert!(!ed.is_empty());
+        ed.wipe();
+    }
+
+    #[test]
+    fn selecting_a_match_invalidates_the_window() {
+        use windows::Win32::Graphics::Gdi::{GetUpdateRect, ValidateRect};
+        use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNA, ShowWindow};
+        let p = parent();
+        let mut ed = Editor::new(p, "t".into(), true).unwrap();
+        ed.set_text("one two\nthree two");
+        unsafe {
+            // A hidden window never keeps an update region.
+            let _ = ShowWindow(p, SW_SHOWNA);
+            let _ = ShowWindow(ed.hwnd, SW_SHOWNA);
+            let _ = windows::Win32::UI::WindowsAndMessaging::MoveWindow(ed.hwnd, 0, 0, 300, 200, false);
+            let _ = ValidateRect(Some(ed.hwnd), None);
+            assert!(!GetUpdateRect(ed.hwnd, None, false).as_bool());
+        }
+        ed.select_and_reveal(4, 7);
+        assert!(unsafe { GetUpdateRect(ed.hwnd, None, false).as_bool() });
         ed.wipe();
     }
 

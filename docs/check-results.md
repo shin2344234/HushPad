@@ -703,3 +703,18 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 11:23:14 | PASS | locklib.search-typed | the search narrows the rows (rows Kept)
 - 2026-12-06 11:23:16 | PASS | locklib.rows-gone | the panel is hidden and holds no rows after the lock (0 rows)
 - 2026-12-06 11:23:16 | PASS | locklib.search-gone | the search box holds no text after the lock (text '')
+
+## Run 2026-12-06 11:26, 75a64a7
+- 2026-12-06 11:26:01 | INFO | findpaint.explore | find edit 16449698
+
+## Run 2026-12-06 11:26, 75a64a7
+- 2026-12-06 11:26:38 | PASS | findpaint.f3-next | the editor shows the new match with no further input (changed share 0.83%)
+- 2026-12-06 11:26:39 | PASS | findpaint.f3-next-again | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 11:26:40 | PASS | findpaint.shift-f3-previous | the editor shows the new match with no further input (changed share 0.68%)
+- 2026-12-06 11:26:42 | PASS | findpaint.search-all-hit | opening a Search all hit shows the match with no further input (changed share 0.68%)
+
+## Run 2026-12-06 11:26, 75a64a7
+- 2026-12-06 11:26:53 | FAIL | findpaint.f3-next | the editor shows the new match with no further input (changed share 0.00%)
+- 2026-12-06 11:26:54 | FAIL | findpaint.f3-next-again | the editor shows the new match with no further input (changed share 0.00%)
+- 2026-12-06 11:26:55 | FAIL | findpaint.shift-f3-previous | the editor shows the new match with no further input (changed share 0.00%)
+- 2026-12-06 11:26:57 | PASS | findpaint.search-all-hit | opening a Search all hit shows the match with no further input (changed share 0.34%)

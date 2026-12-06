@@ -259,3 +259,10 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - The check holds the sample vault's index.nm open for a moment and releases it in a finally block.
 - The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
 - No other files, emulators or ports were used.
+
+## HP-75 (2026-12-06)
+
+- Debug Hushpad, started by `tools/checks.ps1 -Only findpaint` (three runs, one with the fix temporarily reverted as a negative control), was stopped each time by Stop-App, by PID. No hushpad process is left.
+- The reverted line in `src/editor.rs` was restored from a copy in %TEMP% (editor.rs.bak) before the commit.
+- The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
+- No other files, emulators or ports were used.
