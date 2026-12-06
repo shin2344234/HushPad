@@ -1,10 +1,10 @@
 ---
 id: HP-70
 title: 'F31: route image paste and file drop into the new control'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T14:37:19Z'
-updated_date: '2026-12-06T15:20:05Z'
+updated_date: '2026-12-06T15:28:42Z'
 labels: []
 dependencies:
   - HP-32
