@@ -26,7 +26,7 @@ pub struct MenuState {
     pub unlocked: bool,
     pub lock_after: usize,
     pub lock_on_sleep: bool,
-    /// The show-or-hide shortcut as text, such as "Ctrl+Alt+N".
+    /// The show-or-hide shortcut as text, such as "Ctrl+Alt+D".
     pub hotkey: String,
 }
 

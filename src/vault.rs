@@ -131,11 +131,11 @@ pub struct Hotkey {
 }
 
 impl Default for Hotkey {
-    /// Ctrl+Alt+N. Ctrl+Alt+Space, the first idea, is often taken.
+    /// Ctrl+Alt+D. Ctrl+Alt+Space, the first idea, is often taken.
     fn default() -> Self {
         Self {
             mods: 0x0002 | 0x0001,
-            vk: b'N' as u32,
+            vk: b'D' as u32,
         }
     }
 }
@@ -2500,6 +2500,19 @@ mod tests {
         assert!(s.hide_from_capture);
         assert_eq!(s.hotkey, Hotkey::default());
         assert!(s.wrap_long_lines);
+    }
+
+    #[test]
+    fn default_shortcut_is_ctrl_alt_d() {
+        assert_eq!(Hotkey::default(), Hotkey { mods: 0x0003, vk: b'D' as u32 });
+    }
+
+    #[test]
+    fn a_saved_shortcut_beats_the_default() {
+        let saved = r#"{"lock_after":9,"lock_on_sleep":true,"wipe_after":null,"hotkey":{"mods":3,"vk":78}}"#;
+        let s: Settings = serde_json::from_str(saved).unwrap();
+        assert_eq!(s.hotkey, Hotkey { mods: 3, vk: b'N' as u32 });
+        assert_ne!(s.hotkey, Hotkey::default());
     }
 
     #[test]

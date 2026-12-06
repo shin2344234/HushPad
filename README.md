@@ -12,7 +12,7 @@ Uninstall from Settings, under Apps. The uninstaller removes the sign-in entry a
 
 ## Using it
 
-Press Ctrl+Alt+N to show or hide the window. It reopens where you last left it, on the same monitor and at the same size, maximized if it was. The tray icon does the same with a left click, and its right-click menu holds the lock timer, Lock now, Settings and Exit. If the window is in view, the shortcut hides it. If other windows cover it, the shortcut brings it forward.
+Press Ctrl+Alt+D to show or hide the window. It reopens where you last left it, on the same monitor and at the same size, maximized if it was. The tray icon does the same with a left click, and its right-click menu holds the lock timer, Lock now, Settings and Exit. If the window is in view, the shortcut hides it. If other windows cover it, the shortcut brings it forward.
 
 The first run shows a 24-word recovery key once, then asks Windows Hello to confirm it's you. After that, each unlock asks Windows Hello. The recovery key is the fallback when Hello can't help, for example after a Windows reinstall, on a new PC, or when the PIN was reset. Lose both and the notes are gone. Nobody can recover them.
 

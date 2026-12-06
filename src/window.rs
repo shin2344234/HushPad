@@ -421,7 +421,7 @@ pub fn create() -> Option<HWND> {
         if !register_hotkey(hwnd, Hotkey::default()) && !cfg!(debug_assertions) {
             capture_box(
                 Some(hwnd),
-                w!("Ctrl+Alt+N is already taken by another app. Use the tray icon to open Hushpad."),
+                w!("Ctrl+Alt+D is already taken by another app. Use the tray icon to open Hushpad."),
                 w!("Hushpad"),
                 MB_OK | MB_ICONWARNING,
             );

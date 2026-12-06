@@ -20,10 +20,10 @@ tool such as Notepad++ today and uses the keyboard more than the mouse. A PC wit
 supported in v1, and the README says so. [user: P0.23]
 
 ## Core loop
-1. Press Ctrl+Alt+N anywhere. Hushpad shows where it was left. [doc: README.md]
+1. Press Ctrl+Alt+D anywhere. Hushpad shows where it was left. [doc: README.md]
 2. If locked, Windows Hello unlocks it. [doc: README.md]
 3. Type in a note tab. Markdown renders as you type and saves 500 ms after typing stops. [doc: README.md] [code: src/window.rs SAVE_DELAY_MS]
-4. Press Ctrl+Alt+N or Esc to hide it. [doc: README.md]
+4. Press Ctrl+Alt+D or Esc to hide it. [doc: README.md]
 5. The lock timer, Ctrl+L, or Windows locking or sleeping locks it again. [doc: README.md]
 
 ## v1: IN

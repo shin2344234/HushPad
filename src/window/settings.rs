@@ -112,7 +112,7 @@ fn key_name(vk: u32) -> String {
     }
 }
 
-/// Text for a shortcut, such as "Ctrl+Alt+N".
+/// Text for a shortcut, such as "Ctrl+Alt+D".
 pub(super) fn hotkey_text(hk: Hotkey) -> String {
     let mut parts = Vec::new();
     for (flag, name) in [(MOD_CONTROL.0, "Ctrl"), (MOD_ALT.0, "Alt"), (MOD_SHIFT.0, "Shift"), (MOD_WIN.0, "Win")] {

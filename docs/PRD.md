@@ -16,16 +16,16 @@ recovery key unlocks them. [doc: README.md]
 | Owner | The one Windows account Hushpad is installed for [user: P0.23] | Fast private notes on this PC | Everything. There are no other roles [code: src/vault.rs] |
 
 ## 3. Core loop
-1. Press Ctrl+Alt+N. Hushpad shows on the monitor and at the size it was left. [doc: README.md]
+1. Press Ctrl+Alt+D. Hushpad shows on the monitor and at the size it was left. [doc: README.md]
 2. Windows Hello unlocks the vault if it is locked. [doc: README.md]
 3. Type in a note. Markdown renders as you type, and the note saves 500 ms after typing stops. [doc: README.md]
-4. Press Ctrl+Alt+N or Esc to hide. [doc: README.md]
+4. Press Ctrl+Alt+D or Esc to hide. [doc: README.md]
 5. The timer, Ctrl+L, or Windows locking or sleeping locks the vault. [doc: README.md]
 
 ## 4. Features (this release)
 
 ### F1: Global show/hide shortcut
-- **Flow:** Ctrl+Alt+N anywhere. Visible and uncovered hides it. Covered brings it forward. Hidden shows it. Esc hides. [doc: README.md]
+- **Flow:** Ctrl+Alt+D anywhere. Visible and uncovered hides it. Covered brings it forward. Hidden shows it. Esc hides. [doc: README.md]
 - **Edge cases:** The shortcut is taken by another app: `register_hotkey` returns false and settings shows it. [code: src/window.rs] [user: P0.28]
 - **Acceptance criteria:**
   - [ ] Given Hushpad is hidden, when the shortcut is pressed, then it shows in front. [doc: README.md]
