@@ -31,6 +31,55 @@ pub struct ShapedLine {
     pub glyphs: Vec<u16>,
     pub advances: Vec<f32>,
     pub offsets: Vec<DWRITE_GLYPH_OFFSET>,
+    /// True where the glyph is a blank, so a wrap may break after it.
+    pub blank: Vec<bool>,
+}
+
+impl ShapedLine {
+    fn width(&self) -> f32 {
+        self.advances.iter().sum()
+    }
+
+    fn slice(&self, a: usize, b: usize) -> ShapedLine {
+        ShapedLine {
+            glyphs: self.glyphs[a..b].to_vec(),
+            advances: self.advances[a..b].to_vec(),
+            offsets: self.offsets[a..b].to_vec(),
+            blank: self.blank[a..b].to_vec(),
+        }
+    }
+
+    /// Splits the line into rows no wider than `width`. A row breaks after the
+    /// last blank that fits, or inside a word when the word is wider than the
+    /// row. Every row holds at least one glyph, so the loop always ends.
+    pub fn wrap(&self, width: f32) -> Vec<ShapedLine> {
+        if self.glyphs.is_empty() || self.width() <= width {
+            return vec![self.slice(0, self.glyphs.len())];
+        }
+        let mut rows = Vec::new();
+        let mut start = 0;
+        while start < self.glyphs.len() {
+            let mut used = 0.0;
+            let mut end = start;
+            let mut last_blank = None;
+            while end < self.glyphs.len() && (end == start || used + self.advances[end] <= width) {
+                used += self.advances[end];
+                if self.blank[end] {
+                    last_blank = Some(end + 1);
+                }
+                end += 1;
+            }
+            // Break after the last blank unless the row ran to the end of the line.
+            if end < self.glyphs.len() && !self.blank[end - 1] {
+                if let Some(b) = last_blank {
+                    end = b;
+                }
+            }
+            rows.push(self.slice(start, end));
+            start = end;
+        }
+        rows
+    }
 }
 
 pub struct Renderer {
@@ -79,6 +128,12 @@ impl Renderer {
     /// analyzer reads is zeroed before it is freed.
     pub fn shape(&self, text: &str) -> Result<Vec<ShapedLine>> {
         text.split('\n').map(|l| self.shape_line(l.strip_suffix('\r').unwrap_or(l))).collect()
+    }
+
+    /// Like `shape`, then wraps every line to `width`. Rewrapping on a resize
+    /// means calling `ShapedLine::wrap` again with the new width.
+    pub fn shape_wrapped(&self, text: &str, width: f32) -> Result<Vec<ShapedLine>> {
+        Ok(self.shape(text)?.iter().flat_map(|l| l.wrap(width)).collect())
     }
 
     fn shape_line(&self, line: &str) -> Result<ShapedLine> {
@@ -152,7 +207,17 @@ impl Renderer {
                     offsets.as_mut_ptr(),
                 )?;
             }
-            return Ok(ShapedLine { glyphs, advances, offsets });
+            // The cluster map gives the first glyph of each UTF-16 unit. A glyph is
+            // a blank when a space or tab unit starts it.
+            let mut blank = vec![false; n];
+            for (i, u) in utf16.iter().enumerate() {
+                if *u == 0x20 || *u == 0x09 {
+                    if let Some(b) = blank.get_mut(usize::from(cluster[i])) {
+                        *b = true;
+                    }
+                }
+            }
+            return Ok(ShapedLine { glyphs, advances, offsets, blank });
         }
     }
 
@@ -254,6 +319,40 @@ mod tests {
         assert_eq!(counts, [5, 0, 5, 0]);
         assert!(lines[0].advances.iter().all(|a| *a > 0.0));
         assert!(r.line_height() > 20.0);
+    }
+
+    #[test]
+    fn wraps_at_the_width_and_rewraps_on_resize() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let text = "alpha beta gamma delta epsilon zeta";
+        let full = r.shape(text).unwrap();
+        let total: f32 = full[0].advances.iter().sum();
+        // Wide enough: one row. Narrower: more rows, none wider than the width.
+        assert_eq!(r.shape_wrapped(text, total + 1.0).unwrap().len(), 1);
+        let mut prev = 1;
+        for w in [total * 0.6, total * 0.4, total * 0.25] {
+            let rows = r.shape_wrapped(text, w).unwrap();
+            assert!(rows.len() > prev, "{w}: {}", rows.len());
+            prev = rows.len();
+            for row in &rows {
+                assert!(row.advances.iter().sum::<f32>() <= w || row.glyphs.len() == 1);
+            }
+            let glyphs: usize = rows.iter().map(|l| l.glyphs.len()).sum();
+            assert_eq!(glyphs, full[0].glyphs.len());
+        }
+        // Breaks fall after blanks while a word still fits.
+        let rows = r.shape_wrapped(text, total * 0.6).unwrap();
+        assert!(rows.iter().take(rows.len() - 1).all(|l| *l.blank.last().unwrap()));
+        // A word wider than the row breaks inside the word.
+        let long = r.shape_wrapped("abcdefghijklmnopqrstuvwxyz", 50.0).unwrap();
+        assert!(long.len() > 1);
+        // Blank lines stay one row.
+        assert_eq!(r.shape_wrapped("a
+
+b", 100.0).unwrap().len(), 3);
     }
 
     #[test]

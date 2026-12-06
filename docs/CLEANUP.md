@@ -42,3 +42,7 @@ ote master\HP-2\examples\` and delete the `[dev-dependencies.windows]` block fro
 ## HP-11 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-12 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
