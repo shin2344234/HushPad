@@ -29,6 +29,8 @@ use windows::core::{BSTR, Interface, PCWSTR, w};
 
 mod buffer;
 mod caret;
+mod control;
+mod doc;
 mod render;
 
 use zeroize::{Zeroize, Zeroizing};

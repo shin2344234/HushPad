@@ -75,3 +75,11 @@ A scripted silent install and uninstall already covers the files, the shortcut, 
 3. Uninstall from Settings, under Apps, and answer No when it asks about your notes. `%APPDATA%\Hushpad` should still be there.
 4. Install again. Hushpad should open the same notes with Windows Hello, without the recovery key.
 5. On a throwaway account or after a backup, uninstall and answer Yes. `%APPDATA%\Hushpad` should be gone.
+
+## New editor input (F31, HP-14)
+
+Once the new editor is on screen (HP-32), check by hand what the scripted tests cannot see.
+
+1. Switch to a Japanese or Chinese input method and type. No composition window should appear near the caret, and finished characters should land in the note.
+2. Press Win+. and pick an emoji, then a kaomoji. Each should go into the note at the caret.
+3. Type, stop for half a second and check the not-saved bar clears.

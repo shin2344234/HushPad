@@ -152,6 +152,8 @@ mod tests {
             offsets: vec![Default::default(); n],
             blank: vec![false; n],
             wrapped,
+            starts: (0..n as u32).collect(),
+            end: n as u32,
         }
     }
 

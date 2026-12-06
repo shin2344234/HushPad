@@ -1,0 +1,324 @@
+//! Typing into the new editor (F31, D-015). A `Document` owns the text buffer,
+//! the shaped rows and the caret. Characters arrive as finished WM_CHAR units,
+//! so there is no composition state. After every edit it reshapes, puts the
+//! caret back, and calls the change hook. The control points the hook at the
+//! parent's EN_CHANGE, which marks the note unsaved and starts the autosave.
+
+// Nothing calls this until the editor control is switched on (HP-32).
+#![allow(dead_code)]
+
+use windows::core::Result;
+
+use super::buffer::Buffer;
+use super::caret::{Caret, CaretKey, CaretState};
+use super::render::{Renderer, ShapedLine};
+
+/// Joins the UTF-16 units of WM_CHAR into characters. A character outside the
+/// basic plane, such as an emoji from the Win+. panel, arrives as two units.
+#[derive(Default)]
+pub struct CharDecoder {
+    high: Option<u16>,
+}
+
+impl CharDecoder {
+    /// Returns the character once it is complete. A lone surrogate is dropped.
+    pub fn feed(&mut self, unit: u16) -> Option<char> {
+        match unit {
+            0xD800..=0xDBFF => {
+                self.high = Some(unit);
+                None
+            }
+            0xDC00..=0xDFFF => {
+                let high = self.high.take()?;
+                char::decode_utf16([high, unit]).next()?.ok()
+            }
+            _ => {
+                self.high = None;
+                char::from_u32(u32::from(unit))
+            }
+        }
+    }
+}
+
+pub struct Document {
+    buf: Buffer,
+    rows: Vec<ShapedLine>,
+    caret: CaretState,
+    renderer: Renderer,
+    width: f32,
+    decoder: CharDecoder,
+    on_change: Box<dyn FnMut()>,
+}
+
+impl Document {
+    pub fn new(renderer: Renderer, width: f32, on_change: Box<dyn FnMut()>) -> Result<Self> {
+        let rows = renderer.shape_wrapped("", width)?;
+        Ok(Document {
+            buf: Buffer::new(),
+            rows,
+            caret: CaretState::default(),
+            renderer,
+            width,
+            decoder: CharDecoder::default(),
+            on_change,
+        })
+    }
+
+    pub fn text(&self) -> &str {
+        self.buf.as_str()
+    }
+
+    pub fn rows(&self) -> &[ShapedLine] {
+        &self.rows
+    }
+
+    pub fn renderer(&self) -> &Renderer {
+        &self.renderer
+    }
+
+    /// The caret as a byte offset into the text.
+    pub fn offset(&self) -> usize {
+        let Caret { row, col } = self.caret.caret;
+        let r = &self.rows[row];
+        r.starts.get(col).copied().unwrap_or(r.end) as usize
+    }
+
+    /// The row and column that show byte offset `at`.
+    fn locate(&self, at: usize) -> Caret {
+        let at = at as u32;
+        let row = self.rows.partition_point(|r| r.first() <= at).saturating_sub(1);
+        let col = self.rows[row].starts.partition_point(|s| *s < at);
+        Caret { row, col }
+    }
+
+    /// Rewraps to a new width, keeping the caret on the same text.
+    pub fn resize(&mut self, width: f32) -> Result<()> {
+        let at = self.offset();
+        self.width = width;
+        self.reshape(at)
+    }
+
+    fn reshape(&mut self, caret_at: usize) -> Result<()> {
+        self.rows = self.renderer.shape_wrapped(self.buf.as_str(), self.width)?;
+        self.caret = CaretState::at(self.locate(caret_at));
+        Ok(())
+    }
+
+    fn changed(&mut self, caret_at: usize) -> Result<()> {
+        self.reshape(caret_at)?;
+        (self.on_change)();
+        Ok(())
+    }
+
+    /// Handles one WM_CHAR unit: text, Tab, Backspace and Enter. Other control
+    /// characters do nothing.
+    pub fn char(&mut self, unit: u16) -> Result<()> {
+        match unit {
+            0x08 => return self.backspace(),
+            0x0D | 0x0A => return self.insert("\n"),
+            _ => {}
+        }
+        match self.decoder.feed(unit) {
+            Some(c) if c == '\t' || !c.is_control() => {
+                let mut tmp = [0u8; 4];
+                self.insert(c.encode_utf8(&mut tmp))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn insert(&mut self, text: &str) -> Result<()> {
+        let at = self.offset();
+        self.buf.insert(at, text);
+        self.changed(at + text.len())
+    }
+
+    pub fn backspace(&mut self) -> Result<()> {
+        let at = self.offset();
+        let before = &self.buf.as_str()[..at];
+        let n = if before.ends_with("\r\n") { 2 } else { before.chars().next_back().map_or(0, char::len_utf8) };
+        if n == 0 {
+            return Ok(());
+        }
+        self.buf.delete(at - n..at);
+        self.changed(at - n)
+    }
+
+    pub fn delete(&mut self) -> Result<()> {
+        let at = self.offset();
+        let after = &self.buf.as_str()[at..];
+        let n = if after.starts_with("\r\n") { 2 } else { after.chars().next().map_or(0, char::len_utf8) };
+        if n == 0 {
+            return Ok(());
+        }
+        self.buf.delete(at..at + n);
+        self.changed(at)
+    }
+
+    /// Moves the caret. `page_rows` is how many rows fit in the view.
+    pub fn key(&mut self, key: CaretKey, page_rows: usize) {
+        self.caret.press(&self.rows, key, page_rows);
+    }
+
+    /// Wipes the text and the shaped rows' offsets, as the note closes or locks.
+    pub fn wipe(&mut self) {
+        self.buf.clear();
+        self.rows = vec![ShapedLine::default()];
+        self.caret = CaretState::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+    use windows::core::w;
+
+    thread_local! {
+        static CHANGES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn bump() {
+        CHANGES.with(|c| c.set(c.get() + 1));
+    }
+
+    fn doc(width: f32) -> Document {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        CHANGES.with(|c| c.set(0));
+        Document::new(Renderer::new(w!("Segoe UI"), 20.0).unwrap(), width, Box::new(bump)).unwrap()
+    }
+
+    fn type_str(d: &mut Document, s: &str) {
+        for u in s.encode_utf16() {
+            d.char(u).unwrap();
+        }
+    }
+
+    #[test]
+    fn decoder_joins_surrogate_pairs_and_drops_strays() {
+        let mut d = CharDecoder::default();
+        let units: Vec<u16> = "😀".encode_utf16().collect();
+        assert_eq!(d.feed(units[0]), None);
+        assert_eq!(d.feed(units[1]), Some('😀'));
+        assert_eq!(d.feed(0xDC00), None);
+        assert_eq!(d.feed(0xD83D), None);
+        assert_eq!(d.feed(u16::from(b'a')), Some('a'));
+        assert_eq!(d.feed(0xDE00), None);
+    }
+
+    #[test]
+    fn typing_backspace_delete_and_enter_edit_the_text() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "helo");
+        d.key(CaretKey::Left, 10);
+        d.char(u16::from(b'l')).unwrap();
+        assert_eq!(d.text(), "hello");
+        assert_eq!(d.offset(), 4);
+        d.char(0x08).unwrap();
+        assert_eq!(d.text(), "helo");
+        d.delete().unwrap();
+        assert_eq!(d.text(), "hel");
+        d.char(0x0D).unwrap();
+        type_str(&mut d, "x");
+        assert_eq!(d.text(), "hel\nx");
+        assert_eq!(d.rows().len(), 2);
+        assert_eq!(d.offset(), 5);
+        // Backspace at the start of a row joins the lines; at the very start it does nothing.
+        d.char(0x08).unwrap();
+        d.char(0x08).unwrap();
+        assert_eq!(d.text(), "hel");
+        for _ in 0..5 {
+            d.char(0x08).unwrap();
+        }
+        assert_eq!(d.text(), "");
+        d.delete().unwrap();
+        assert_eq!(d.text(), "");
+    }
+
+    #[test]
+    fn emoji_and_other_non_ascii_go_into_the_note() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "a😀é");
+        assert_eq!(d.text(), "a😀é");
+        assert_eq!(d.offset(), d.text().len());
+        // One Backspace removes the whole emoji, not half of it.
+        d.key(CaretKey::Left, 10);
+        d.char(0x08).unwrap();
+        assert_eq!(d.text(), "aé");
+        // Control characters other than Tab, Backspace and Enter are ignored.
+        d.char(0x01).unwrap();
+        d.char(0x7F).unwrap();
+        d.char(0x09).unwrap();
+        assert_eq!(d.text(), "a\té");
+    }
+
+    #[test]
+    fn every_edit_calls_the_save_hook_and_moves_nothing_else() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "ab");
+        d.char(0x08).unwrap();
+        d.delete().unwrap();
+        assert_eq!(CHANGES.with(Cell::get), 3);
+        // A key that changes nothing, or a caret move, does not call it.
+        d.char(0x08).unwrap();
+        d.char(0x08).unwrap();
+        let before = CHANGES.with(Cell::get);
+        d.char(0x08).unwrap();
+        d.key(CaretKey::Home, 10);
+        assert_eq!(CHANGES.with(Cell::get), before);
+    }
+
+    #[test]
+    fn the_caret_stays_on_its_text_across_wraps_and_resizes() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "alpha beta gamma delta epsilon zeta eta theta");
+        assert_eq!(d.offset(), d.text().len());
+        d.resize(120.0).unwrap();
+        assert!(d.rows().len() > 2);
+        assert_eq!(d.offset(), d.text().len());
+        // Click-free navigation: Home then typing lands at the start of the last row.
+        d.key(CaretKey::Home, 10);
+        let at = d.offset();
+        d.char(u16::from(b'#')).unwrap();
+        assert_eq!(d.text().as_bytes()[at], b'#');
+        assert_eq!(d.offset(), at + 1);
+        d.resize(400.0).unwrap();
+        assert_eq!(d.offset(), at + 1);
+        // Wrapped text maps every column to an offset that is a char boundary.
+        d.resize(100.0).unwrap();
+        for row in 0..d.rows().len() {
+            d.caret = CaretState::at(Caret { row, col: 0 });
+            assert!(d.text().is_char_boundary(d.offset()));
+        }
+    }
+
+    #[test]
+    fn offsets_follow_multibyte_text_and_crlf() {
+        let mut d = doc(400.0);
+        d.insert("é😀b\r\nline two").unwrap();
+        assert_eq!(d.offset(), d.text().len());
+        d.key(CaretKey::Up, 10);
+        d.key(CaretKey::End, 10);
+        assert_eq!(d.offset(), "é😀b".len());
+        d.key(CaretKey::Left, 10);
+        assert_eq!(d.offset(), "é😀".len());
+        d.key(CaretKey::Left, 10);
+        assert_eq!(d.offset(), "é".len());
+        // Delete and Backspace take a CRLF pair as one.
+        d.key(CaretKey::End, 10);
+        d.delete().unwrap();
+        assert_eq!(d.text(), "é😀bline two");
+    }
+
+    #[test]
+    fn wipe_clears_the_text() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "secret");
+        d.wipe();
+        assert_eq!(d.text(), "");
+        assert_eq!(d.offset(), 0);
+    }
+}

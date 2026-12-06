@@ -90,6 +90,9 @@ const TIMER_LOCK: usize = 3;
 const TIMER_CLIPBOARD: usize = 4;
 const FORMAT_DELAY_MS: u32 = 30;
 const SAVE_DELAY_MS: u32 = 500;
+// F12 and the F31 editor (HP-14): a note saves 500 ms after the last edit. Each edit's
+// EN_CHANGE restarts TIMER_SAVE through `schedule_save`, so the delay counts from the last one.
+const _: () = assert!(SAVE_DELAY_MS == 500);
 /// How long after a failed save the next try runs.
 const SAVE_RETRY_MS: u32 = 5000;
 /// HIWORD of WM_COMMAND's wParam when an edit control's text changes.

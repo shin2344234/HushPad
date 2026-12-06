@@ -35,6 +35,10 @@ pub struct ShapedLine {
     pub blank: Vec<bool>,
     /// True when the line continues on the next row because of a wrap.
     pub wrapped: bool,
+    /// Byte offset in the note of the text each glyph starts at. Offsets, not text.
+    pub starts: Vec<u32>,
+    /// Byte offset one past the row's last character, or the line's start when the row is empty.
+    pub end: u32,
 }
 
 impl ShapedLine {
@@ -49,7 +53,14 @@ impl ShapedLine {
             offsets: self.offsets[a..b].to_vec(),
             blank: self.blank[a..b].to_vec(),
             wrapped: false,
+            starts: self.starts[a..b].to_vec(),
+            end: if b < self.starts.len() { self.starts[b] } else { self.end },
         }
+    }
+
+    /// The byte offset where the row's text begins.
+    pub fn first(&self) -> u32 {
+        self.starts.first().copied().unwrap_or(self.end)
     }
 
     /// Splits the line into rows no wider than `width`. A row breaks after the
@@ -134,7 +145,14 @@ impl Renderer {
     /// Splits `text` at line feeds and shapes each line. The UTF-16 copy the
     /// analyzer reads is zeroed before it is freed.
     pub fn shape(&self, text: &str) -> Result<Vec<ShapedLine>> {
-        text.split('\n').map(|l| self.shape_line(l.strip_suffix('\r').unwrap_or(l))).collect()
+        let mut base = 0;
+        text.split('\n')
+            .map(|l| {
+                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base);
+                base += l.len() + 1;
+                line
+            })
+            .collect()
     }
 
     /// Like `shape`, then wraps every line to `width`. Rewrapping on a resize
@@ -143,11 +161,11 @@ impl Renderer {
         Ok(self.shape(text)?.iter().flat_map(|l| l.wrap(width)).collect())
     }
 
-    fn shape_line(&self, line: &str) -> Result<ShapedLine> {
+    fn shape_line(&self, line: &str, base: usize) -> Result<ShapedLine> {
         let utf16: Zeroizing<Vec<u16>> = Zeroizing::new(line.encode_utf16().collect());
         let len = utf16.len();
         if len == 0 {
-            return Ok(ShapedLine::default());
+            return Ok(ShapedLine { end: base as u32, ..ShapedLine::default() });
         }
         // The default script analysis suits Latin text. AnalyzeScript needs a COM
         // callback object, which needs a new crate (P9.14); see D-301.
@@ -224,7 +242,29 @@ impl Renderer {
                     }
                 }
             }
-            return Ok(ShapedLine { glyphs, advances, offsets, blank, wrapped: false });
+            // Byte offset of every UTF-16 unit, then of every glyph's first unit.
+            let mut unit_byte = Vec::with_capacity(len);
+            for (at, c) in line.char_indices() {
+                for _ in 0..c.len_utf16() {
+                    unit_byte.push((base + at) as u32);
+                }
+            }
+            let mut starts = vec![u32::MAX; n];
+            for (i, b) in unit_byte.iter().enumerate() {
+                let g = usize::from(cluster[i]).min(n - 1);
+                if starts[g] == u32::MAX {
+                    starts[g] = *b;
+                }
+            }
+            let mut prev = base as u32;
+            for s in &mut starts {
+                if *s == u32::MAX {
+                    *s = prev;
+                }
+                prev = *s;
+            }
+            let end = (base + line.len()) as u32;
+            return Ok(ShapedLine { glyphs, advances, offsets, blank, wrapped: false, starts, end });
         }
     }
 
