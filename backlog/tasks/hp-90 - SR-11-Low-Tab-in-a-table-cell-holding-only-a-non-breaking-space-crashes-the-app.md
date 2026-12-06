@@ -3,9 +3,10 @@ id: HP-90
 title: >-
   SR-11 (Low): Tab in a table cell holding only a non-breaking space crashes the
   app
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:49:06Z'
+updated_date: '2026-12-06T19:57:20Z'
 labels:
   - security
   - sr-low
