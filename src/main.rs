@@ -15,9 +15,11 @@ mod tray;
 mod vault;
 mod window;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -25,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, DispatchMessageW, FindWindowW, GetMessageW, GetWindowThreadProcessId, MSG, PostMessageW,
     TranslateMessage,
 };
+use windows::core::PWSTR;
 #[cfg(not(debug_assertions))]
 use windows::core::w;
 
@@ -96,6 +99,40 @@ fn log_panics() {
     }));
 }
 
+/// True when the process `pid` runs the same exe file as this one.
+fn runs_this_exe(pid: u32) -> bool {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(process);
+        ok && std::env::current_exe()
+            .is_ok_and(|me| same_path(&me.to_string_lossy(), &String::from_utf16_lossy(&buf[..len as usize])))
+    }
+}
+
+/// Windows paths compare without regard to case. A `\\?\` prefix on one side
+/// does not make a different file.
+fn same_path(a: &str, b: &str) -> bool {
+    let strip = |p: &'_ str| p.strip_prefix(r"\\?\").unwrap_or(p).to_ascii_lowercase();
+    strip(a) == strip(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_path;
+
+    #[test]
+    fn same_path_ignores_case_and_verbatim_prefix() {
+        assert!(same_path(r"C:\Apps\Hushpad.exe", r"c:\apps\hushpad.EXE"));
+        assert!(same_path(r"\\?\C:\Apps\Hushpad.exe", r"C:\Apps\Hushpad.exe"));
+        assert!(!same_path(r"C:\Apps\Hushpad.exe", r"C:\Temp\Hushpad.exe"));
+    }
+}
+
 fn main() {
     log_panics();
     unsafe {
@@ -106,13 +143,23 @@ fn main() {
         // A second launch shows the running instance instead of starting another.
         let _mutex = CreateMutexW(None, true, window::INSTANCE_LOCK);
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            let mut shown = false;
             if let Ok(existing) = FindWindowW(window::CLASS_NAME, None) {
-                // This launch may hold the foreground. Pass it on so the
-                // running instance can come to the front.
                 let mut pid = 0;
                 GetWindowThreadProcessId(existing, Some(&mut pid));
-                let _ = AllowSetForegroundWindow(pid);
-                let _ = PostMessageW(Some(existing), window::WM_SHOW_REQUEST, WPARAM(0), LPARAM(0));
+                // Any same-user process can take the lock or register a window
+                // of this class, so only a window owned by this exe counts.
+                if pid != 0 && runs_this_exe(pid) {
+                    // This launch may hold the foreground. Pass it on so the
+                    // running instance can come to the front.
+                    let _ = AllowSetForegroundWindow(pid);
+                    shown = PostMessageW(Some(existing), window::WM_SHOW_REQUEST, WPARAM(0), LPARAM(0)).is_ok();
+                }
+            }
+            if !shown {
+                window::fatal(
+                    "Hushpad did not start. Another program holds its instance lock and no running Hushpad window answered. Quit that program or sign out and in again, then start Hushpad again.",
+                );
             }
             return;
         }
