@@ -3,9 +3,10 @@ id: HP-92
 title: >-
   SR-12 (Info): treat a vault folder without vault.json as damaged, not as a
   first run
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:49:11Z'
+updated_date: '2026-12-06T20:04:51Z'
 labels:
   - security
   - sr-info
