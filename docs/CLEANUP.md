@@ -299,3 +299,6 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 
 ## HP-82 (2026-12-06)
 Nothing set up for testing; docs-only change. No processes started, nothing moved.
+
+## HP-85 (2026-12-06)
+Nothing set up for testing. Only Cargo.lock and docs changed; no processes started, nothing moved.

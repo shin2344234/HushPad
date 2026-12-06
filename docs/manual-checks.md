@@ -183,3 +183,7 @@ These need a real Windows Hello prompt, so the unit tests only cover the vault s
 3. Cancel the Hello prompt on the recovery screen. The screen should say recovery needs Hello and count nothing.
 4. Open Windows Settings and remove the PIN (or delete the Hello key) so Hello isn't available. A wrong recovery key should say two more will erase the vault, then one more, then erase it and show setup. The right recovery key before that should unlock and set Hello up again.
 5. Copy a vault from the 1.0.0 candidate build into the debug folder. Unlock with Hello. It should open with all notes, and `vault.json` should now hold `auth` and `counter` fields.
+
+## Dependency advisories (SR-6, HP-85)
+
+Before each release, check Cargo.lock against the RustSec advisory database. `cargo audit` does the check but is not installed on the build machine, and installing it needs Seth's OK. Without it, search https://rustsec.org/advisories/ for each crate in Cargo.lock that handles keys, ciphertext or tags (the RustCrypto crates, ctutils, universal-hash, hybrid-array) and note any hit against the locked version. Fix a hit with `cargo update -p <crate> --precise <fixed version>`, so no other crate moves, then run `cargo test`. ctutils is at 0.4.4, past RUSTSEC-2026-0385.
