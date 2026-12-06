@@ -25,7 +25,7 @@ DisableProgramGroupPage=yes
 DisableReadyPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
+MinVersion=10.0.22000
 ; Hushpad holds this mutex while it runs. Setup and uninstall wait for it
 ; to close, since the exe can't be replaced while it's in use.
 AppMutex=Local\Hushpad.SingleInstance
