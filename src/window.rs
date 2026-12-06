@@ -1106,7 +1106,8 @@ fn move_to_library(index: usize) {
     let Some(note_id) = with_app(|app| app.tabs.get(index).map(|e| e.note_id.clone())).flatten() else {
         return;
     };
-    let Some(pick) = library_dialog::ask(hwnd) else {
+    let was = with_app(|app| app.vault.as_ref().and_then(|v| v.was_in_library(&note_id).cloned())).flatten();
+    let Some(pick) = library_dialog::ask(hwnd, was) else {
         return;
     };
     let replacement = with_app(|app| app.tabs.len() == 1)
@@ -1164,6 +1165,67 @@ fn move_to_library(index: usize) {
     }
     library_panel::refresh();
     layout(hwnd);
+}
+
+/// Takes a note out of the library into a tab after the active one, so only
+/// one copy exists. A note with a password opens as a locked tab and asks for
+/// it there. If the index write fails, nothing moves and a message says so.
+fn open_from_library(note_id: &str) {
+    use zeroize::Zeroize;
+    let hwnd = main_hwnd();
+    let wrap = with_app(|app| app.settings.wrap_long_lines).unwrap_or(true);
+    let read = with_app(|app| app.vault.as_ref().map(|v| v.read_library_note(note_id))).flatten();
+    let fail = |reason: String| {
+        let text = format!("The note couldn't be opened: {reason}. It stays in the library.");
+        let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
+        }
+    };
+    let mut text = match read {
+        Some(Ok(text)) => text,
+        Some(Err(e)) => return fail(e.to_string()),
+        None => return,
+    };
+    let Some(mut ed) = Editor::new(hwnd, note_id.to_string(), wrap) else {
+        text.zeroize();
+        return fail("no editor could be made".into());
+    };
+    match &text {
+        Some(t) => {
+            ed.set_images(with_app(|app| app.vault.as_ref().and_then(|v| v.image_source(note_id))).flatten());
+            ed.set_text(t);
+        }
+        None => ed.set_locked(),
+    }
+    if let Some(t) = text.as_mut() {
+        t.zeroize();
+    }
+    let spare = std::cell::RefCell::new(Some(ed));
+    let failure = with_app(|app| {
+        let at = if app.tabs.is_empty() { 0 } else { app.active + 1 };
+        let mut order: Vec<String> = app.tabs.iter().map(|e| e.note_id.clone()).collect();
+        order.insert(at, note_id.to_string());
+        let vault = app.vault.as_mut()?;
+        if let Err(e) = vault.move_from_library(note_id, &order, at) {
+            return Some(e.to_string());
+        }
+        let ed = spare.borrow_mut().take()?;
+        app.tabs.insert(at, ed);
+        activate(app, at);
+        app.order_dirty = false;
+        None
+    })
+    .flatten();
+    if let Some(ed) = spare.into_inner() {
+        ed.wipe();
+    }
+    if let Some(reason) = failure {
+        fail(reason);
+    }
+    library_panel::refresh();
+    layout(hwnd);
+    restore_focus();
 }
 
 /// Moves the active tab one slot left or right. It stops at either end.

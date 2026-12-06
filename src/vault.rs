@@ -991,6 +991,22 @@ impl Vault {
         self.last_shelf.as_deref()
     }
 
+    /// Reads a library note's text, for opening it into a tab. A note with a
+    /// password gives None: its tab asks for the password instead.
+    pub fn read_library_note(&self, id: &str) -> Result<Option<String>> {
+        if !self.library.iter().any(|e| e.id == id) {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        if self.locks.contains_key(id) {
+            return Ok(None);
+        }
+        match self.read_note(id, &self.key) {
+            Ok((_, text)) => Ok(Some(text)),
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(Some(String::new())),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The library name and shelf a tab note had before it came out of the library.
     pub fn was_in_library(&self, id: &str) -> Option<&Placement> {
         self.was.get(id)
@@ -1716,6 +1732,10 @@ mod tests {
         assert_eq!(entry.shelf.as_deref(), Some(shelf.as_str()));
         assert_eq!(entry.date, 1_700_000_000);
         assert_eq!(v.last_shelf(), Some(shelf.as_str()));
+
+        // Its text reads without opening it, and only for a note in the library.
+        assert_eq!(v.read_library_note("a").unwrap().as_deref(), Some("alpha"));
+        assert!(v.read_library_note("b").is_err());
 
         // Out again: one copy, in the tabs, and its old place remembered.
         v.move_from_library("a", &tab_ids(&["b", "a"]), 1).unwrap();

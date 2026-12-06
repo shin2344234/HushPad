@@ -105,7 +105,7 @@ pub(crate) fn tree_order(shelves: &[Shelf]) -> Vec<(usize, usize)> {
 }
 
 /// Asks where to put a note away. None means Cancel, or the vault locked.
-pub(super) fn ask(owner: HWND) -> Option<Pick> {
+pub(super) fn ask(owner: HWND, was: Option<crate::vault::Placement>) -> Option<Pick> {
     let (shelves, library, last) = with_app(|app| {
         let v = app.vault.as_ref()?;
         Some((v.shelves().to_vec(), v.library().to_vec(), v.last_shelf().map(str::to_string)))
@@ -195,7 +195,14 @@ pub(super) fn ask(owner: HWND) -> Option<Pick> {
             answer: None,
             done: false,
         };
-        fill_tree(&mut state, &shelves, last.as_deref());
+        // A note that came out of the library offers its old shelf and name, when the shelf is still there.
+        let old_shelf = was.as_ref().and_then(|p| p.shelf.clone()).filter(|id| shelves.iter().any(|s| s.id == *id));
+        let start = if was.is_some() { old_shelf.or(last) } else { last };
+        fill_tree(&mut state, &shelves, start.as_deref());
+        if let Some(p) = &was {
+            let wide: Vec<u16> = p.name.encode_utf16().chain(Some(0)).collect();
+            let _ = SetWindowTextW(name, PCWSTR(wide.as_ptr()));
+        }
         STATE.with(|st| *st.borrow_mut() = Some(state));
 
         let _ = EnableWindow(owner, false);

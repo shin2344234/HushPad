@@ -10,12 +10,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, SYSTEMTIME, WPARAM};
 use windows::Win32::Graphics::Gdi::{HDC, SetBkColor, SetTextColor};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::UI::Controls::{
-    HTREEITEM, NMHDR, NMTVGETINFOTIPW, TVE_EXPAND, TVI_LAST, TVI_ROOT, TVIF_PARAM, TVIF_STATE, TVIF_TEXT,
+    HTREEITEM, NMHDR, NMTVGETINFOTIPW, NM_DBLCLK, TVE_EXPAND, TVGN_CARET, TVI_LAST, TVM_GETITEMW, TVM_GETNEXTITEM, TVI_ROOT, TVIF_PARAM, TVIF_STATE, TVIF_TEXT,
     TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVIS_BOLD, TVITEMW, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW,
     TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_GETINFOTIPW, TVS_HASBUTTONS, TVS_HASLINES, TVS_INFOTIP,
     TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, MoveWindow, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_KEYDOWN, WM_SETFONT,
@@ -36,6 +36,8 @@ struct State {
     open: bool,
     /// Put-away date by tree item `lParam`: None for a shelf, Some(unix seconds) for a note.
     dates: Vec<Option<u64>>,
+    /// Note id by tree item `lParam`, None for a shelf.
+    ids: Vec<Option<String>>,
 }
 
 thread_local! {
@@ -94,6 +96,7 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
                 empty,
                 open: false,
                 dates: Vec::new(),
+                ids: Vec::new(),
             })
         });
     }
@@ -155,6 +158,7 @@ fn clear() {
             SendMessageW(st.tree, TVM_DELETEITEM, None, Some(LPARAM(TVI_ROOT.0)));
         }
         st.dates.clear();
+        st.ids.clear();
     });
 }
 
@@ -175,6 +179,7 @@ pub(super) fn refresh() {
             SendMessageW(st.tree, TVM_SETBKCOLOR, None, Some(LPARAM(bg)));
             SendMessageW(st.tree, TVM_SETTEXTCOLOR, None, Some(LPARAM(fg)));
             st.dates.clear();
+            st.ids.clear();
             fill(st, TVI_ROOT, None, &shelves, &library);
         }
     });
@@ -194,7 +199,7 @@ unsafe fn fill(
         kids.sort_by_key(|s| s.name.to_lowercase());
         // A shelf that holds itself, which a damaged index could make, ends the walk at depth 64.
         for shelf in kids {
-            let item = insert(st, parent_item, &shelf.name, None, true);
+            let item = insert(st, parent_item, &shelf.name, None, None, true);
             if depth_of(shelves, &shelf.id) < 64 {
                 fill(st, item, Some(&shelf.id), shelves, library);
             }
@@ -204,7 +209,7 @@ unsafe fn fill(
             library.iter().filter(|e| e.shelf.as_deref() == parent).collect();
         notes.sort_by_key(|e| e.name.to_lowercase());
         for note in notes {
-            insert(st, parent_item, &note.name, Some(note.date), false);
+            insert(st, parent_item, &note.name, Some(note.date), Some(note.id.clone()), false);
         }
     }
 }
@@ -222,11 +227,12 @@ fn depth_of(shelves: &[crate::vault::Shelf], id: &str) -> usize {
     depth
 }
 
-unsafe fn insert(st: &mut State, parent: HTREEITEM, name: &str, date: Option<u64>, shelf: bool) -> HTREEITEM {
+unsafe fn insert(st: &mut State, parent: HTREEITEM, name: &str, date: Option<u64>, id: Option<String>, shelf: bool) -> HTREEITEM {
     unsafe {
         let mut text: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let index = st.dates.len();
         st.dates.push(date);
+        st.ids.push(id);
         let insert = TVINSERTSTRUCTW {
             hParent: parent,
             hInsertAfter: TVI_LAST,
@@ -293,6 +299,10 @@ pub(super) fn apply_theme() {
 /// Answers the tooltip request for a hovered row: the date a note was put away.
 pub(super) fn on_notify(lparam: LPARAM) -> bool {
     let hdr = unsafe { &*(lparam.0 as *const NMHDR) };
+    if hdr.code == NM_DBLCLK && hdr.hwndFrom == with_state(|st| st.tree).unwrap_or_default() {
+        open_selected();
+        return true;
+    }
     if hdr.code != TVN_GETINFOTIPW {
         return false;
     }
@@ -314,6 +324,27 @@ pub(super) fn on_notify(lparam: LPARAM) -> bool {
         unsafe { *tip.pszText.0 = 0 };
     }
     true
+}
+
+/// Opens the selected note into a tab. A shelf row does nothing.
+fn open_selected() {
+    let id = with_state(|st| unsafe {
+        let item = SendMessageW(st.tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_CARET as usize)), None).0;
+        if item == 0 {
+            return None;
+        }
+        let mut it = TVITEMW {
+            mask: TVIF_PARAM,
+            hItem: HTREEITEM(item),
+            ..Default::default()
+        };
+        SendMessageW(st.tree, TVM_GETITEMW, None, Some(LPARAM(&mut it as *mut _ as isize)));
+        st.ids.get(it.lParam.0 as usize).cloned().flatten()
+    })
+    .flatten();
+    if let Some(id) = id {
+        open_from_library(&id);
+    }
 }
 
 /// Days since 1970-01-01 for a civil date.
@@ -364,6 +395,10 @@ unsafe extern "system" fn tree_proc(
 ) -> LRESULT {
     if msg == WM_KEYDOWN {
         let vk = VIRTUAL_KEY(wparam.0 as u16);
+        if vk == VK_RETURN {
+            open_selected();
+            return LRESULT(0);
+        }
         if vk == VK_ESCAPE {
             toggle();
             return LRESULT(0);

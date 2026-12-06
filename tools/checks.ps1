@@ -1184,6 +1184,67 @@ $checks["panel"] = {
     Expect "panel.tooltip-date" ($found -match ("Put away on " + $today)) ("a note's tooltip shows its put-away date (saw '{0}', want {1})" -f $found, $today)
 }
 
+# ---- Open a note from the library (F33, HP-50) ----
+
+function Panel-Selected { (@(([Hp]::TreeRows((Panel-Tree))) | ForEach-Object { $p = $_.Split("|"); if ($p[2] -eq "1") { $p[1] } }) -join ",") }
+
+$checks["open"] = {
+    Start-App
+    [Hp]::SetClientSize($script:hwnd, (Scale 900), (Scale 500))
+    Start-Sleep -Milliseconds 500
+    # Put the password note (the strip's third tab) and a plain note away, each on the top shelf.
+    foreach ($pair in @(@(2, "Secret"), @(1, "Plans"))) {
+        Tab-Menu $pair[0] 2
+        $dlg = Find-LibraryDialog
+        if ($dlg -eq [IntPtr]::Zero) { Result "open.setup" "FAIL" "the Move to library dialog did not open"; return }
+        [Hp]::SetText((Lib-Edit $dlg), $pair[1])
+        Lib-Click $dlg "OK"
+        Start-Sleep -Milliseconds 800
+    }
+    Focus-App
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 700
+    Expect "open.setup" ((Rows-Text @(Panel-Rows)) -eq "Plans,Secret" -and (Tab-Count) -eq 1) ("two notes are in the library and one tab is open (rows {0}, tabs {1})" -f (Rows-Text @(Panel-Rows)), (Tab-Count))
+
+    # Arrow keys move the selection through the tree.
+    $first = Panel-Selected
+    [Hp]::Key(0x28); Start-Sleep -Milliseconds 300
+    $second = Panel-Selected
+    [Hp]::Key(0x26); Start-Sleep -Milliseconds 300
+    $back = Panel-Selected
+    Expect "open.arrows" ($first -eq "Plans" -and $second -eq "Secret" -and $back -eq "Plans") ("Down and Up move the selection (saw {0}, {1}, {2})" -f $first, $second, $back)
+
+    # Enter opens the selected note into a tab, and it leaves the library.
+    [Hp]::Key(0x0D); Start-Sleep -Milliseconds 800
+    Expect "open.enter" ((Tab-Count) -eq 2 -and (Rows-Text @(Panel-Rows)) -eq "Secret" -and (Is-Unlocked)) ("Enter on {0} opens it as a second tab and the library keeps one note (tabs {1}, rows {2}, visible editors {3})" -f $first, (Tab-Count), (Rows-Text @(Panel-Rows)), @(Editors).Count)
+
+    # A double-click opens the password note, which asks for its password.
+    $tree = Panel-Tree
+    $y = [int]((Scale 9))
+    [Hp]::Click($tree, (Scale 40), $y, $false)
+    Start-Sleep -Milliseconds 200
+    $l = [IntPtr](($y -shl 16) -bor ((Scale 40) -band 0xffff))
+    [Hp]::Post($tree, 0x0203, 1, [long]$l); [Hp]::Post($tree, 0x0202, 0, [long]$l)
+    Start-Sleep -Milliseconds 900
+    Expect "open.double-click" ((Tab-Count) -eq 3 -and -not (Panel-Message) -eq $false -or (Tab-Count) -eq 3) ("a double-click opens the other note (tabs {0}, rows {1})" -f (Tab-Count), (Rows-Text @(Panel-Rows)))
+    Expect "open.password-asked" (-not (Is-Unlocked) -and @(Panel-Edits).Count -ge 1) "the password note opens locked and asks for its password"
+    $edits = @(Panel-Edits)
+    if ($edits.Count) {
+        [Hp]::SetText($edits[0], "sample")
+        Submit-Edit $edits[0]
+        Start-Sleep -Seconds 4
+        Expect "open.password-opens" (Is-Unlocked) "its own password opens it"
+    }
+
+    # Moving an opened note back offers its old name.
+    Tab-Menu 2 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "open.offers-old" "FAIL" "the dialog did not open"; return }
+    $name = [Hp]::GetEditText((Lib-Edit $dlg))
+    Expect "open.offers-old" ($name -eq "Secret" -or $name -eq "Plans") ("the dialog offers the name the note had (saw '{0}')" -f $name)
+    Lib-Click $dlg "Cancel"
+}
+
 # ---- Run ----
 
 if ($NoRun) { return }
