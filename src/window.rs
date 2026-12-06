@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
     IDC_ARROW, IDYES, IsChild, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_ICONWARNING, PostMessageW,
     MB_OK, MB_YESNO, MB_YESNOCANCEL, MB_ICONQUESTION, MB_DEFBUTTON1, IDNO, MINMAXINFO, MessageBoxW, MoveWindow, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    RegisterWindowMessageW, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_NOTIFY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
@@ -302,6 +302,18 @@ pub fn create() -> Option<HWND> {
         )
         .ok()?;
         H.with(|h| h.hwnd.set(hwnd));
+        // CreateWindowExW sizes the frame with a WM_NCCALCSIZE whose wParam is
+        // FALSE, which keeps the caption. A window later placed at that same
+        // size never gets another, so ask for one now.
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
 
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
