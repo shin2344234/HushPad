@@ -136,3 +136,9 @@ D-001 to D-009 were inferred by /adopt from the code and git history on 2026-12-
 - **Decision:** Seth approved `windows-core` as a direct dependency in chat on 6 December 2026. HP-64 may add it. No other crate or feature comes with this approval.
 - **Alternatives considered:** keeping `DWRITE_SCRIPT_ANALYSIS::default()` for v1, which shapes mixed and right-to-left text without script-specific rules.
 - **Consequences:** `Cargo.toml` and `Cargo.lock` gain one entry when HP-64 runs. `windows` already pulls `windows-core` in, so the size cost is expected to be small, and HP-64 should measure it against `docs/size-report.md`.
+
+## D-306: Dragging selected text moves it on release, and Ctrl at release makes it a copy (2026-12-06)
+- **Context:** HP-21 adds drag to move and Ctrl+drag to copy inside one note. The criteria do not say when Ctrl is read, what happens on a drop inside the selection, or what stays selected.
+- **Decision:** A plain left press on selected text starts a drag and leaves the selection alone. Nothing changes until the button comes up. A press that never moved is a click and puts the caret there. On release, the text moves to the point under the pointer, or with Ctrl held at that moment a copy goes there. The placed text ends up selected. A drop inside or at the edge of the selection changes nothing. Shift, Alt and double or triple clicks keep their selecting behavior. The drag adds no cursor change and no drop marker, and the move is one change event, so autosave sees it once. Decided by Claude, not yet reviewed by Seth.
+- **Alternatives considered:** reading Ctrl at press time, which stops the user from changing their mind mid-drag. A drop marker and a copy cursor, which are polish beyond the criteria.
+- **Consequences:** Drag between tabs and drops from other apps (HP-22) build on `drag_press` and `drag_drop`.

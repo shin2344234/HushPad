@@ -433,7 +433,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     let _ = SetFocus(Some(hwnd));
                     SetCapture(hwnd);
                 }
-                if down(VK_MENU) && !down(VK_CONTROL) {
+                let plain = clicks == 1 && wparam.0 & MK_SHIFT == 0 && !down(VK_MENU);
+                if plain && d.drag_press(x, y) {
+                    // Dragging selected text: nothing changes until the button comes up.
+                } else if down(VK_MENU) && !down(VK_CONTROL) {
                     d.rect_down(x, y);
                 } else {
                     d.mouse_down(x, y, wparam.0 & MK_SHIFT != 0, clicks);
@@ -446,13 +449,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             if wparam.0 & MK_LBUTTON != 0 && unsafe { GetCapture() } == hwnd {
                 if let Some(d) = doc(hwnd) {
                     let (x, y) = mouse_pos(hwnd, lparam.0);
-                    d.mouse_drag(x, y);
+                    if d.dragging() {
+                        d.drag_move();
+                    } else {
+                        d.mouse_drag(x, y);
+                    }
                 }
                 sync_bar(hwnd);
             }
             return LRESULT(0);
         }
         WM_LBUTTONUP => {
+            if let Some(d) = doc(hwnd) {
+                let (x, y) = mouse_pos(hwnd, lparam.0);
+                let _ = d.drag_drop(x, y, down(VK_CONTROL));
+            }
+            sync_bar(hwnd);
             if unsafe { GetCapture() } == hwnd {
                 let _ = unsafe { ReleaseCapture() };
             }
@@ -606,6 +618,42 @@ mod tests {
         send(hwnd, WM_LBUTTONDOWN, MK_SHIFT | MK_LBUTTON, pt(PAD, 4));
         send(hwnd, WM_LBUTTONUP, 0, pt(PAD, 4));
         assert_eq!(sel(hwnd), Some(0..13));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn dragging_selected_text_moves_it_and_ctrl_drag_copies_it() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
+        type_str(hwnd, "abcdef xyz");
+        let pt = |x: i32, y: i32| (x & 0xFFFF) as isize | ((y as isize) << 16);
+        let cx = |col: usize| crate::editor::caret::caret_x(&doc(hwnd).unwrap().rows()[0], col) as i32 + 1;
+        let drag = |h: HWND, from: usize, to: usize| {
+            send(h, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + cx(from), 4));
+            send(h, WM_MOUSEMOVE, MK_LBUTTON, pt(PAD + cx(to), 4));
+            send(h, WM_LBUTTONUP, 0, pt(PAD + cx(to), 4));
+        };
+        // Select "abc", then drag it to the end of the line. It stays selected.
+        drag(hwnd, 0, 3);
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(0..3));
+        drag(hwnd, 1, 10);
+        assert_eq!(text(hwnd), "def xyzabc");
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(7..10));
+        // Ctrl+drag copies "abc" to the front.
+        HELD.with(|h| h.borrow_mut().push(VK_CONTROL.0));
+        drag(hwnd, 8, 0);
+        HELD.with(|h| h.borrow_mut().retain(|k| *k != VK_CONTROL.0));
+        assert_eq!(text(hwnd), "abcdef xyzabc");
+        assert_eq!(doc(hwnd).unwrap().selection(), Some(0..3));
+        // Dropping inside the selection changes nothing, and a press with no move is a click.
+        drag(hwnd, 0, 2);
+        assert_eq!(text(hwnd), "abcdef xyzabc");
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pt(PAD + cx(1), 4));
+        send(hwnd, WM_LBUTTONUP, 0, pt(PAD + cx(1), 4));
+        assert_eq!(doc(hwnd).unwrap().selection(), None);
+        assert_eq!(text(hwnd), "abcdef xyzabc");
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

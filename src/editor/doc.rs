@@ -64,6 +64,8 @@ pub struct Document {
     rect: Option<[(f32, f32); 2]>,
     /// The clipboard's sequence number after this note's last copy, or 0.
     pub clip_seq: u32,
+    /// A press inside the selection: the selected range, and whether the pointer has moved since.
+    drag: Option<(std::ops::Range<usize>, bool)>,
     on_change: Box<dyn FnMut()>,
 }
 
@@ -87,6 +89,7 @@ impl Document {
             origin: 0..0,
             rect: None,
             clip_seq: 0,
+            drag: None,
             on_change,
         })
     }
@@ -452,6 +455,68 @@ impl Document {
         self.anchor = Some(anchor);
         self.caret = CaretState::at(self.locate(to));
         self.reveal();
+    }
+
+    /// A plain left press at a point. When the press lands on selected text it
+    /// starts a drag of that text and returns true; the selection stays.
+    pub fn drag_press(&mut self, x: f32, y: f32) -> bool {
+        let Some(r) = self.selection() else { return false };
+        if self.rect.is_some() {
+            return false;
+        }
+        let at = self.hit(x, y);
+        if at < r.start || at >= r.end {
+            return false;
+        }
+        self.drag = Some((r, false));
+        true
+    }
+
+    /// Whether a drag of selected text is in progress.
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// The pointer moved during a drag of selected text.
+    pub fn drag_move(&mut self) {
+        if let Some(d) = &mut self.drag {
+            d.1 = true;
+        }
+    }
+
+    /// The button came up. A press that never moved is a click and puts the
+    /// caret there. Otherwise the selected text moves to the point, or with
+    /// `copy` a copy goes there, and the placed text ends up selected. A drop
+    /// inside the selection itself changes nothing.
+    pub fn drag_drop(&mut self, x: f32, y: f32, copy: bool) -> Result<()> {
+        let Some((r, moved)) = self.drag.take() else { return Ok(()) };
+        let at = self.hit(x, y);
+        if !moved {
+            self.anchor = None;
+            self.caret = CaretState::at(self.locate(at));
+            self.reveal();
+            return Ok(());
+        }
+        if at >= r.start && at <= r.end {
+            return Ok(());
+        }
+        let text = Zeroizing::new(self.buf.as_str()[r.clone()].to_owned());
+        let n = text.len();
+        let start = if copy {
+            self.buf.insert(at, &text);
+            at
+        } else if at > r.end {
+            self.buf.insert(at, &text);
+            self.buf.delete(r);
+            at - n
+        } else {
+            self.buf.delete(r);
+            self.buf.insert(at, &text);
+            at
+        };
+        self.changed(start + n)?;
+        self.anchor = Some(start);
+        Ok(())
     }
 
     /// Wipes the text and the shaped rows' offsets, as the note closes or locks.
