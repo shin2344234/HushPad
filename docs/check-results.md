@@ -46,3 +46,6 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 - 2026-12-06 00:19:42 | PASS | export.file | the markdown file was written
 - 2026-12-06 00:19:42 | PASS | export.image-link | the image link points at a file beside the markdown (Sample%20note%20images/image-1.png)
 - 2026-12-06 00:19:42 | PASS | export.image-png | the image file is a PNG
+2026-12-06 07:07:20 | PASS | hello.unlock-prompt | HP-5 AC1 by hand with Seth at 45aae8c: Windows Hello asked on unlock, and its prompt opened on Hushpad's monitor in front of Hushpad
+2026-12-06 07:07:20 | PASS | hello.cancel-stays-locked | HP-5 AC2 by hand with Seth at 45aae8c: after cancelling the prompt Hushpad stayed locked, showed the reason in red, and offered Unlock with Windows Hello and Use recovery key. Forcing a Hello failure was not separately reported
+2026-12-06 07:07:20 | PASS | hello.cancel-no-backoff | HP-5 AC2 by code: Work::Hello(Err) in src/window/session.rs only sets hello_broken and shows the message. Only wrong_recovery_key updates Failures, so a cancel never counts toward F18
