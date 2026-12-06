@@ -49,3 +49,89 @@ One section per run of tools\checks.ps1. Each line is time, result, check id, wh
 2026-12-06 07:07:20 | PASS | hello.unlock-prompt | HP-5 AC1 by hand with Seth at 45aae8c: Windows Hello asked on unlock, and its prompt opened on Hushpad's monitor in front of Hushpad
 2026-12-06 07:07:20 | PASS | hello.cancel-stays-locked | HP-5 AC2 by hand with Seth at 45aae8c: after cancelling the prompt Hushpad stayed locked, showed the reason in red, and offered Unlock with Windows Hello and Use recovery key. Forcing a Hello failure was not separately reported
 2026-12-06 07:07:20 | PASS | hello.cancel-no-backoff | HP-5 AC2 by code: Work::Hello(Err) in src/window/session.rs only sets hello_broken and shows the message. Only wrong_recovery_key updates Failures, so a cancel never counts toward F18
+
+## Run 2026-12-06 07:21, 84927f1
+- 2026-12-06 07:16:55 | PASS | capture.sample-off | the sample opens with hiding off, affinity 0x0
+- 2026-12-06 07:16:57 | FAIL | capture.on | hiding on sets display affinity 0x11 (read 0x0)
+- 2026-12-06 07:16:57 | FAIL | capture.grab-hides-window | a screen grab with hiding on no longer shows the settings page, 0% of sampled pixels differ from the grab with hiding off
+- 2026-12-06 07:16:59 | PASS | capture.off-again | hiding off again sets affinity 0x0 (read 0x0)
+- 2026-12-06 07:17:02 | PASS | winlock.start-unlocked | the sample starts unlocked
+- 2026-12-06 07:17:03 | PASS | winlock.session-lock | a Windows session lock locks Hushpad when the timer is on
+- 2026-12-06 07:17:07 | PASS | winlock.sleep | sleep (suspend) locks Hushpad when the timer is on
+- 2026-12-06 07:17:15 | PASS | winlock.never-on | with Never and Lock when Windows locks or sleeps on (the default), a session lock locks Hushpad
+- 2026-12-06 07:17:15 | FAIL | winlock | script error: A debug Hushpad is already running (PID 67520). Close it first; this script only stops what it starts.
+- 2026-12-06 07:17:19 | PASS | clipboard.paste | the copied note text is on the clipboard as plain text
+- 2026-12-06 07:17:19 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
+- 2026-12-06 07:17:50 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
+- 2026-12-06 07:18:22 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
+- 2026-12-06 07:19:06 | FAIL | locktimer.30s | locked -1 s after the last input, expected 30 to 31
+- 2026-12-06 07:19:06 | FAIL | locktimer | script error: A debug Hushpad is already running (PID 29060). Close it first; this script only stops what it starts.
+- 2026-12-06 07:19:09 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 07:19:11 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 07:19:16 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 07:19:19 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 07:19:23 | FAIL | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 07:19:24 | FAIL | passwords.remove-warns | Remove password asks first
+- 2026-12-06 07:19:28 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 07:19:28 | FAIL | passwords | script error: A debug Hushpad is already running (PID 70872). Close it first; this script only stops what it starts.
+- 2026-12-06 07:19:36 | FAIL | recovery.erase-setting | erase after 5 wrong keys is saved in the vault settings
+- 2026-12-06 07:19:49 | PASS | recovery.waits-1-2-4 | three wrong recovery keys set waits of 1, 2, 4 seconds
+- 2026-12-06 07:19:53 | PASS | recovery.restart-8s | after a restart the fourth wrong key sets count 4 and a 8 second wait
+- 2026-12-06 07:20:06 | PASS | recovery.right-key-resets | the right recovery key unlocks and resets the count to 0
+- 2026-12-06 07:20:32 | FAIL | recovery.erases-on-fifth | the fifth wrong key since the reset erased the vault (notes left: 3, vault.json present: True)
+- 2026-12-06 07:20:32 | PASS | recovery.real-vault-untouched | the real vault folder %APPDATA%\Hushpad is unchanged by the run
+- 2026-12-06 07:20:39 | PASS | shortcut.visible-before | the window is showing before the new shortcut is pressed
+- 2026-12-06 07:20:40 | FAIL | shortcut.new-hides | Ctrl+Alt+F9, set in settings, hides the window with one press
+- 2026-12-06 07:20:41 | FAIL | shortcut.new-shows | the hotkey message shows the window again
+- 2026-12-06 07:20:49 | FAIL | tooltips.gear | hovering the gear button shows a tooltip: ''
+- 2026-12-06 07:20:54 | FAIL | tooltips.maximize | hovering the maximize button shows a tooltip: ''
+- 2026-12-06 07:20:58 | PASS | export.warns | the dialog warns the file isn't encrypted
+- 2026-12-06 07:20:58 | PASS | export.nothing-before-ok | nothing is written before the warning is accepted
+- 2026-12-06 07:21:02 | PASS | export.file | the markdown file was written
+- 2026-12-06 07:21:02 | PASS | export.image-link | the image link points at a file beside the markdown (Sample%20note%20images/image-1.png)
+- 2026-12-06 07:21:02 | PASS | export.image-png | the image file is a PNG
+
+## Run 2026-12-06 08:02, d8d0169
+- 2026-12-06 07:49:25 | PASS | capture.sample-off | the sample opens with hiding off, affinity 0x0
+- 2026-12-06 07:49:26 | PASS | capture.on | hiding on sets display affinity 0x11 (read 0x11)
+- 2026-12-06 07:49:26 | PASS | capture.grab-hides-window | a screen grab with hiding on no longer shows the settings page, 96% of sampled pixels differ from the grab with hiding off
+- 2026-12-06 07:49:28 | PASS | capture.off-again | hiding off again sets affinity 0x0 (read 0x0)
+- 2026-12-06 07:49:31 | PASS | winlock.start-unlocked | the sample starts unlocked
+- 2026-12-06 07:49:32 | PASS | winlock.session-lock | a Windows session lock locks Hushpad when the timer is on
+- 2026-12-06 07:49:36 | PASS | winlock.sleep | sleep (suspend) locks Hushpad when the timer is on
+- 2026-12-06 07:49:43 | PASS | winlock.never-on | with Never and Lock when Windows locks or sleeps on (the default), a session lock locks Hushpad
+- 2026-12-06 07:49:51 | PASS | winlock.never-off | with Never and the setting off, a session lock leaves Hushpad unlocked
+- 2026-12-06 07:49:55 | PASS | clipboard.paste | the copied note text is on the clipboard as plain text
+- 2026-12-06 07:49:55 | PASS | clipboard.history | kept out of Win+V history and cloud clipboard (formats: #13,ExcludeClipboardContentFromMonitorProcessing=0,CanIncludeInClipboardHistory=0,CanUploadToCloudClipboard=0,#16,#1,#7)
+- 2026-12-06 07:50:26 | PASS | clipboard.other-app-kept | Hushpad leaves another app's copy alone after 30 seconds
+- 2026-12-06 07:50:58 | PASS | clipboard.cleared-30s | the clipboard is empty 31 seconds after the copy
+- 2026-12-06 07:51:35 | PASS | locktimer.30s | locked 30.6 s after the last input, expected 30 to 31
+- 2026-12-06 07:52:41 | PASS | locktimer.1min | locked 60.5 s after the last input, expected 60 to 61
+- 2026-12-06 07:54:47 | PASS | locktimer.never | with Never, Hushpad stays unlocked after 120 seconds
+- 2026-12-06 07:55:43 | PASS | locktimer.typing-restarts | still unlocked 25 s after typing, then locked 30.6 s after the key press (still unlocked: True)
+- 2026-12-06 08:00:49 | PASS | locktimer.5min | locked 300.5 s after the last input, expected 300 to 301
+- 2026-12-06 08:00:53 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 08:00:55 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 08:01:00 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 08:01:02 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 08:01:06 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 08:01:08 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 08:01:12 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 08:01:28 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 08:01:32 | PASS | passwords.set-opens | the password just set opens the note
+- 2026-12-06 08:01:40 | PASS | recovery.erase-setting | erase after 5 wrong keys is saved in the vault settings
+- 2026-12-06 08:01:53 | PASS | recovery.waits-1-2-4 | three wrong recovery keys set waits of 1, 2, 4 seconds
+- 2026-12-06 08:01:56 | PASS | recovery.restart-8s | after a restart the fourth wrong key sets count 4 and a 8 second wait
+- 2026-12-06 08:02:09 | PASS | recovery.right-key-resets | the right recovery key unlocks and resets the count to 0
+- 2026-12-06 08:02:35 | PASS | recovery.erases-on-fifth | the fifth wrong key since the reset erased the vault (notes left: 0, vault.json present: False)
+- 2026-12-06 08:02:35 | PASS | recovery.real-vault-untouched | the real vault folder %APPDATA%\Hushpad is unchanged by the run
+- 2026-12-06 08:02:41 | PASS | shortcut.visible-before | the window is showing before the new shortcut is pressed
+- 2026-12-06 08:02:42 | PASS | shortcut.new-hides | Ctrl+Alt+F9, set in settings, hides the window with one press
+- 2026-12-06 08:02:43 | PASS | shortcut.new-shows | the hotkey message shows the window again
+- 2026-12-06 08:02:47 | PASS | tooltips.gear | hovering the gear button shows a tooltip: '(shown, text not readable)'
+- 2026-12-06 08:02:48 | PASS | tooltips.maximize | hovering the maximize button shows a tooltip: '(shown, text not readable)'
+- 2026-12-06 08:02:53 | PASS | export.warns | the dialog warns the file isn't encrypted
+- 2026-12-06 08:02:53 | PASS | export.nothing-before-ok | nothing is written before the warning is accepted
+- 2026-12-06 08:02:56 | PASS | export.file | the markdown file was written
+- 2026-12-06 08:02:56 | PASS | export.image-link | the image link points at a file beside the markdown (Sample%20note%20images/image-1.png)
+- 2026-12-06 08:02:56 | PASS | export.image-png | the image file is a PNG

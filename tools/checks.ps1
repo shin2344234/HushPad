@@ -39,6 +39,14 @@ public static class Hp {
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    // Gives the window a client area of w by h pixels, keeping its position.
+    public static void SetClientSize(IntPtr h, int w, int ht) {
+        RECT wr, cr; GetWindowRect(h, out wr); GetClientRect(h, out cr);
+        int bw = (wr.r - wr.l) - cr.r, bh = (wr.b - wr.t) - cr.b;
+        SetWindowPos(h, IntPtr.Zero, 0, 0, w + bw, ht + bh, 0x0002 | 0x0004 | 0x0010);   // NOMOVE, NOZORDER, NOACTIVATE
+    }
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, string l);
     [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -202,6 +210,10 @@ function Start-App([int]$tab = 0, [string]$vault = "") {
         $script:hwnd = [Hp]::MainWindow([uint32]$script:proc.Id)
     }
     if ($script:hwnd -eq [IntPtr]::Zero) { throw "Hushpad window not found" }
+    # The click spots below were read off a 420 pixel wide client area, where the settings
+    # column starts at the left margin. The window otherwise opens at its saved or default
+    # size. Windows keeps it at its minimum if that is larger; Row and the tooltip spots adjust.
+    [Hp]::SetClientSize($script:hwnd, (Scale 420), (Scale 380))
     Start-Sleep -Milliseconds 2500
     Focus-App
 }
@@ -235,11 +247,53 @@ function Click-At([int]$x, [int]$y, [bool]$right = $false) {
 function Editors { [Hp]::Children($script:hwnd, "RICHEDIT", $true) }
 function Is-Unlocked { (Editors).Count -gt 0 }
 
-function Open-Settings { Focus-App; [Hp]::Chord(0x11, 0xBC); Start-Sleep -Milliseconds 700 }
+function Open-Settings {
+    Focus-App
+    # With hiding on, a screen grab cannot see the window, so wait blind and keep the last shift.
+    if ([Hp]::Affinity($script:hwnd) -ne 0) { [Hp]::Chord(0x11, 0xBC); Start-Sleep -Milliseconds 700; return }
+    $before = Grab $null
+    [Hp]::Chord(0x11, 0xBC)
+    # Wait for the page to replace the note, or a grab can catch blue note text.
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Milliseconds 100
+        $now = Grab $null
+        $changed = (Diff-Share $before $now) -gt 0.1
+        $now.Dispose()
+        if ($changed) { break }
+    }
+    $before.Dispose()
+    Start-Sleep -Milliseconds 300
+    $script:sy = Settings-Shift
+}
 function Close-Settings { [Hp]::Post($script:hwnd, 0x0100, 0x1B, 0); Start-Sleep -Milliseconds 400 }
 
-# Settings rows (client coordinates at 96 dpi).
+# Settings rows (client coordinates at 96 dpi, with the lock row centred at 119).
 $rowLock = 119; $rowCapture = 155
+$script:sy = 0
+# The page centres itself vertically, so its rows move with the window height and with
+# the rows it shows. The lock row's blue value is the first blue text on the right half;
+# the shift is how far its centre sits from 119.
+function Settings-Shift {
+    $bmp = Grab $null
+    $dpi = [Hp]::GetDpiForWindow($script:hwnd)
+    $top = -1; $bottom = -1
+    # The page never sits higher than its 16 pixel top margin, which puts the lock row's
+    # centre at 119 or below. Starting at 100 skips the strip and any tooltip under it.
+    for ($y = [int](100 * $dpi / 96); $y -lt $bmp.Height; $y++) {
+        $blue = $false
+        for ($x = [int]($bmp.Width / 2); $x -lt $bmp.Width - 10; $x += 2) {
+            $c = $bmp.GetPixel($x, $y)
+            if ($c.B -gt 200 -and ($c.B - $c.R) -gt 60) { $blue = $true; break }
+        }
+        if ($blue) { if ($top -lt 0) { $top = $y }; $bottom = $y }
+        elseif ($top -ge 0) { break }
+    }
+    $bmp.Dispose()
+    if ($top -lt 0) { throw "Settings page not found: no blue lock value on the right half" }
+    [int](($top + $bottom) / 2 * 96 / $dpi) - $rowLock
+}
+# A settings row's y, corrected for the page's shift.
+function Row([int]$y) { $y + $script:sy }
 
 # Picks one entry of a popup menu opened at the cursor, counting from the first.
 function Pick-Menu([int]$nth) {
@@ -250,9 +304,9 @@ function Pick-Menu([int]$nth) {
 # Lock steps: 1 is 30 seconds, 2 is 1 minute, 10 is Never.
 function Set-LockAfter([int]$step) {
     Open-Settings
-    [Hp]::CursorToClient($script:hwnd, (Scale 343), (Scale $rowLock))
+    [Hp]::CursorToClient($script:hwnd, (Scale 343), (Scale (Row $rowLock)))
     Focus-App
-    Click-At 343 $rowLock
+    Click-At 343 (Row $rowLock)
     Pick-Menu $step
     Close-Settings
     # Quiet the pointer so the timer counts from here.
@@ -300,7 +354,7 @@ $checks["capture"] = {
     Expect "capture.sample-off" ([Hp]::Affinity($script:hwnd) -eq 0) "the sample opens with hiding off, affinity 0x0"
     $off = Grab $null
     Open-Settings
-    Click-At 31 $rowCapture
+    Click-At 31 (Row $rowCapture)
     Close-Settings
     $aff = [Hp]::Affinity($script:hwnd)
     Expect "capture.on" ($aff -eq 0x11) ("hiding on sets display affinity 0x11 (read 0x{0:X})" -f $aff)
@@ -308,7 +362,7 @@ $checks["capture"] = {
     $share = Diff-Share $off $on
     Expect "capture.grab-hides-window" ($share -gt 0.15) ("a screen grab with hiding on no longer shows the settings page, {0:P0} of sampled pixels differ from the grab with hiding off" -f $share)
     Open-Settings
-    Click-At 31 $rowCapture
+    Click-At 31 (Row $rowCapture)
     Close-Settings
     $aff = [Hp]::Affinity($script:hwnd)
     Expect "capture.off-again" ($aff -eq 0) ("hiding off again sets affinity 0x0 (read 0x{0:X})" -f $aff)
@@ -338,7 +392,7 @@ $checks["winlock"] = {
     Start-App
     Set-LockAfter 10
     Open-Settings
-    Click-At 31 155                       # the Windows lock row, third in the page with Never
+    Click-At 31 (Row 155)                       # the Windows lock row, third in the page with Never
     Close-Settings
     [Hp]::Post($script:hwnd, 0x02B1, 7, 1)
     Start-Sleep -Milliseconds 800
@@ -538,9 +592,9 @@ $checks["recovery"] = {
     # Set erase after 5 in the sample, then copy its vault.
     Start-App
     Open-Settings
-    [Hp]::CursorToClient($script:hwnd, (Scale 360), (Scale 263))
+    [Hp]::CursorToClient($script:hwnd, (Scale 360), (Scale (Row 263)))
     Focus-App
-    Click-At 360 263
+    Click-At 360 (Row 263)
     Pick-Menu 2
     Close-Settings
     Start-Sleep -Seconds 2
@@ -597,7 +651,7 @@ $checks["recovery"] = {
 $checks["shortcut"] = {
     Start-App
     Open-Settings
-    Click-At 357 227                              # the shortcut row
+    Click-At 357 (Row 227)                              # the shortcut row
     Start-Sleep -Milliseconds 400
     # Ctrl+Alt+F9 as real key events.
     [Hp]::CursorToClient($script:hwnd, (Scale 200), (Scale 100))
@@ -622,7 +676,9 @@ $checks["shortcut"] = {
 
 $checks["tooltips"] = {
     Start-App
-    foreach ($item in @(@("gear", 357, 19), @("maximize", 391, 19))) {
+    # Both buttons sit at fixed distances from the right edge, 63 and 29 at 96 dpi.
+    $w96 = [int]([Hp]::ClientSize($script:hwnd)[0] * 96 / [Hp]::GetDpiForWindow($script:hwnd))
+    foreach ($item in @(@("gear", ($w96 - 63), 19), @("maximize", ($w96 - 29), 19))) {
         [Hp]::CursorToClient($script:hwnd, (Scale 200), (Scale 150))
         Start-Sleep -Milliseconds 400
         [Hp]::CursorToClient($script:hwnd, (Scale $item[1]), (Scale $item[2]))
