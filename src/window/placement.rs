@@ -3,7 +3,7 @@
 //! lives in the registry rather than the vault, so it saves while the vault
 //! is locked. It holds no note text.
 
-use windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONULL;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
 
@@ -80,20 +80,44 @@ fn load() -> Option<Saved> {
     from_text(&String::from_utf16_lossy(&buf[..len]))
 }
 
+/// Shifts `r` to sit inside `work`, keeping its size. A rectangle larger than
+/// `work` is cut down to it.
+fn clamp_into(r: RECT, work: RECT) -> RECT {
+    let w = (r.right - r.left).min(work.right - work.left);
+    let h = (r.bottom - r.top).min(work.bottom - work.top);
+    let left = r.left.clamp(work.left, work.right - w);
+    let top = r.top.clamp(work.top, work.bottom - h);
+    RECT { left, top, right: left + w, bottom: top + h }
+}
+
+/// The work area of the monitor nearest to `r`.
+fn nearest_work_area(r: RECT) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) };
+    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some(info.rcWork)
+}
+
 /// Puts the window back where it was last time. Returns false when nothing
-/// was saved, or when the tab strip, which the window is dragged by, would
-/// land off every monitor, as after unplugging the one it was on.
+/// was saved. When the tab strip, which the window is dragged by, would land
+/// off every monitor, as after unplugging the one it was on, the window keeps
+/// its saved size and moves onto the nearest monitor that is left.
 pub(super) fn restore(hwnd: HWND) -> bool {
     let Some(saved) = load() else {
         return false;
     };
-    let r = saved.rect;
+    let mut r = saved.rect;
     let grip = POINT {
         x: (r.left + r.right) / 2,
         y: r.top + STRIP_H / 2,
     };
     if unsafe { MonitorFromPoint(grip, MONITOR_DEFAULTTONULL) }.is_invalid() {
-        return false;
+        let Some(work) = nearest_work_area(r) else {
+            return false;
+        };
+        r = clamp_into(r, work);
     }
     unsafe {
         // Move first so the window takes on that monitor's DPI, then size
@@ -122,5 +146,26 @@ mod tests {
         assert_eq!(from_text("10 10 5 20 0"), None);
         assert_eq!(from_text("a b c d e"), None);
         assert_eq!(from_text("0 0 100 100 0 9"), None);
+    }
+
+    #[test]
+    fn clamp_moves_a_gone_monitors_window_into_the_work_area() {
+        let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let rect = |l, t, r, b| RECT { left: l, top: t, right: r, bottom: b };
+        let size = |r: RECT| (r.right - r.left, r.bottom - r.top);
+        // On a monitor to the left that is gone: size is kept, position moves in.
+        let gone = rect(-1700, 100, -900, 700);
+        let c = clamp_into(gone, work);
+        assert_eq!((c.left, c.top), (0, 100));
+        assert_eq!(size(c), (800, 600));
+        // Hanging off the bottom right: pulled back by the overshoot.
+        let c = clamp_into(rect(1500, 800, 2300, 1400), work);
+        assert_eq!((c.right, c.bottom), (1920, 1040));
+        assert_eq!(size(c), (800, 600));
+        // Already inside: unchanged.
+        let inside = rect(100, 100, 900, 700);
+        assert_eq!(clamp_into(inside, work), inside);
+        // Larger than the work area: cut down to it.
+        assert_eq!(clamp_into(rect(-500, -500, 3000, 2000), work), work);
     }
 }

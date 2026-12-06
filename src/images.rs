@@ -177,6 +177,43 @@ pub fn prepare(bytes: Vec<u8>) -> Option<Vec<u8>> {
     }
 }
 
+/// Why a dropped file was not added.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Skip {
+    TooBig,
+    NotImage,
+}
+
+/// Reads a dropped file and prepares it for the vault, or says why not.
+pub fn load_drop(path: &std::path::Path) -> Result<Vec<u8>, Skip> {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() && m.len() > DROP_MAX => return Err(Skip::TooBig),
+        Ok(m) if m.is_file() => {}
+        _ => return Err(Skip::NotImage),
+    }
+    std::fs::read(path).ok().and_then(prepare).ok_or(Skip::NotImage)
+}
+
+/// The warning for a drop that skipped files, or None when nothing was skipped.
+pub fn skip_message(too_big: usize, not_image: usize) -> Option<String> {
+    let big = match too_big {
+        0 => None,
+        1 => Some("That file is over 200 MB, so it was skipped.".to_string()),
+        n => Some(format!("{n} files are over 200 MB, so they were skipped.")),
+    };
+    let other = match not_image {
+        0 => None,
+        1 => Some("That file isn't an image Hushpad can show, so it was skipped.".to_string()),
+        n => Some(format!("{n} files aren't images Hushpad can show, so they were skipped.")),
+    };
+    match (big, other) {
+        (Some(a), Some(b)) => Some(format!("{a}
+
+{b}")),
+        (a, b) => a.or(b),
+    }
+}
+
 /// A file name extension for exported images, from their first bytes.
 pub fn extension(bytes: &[u8]) -> &'static str {
     match bytes {
@@ -360,5 +397,36 @@ mod tests {
         com();
         assert!(decode(b"not an image").is_none());
         assert!(prepare(b"still not".to_vec()).is_none());
+    }
+
+    #[test]
+    fn skip_messages() {
+        assert_eq!(skip_message(0, 0), None);
+        assert_eq!(skip_message(1, 0).unwrap(), "That file is over 200 MB, so it was skipped.");
+        assert_eq!(skip_message(0, 1).unwrap(), "That file isn't an image Hushpad can show, so it was skipped.");
+        assert_eq!(skip_message(2, 0).unwrap(), "2 files are over 200 MB, so they were skipped.");
+        assert!(skip_message(1, 3).unwrap().contains("
+
+3 files aren't images"));
+    }
+
+    #[test]
+    fn load_drop_classifies_files() {
+        com();
+        let dir = std::env::temp_dir().join(format!("hushpad-hp42-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = dir.join("a.txt");
+        std::fs::write(&text, b"hello").unwrap();
+        assert_eq!(load_drop(&text), Err(Skip::NotImage));
+        assert_eq!(load_drop(&dir), Err(Skip::NotImage));
+        assert_eq!(load_drop(&dir.join("missing.png")), Err(Skip::NotImage));
+        let big = dir.join("big.bin");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(DROP_MAX + 1).unwrap();
+        assert_eq!(load_drop(&big), Err(Skip::TooBig));
+        let png = dir.join("p.png");
+        std::fs::write(&png, sample_png()).unwrap();
+        assert!(load_drop(&png).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
