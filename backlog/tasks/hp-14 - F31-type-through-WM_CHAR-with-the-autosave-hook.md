@@ -1,9 +1,10 @@
 ---
 id: HP-14
 title: 'F31: type through WM_CHAR, with the autosave hook'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:07Z'
+updated_date: '2026-12-06T06:02:35Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -35,3 +36,13 @@ Files: new editor module, src/window.rs (schedule_save).
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. render.rs: ShapedLine gains starts (byte offset per glyph) and end, so a caret column maps to a buffer offset.
+2. doc.rs: Document holds Buffer, shaped rows and CaretState; WM_CHAR decoding (surrogate pairs), Backspace, Delete, Enter, on_change hook.
+3. control.rs: window class and proc for WM_CHAR, Delete and caret keys, IME composition window suppressed, no TSF.
+4. window.rs: schedule_save becomes pub(crate) as the hook.
+5. Tests on a hidden window.
+<!-- SECTION:PLAN:END -->
