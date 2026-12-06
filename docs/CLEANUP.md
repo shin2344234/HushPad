@@ -328,3 +328,6 @@ ote master\HP-81\_hp81-base`, then `git worktree prune`. Bring it back with `git
 
 ## HP-84 (2026-12-06)
 - Nothing set up outside the build. The test opens one message box on a test thread and closes it. No process, port, emulator or file was left behind.
+
+## HP-87 (2026-12-06)
+- Nothing set up outside the build. The `rollback` unit test writes one value under `HKCU\Software\Hushpad.Debug` and deletes it. No process, port or file was left behind.

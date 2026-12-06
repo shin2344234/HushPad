@@ -52,7 +52,7 @@ Everything lives in `%APPDATA%\Hushpad`:
 
 Hushpad used to be called Note Master, and kept its vault in `%APPDATA%\NoteMaster`. The first start after the rename moves that folder here. Unlocking keeps using the old Windows Hello key until Hello is next set up, which then deletes it.
 
-A random 256-bit vault key encrypts every file with XChaCha20-Poly1305 and a fresh random nonce per write. The file's id goes in as associated data, so a note file copied over another one fails to decrypt instead of showing the wrong note. Each note carries a version number, and the index records the newest one, so restoring an older copy of a file brings up a warning.
+A random 256-bit vault key encrypts every file with XChaCha20-Poly1305 and a fresh random nonce per write. The file's id goes in as associated data, so a note file copied over another one fails to decrypt instead of showing the wrong note. Each note carries a version number, and the index records the newest one, so restoring an older copy of a file brings up a warning. The highest note list version this PC has seen is also kept in the registry under `HKCU\Software\Hushpad`, so restoring a whole older copy of the vault folder warns too. On a PC that has never opened the vault there is nothing to compare, so no warning shows.
 
 The vault key is never written in the clear. Each unlock method seals its own copy. Windows Hello signs a fixed challenge with a TPM-backed key, and the SHA-256 of that signature is the key that opens the Hello copy. KeePassXC uses the same scheme. The recovery key is a BIP-39 phrase holding 256 bits, stretched with Argon2id at 256 MiB and 3 passes before it opens its copy.
 

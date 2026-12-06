@@ -896,8 +896,17 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
+/// The highest note list version seen, kept outside the vault folder so a
+/// restore of the whole folder shows up (SR-8, D-033). Nothing is stored when
+/// no store is set, as in unit tests.
+pub trait FloorStore: Send {
+    fn get(&self, id: &str) -> Option<u64>;
+    fn set(&self, id: &str, version: u64);
+}
+
 pub struct Vault {
     dir: PathBuf,
+    floor: Option<Box<dyn FloorStore>>,
     pub header: Header,
     /// The escrow public key as it was when the header's tag checked out.
     escrow_pub: Option<[u8; 32]>,
@@ -975,6 +984,7 @@ impl Vault {
         Ok(Vault {
             dir: dir.to_path_buf(),
             escrow_pub: header.escrow.as_ref().and_then(|e| hex32(&e.public).ok()),
+            floor: None,
             legacy,
             header,
             key: Zeroizing::new(key),
@@ -1103,9 +1113,14 @@ impl Vault {
             self.legacy = false;
             self.write_header()?;
         }
+        let seen = self.floor_get();
         if index.version < self.header.index_version {
             warnings.push("The note list is older than expected. Someone may have restored an old copy.".into());
+        } else if seen.is_some_and(|seen| index.version < seen) {
+            warnings.push("This vault folder is older than the last one opened on this PC. Someone may have restored an old backup of the whole folder.".into());
         }
+        // After a warning the older copy becomes the new floor, so it shows once.
+        self.floor_set(index.version);
 
         let mut notes = Vec::new();
         self.versions.clear();
@@ -1291,7 +1306,29 @@ impl Vault {
         // The header's copy is only a floor for rollback checks, so writing it
         // second is safe: a crash in between leaves the index ahead of it.
         self.header.index_version = version;
+        self.floor_set(version);
         self.write_header()
+    }
+
+    /// Sets where the highest note list version is kept outside the folder.
+    pub fn set_floor_store(&mut self, store: Box<dyn FloorStore>) {
+        self.floor = Some(store);
+    }
+
+    /// Names this vault's value in the store, from a hash of the vault key, so
+    /// the sample vault and a replaced vault do not share a floor.
+    fn floor_id(&self) -> String {
+        hex(&derived_key(b"hushpad rollback floor", &self.key)[..8])
+    }
+
+    fn floor_get(&self) -> Option<u64> {
+        self.floor.as_ref()?.get(&self.floor_id())
+    }
+
+    fn floor_set(&self, version: u64) {
+        if let Some(store) = &self.floor {
+            store.set(&self.floor_id(), version);
+        }
     }
 
 }
@@ -1858,6 +1895,63 @@ mod tests {
         let loaded = vault.load().unwrap();
         assert_eq!(loaded.notes[0].1.as_deref(), Some("v1"));
         assert_eq!(loaded.warnings.len(), 1);
+    }
+
+    #[derive(Clone, Default)]
+    struct MemFloor(std::sync::Arc<std::sync::Mutex<HashMap<String, u64>>>);
+
+    impl FloorStore for MemFloor {
+        fn get(&self, id: &str) -> Option<u64> {
+            self.0.lock().unwrap().get(id).copied()
+        }
+        fn set(&self, id: &str, version: u64) {
+            self.0.lock().unwrap().insert(id.into(), version);
+        }
+    }
+
+    #[test]
+    fn restoring_the_whole_folder_warns_once_and_a_new_pc_does_not() {
+        let tmp = TempDir::new("floor");
+        let store = MemFloor::default();
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        vault.set_floor_store(Box::new(store.clone()));
+        vault.save_note("a", "v1").unwrap();
+        vault.save_index(&["a".into()], 0).unwrap();
+        let old = (fs::read(tmp.0.join("index.nm")).unwrap(), fs::read(header_path(&tmp.0)).unwrap());
+        vault.save_index(&["a".into()], 0).unwrap();
+        vault.save_index(&["a".into()], 0).unwrap();
+        // Index and header go back together, so neither check inside the folder sees it.
+        fs::write(tmp.0.join("index.nm"), &old.0).unwrap();
+        fs::write(header_path(&tmp.0), &old.1).unwrap();
+
+        // A PC with no stored value has nothing to compare with.
+        let mut fresh = reopen(&tmp.0);
+        fresh.set_floor_store(Box::new(MemFloor::default()));
+        assert!(fresh.load().unwrap().warnings.is_empty());
+
+        let mut again = reopen(&tmp.0);
+        again.set_floor_store(Box::new(store.clone()));
+        let warnings = again.load().unwrap().warnings;
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("whole folder"));
+        // The warning does not lock anything and does not repeat.
+        let mut third = reopen(&tmp.0);
+        third.set_floor_store(Box::new(store));
+        assert!(third.load().unwrap().warnings.is_empty());
+    }
+
+    #[test]
+    fn ordinary_saves_raise_the_floor_and_never_warn() {
+        let tmp = TempDir::new("floor2");
+        let store = MemFloor::default();
+        let mut vault = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        vault.set_floor_store(Box::new(store.clone()));
+        vault.save_index(&[], 0).unwrap();
+        vault.save_index(&[], 0).unwrap();
+        assert_eq!(store.get(&vault.floor_id()), Some(vault.header.index_version));
+        let mut again = reopen(&tmp.0);
+        again.set_floor_store(Box::new(store));
+        assert!(again.load().unwrap().warnings.is_empty());
     }
 
     #[test]

@@ -195,3 +195,13 @@ Needs a screen share or a screenshot tool that honours the capture exclusion (Sn
 1. Leave "hide from screenshots" on, start a screen share, and open Hushpad with a note and a shelf in the library.
 2. Choose Move to library on a tab. The dialog should show as a blank or missing window for the viewer, while you still see it. Do the same for the message boxes: delete a note, remove a note password, and export a note.
 3. Turn "hide from screenshots" off in settings. The Move to library dialog and the message boxes should now appear in the share.
+
+## Whole-folder rollback warning (HP-87)
+
+Use the debug build. It keeps its own registry value under `HKCU\Software\Hushpad.Debug`, apart from the installed copy.
+
+1. Run `hushpad.exe --sample` or use the debug vault, unlock, edit a note and lock. Copy the whole vault folder (`%APPDATA%\Hushpad.Debug`) to a backup folder.
+2. Unlock again, type something, lock. Quit.
+3. Close the app, then copy the backup folder's `vault.json`, `index.nm`, `notes` and `images` back over the vault folder.
+4. Unlock. A warning should say the vault folder is older than the last one opened on this PC, and the notes should open. Lock and unlock again: no warning.
+5. Delete the `Index-...` values under `HKCU\Software\Hushpad.Debug`, restore the backup again, and unlock. No warning should show, as on a new PC.

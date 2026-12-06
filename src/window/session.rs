@@ -620,6 +620,7 @@ fn unlock(mut v: Vault) {
         v.header.settings = chosen;
         let _ = v.write_header();
     }
+    v.set_floor_store(Box::new(super::rollback::Registry));
     let mut loaded = match v.load() {
         Ok(l) => l,
         Err(e) => {

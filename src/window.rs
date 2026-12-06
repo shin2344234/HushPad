@@ -61,6 +61,7 @@ mod library_dialog;
 mod library_panel;
 mod note_lock;
 mod placement;
+mod rollback;
 mod session;
 mod settings;
 
