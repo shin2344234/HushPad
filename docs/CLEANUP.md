@@ -46,3 +46,6 @@ Started two debug sample processes (PIDs 22832 and 68260), stopped each by PID, 
 
 The spike is `examples/hp2_spike.rs`, kept in the repo as an example target. The app build (`cargo build --release`, checked) does not compile it, and its extra `windows` features are dev-dependencies only. It starts no window and no app, only its own short-lived process, which exits on its own. Nothing was moved or removed. To archive it later, move the file to `C:\working\_archive
 ote master\HP-2\examples\` and delete the `[dev-dependencies.windows]` block from `Cargo.toml`.
+
+## HP-57 (2026-12-06)
+The script started one debug Hushpad at a time (sample vault, or a copy of it with `--vault`) and stopped each by PID; no hushpad process was left. The installed Hushpad and `%APPDATA%\Hushpad` were not touched (the recovery check compares the folder before and after). The script left these in `%TEMP%`, all disposable: `hushpad-checks-recovery-<time>` (the sample copy that the erase step emptied) and `hushpad-checks-export-<time>` (the exported markdown and its images). The run put test text on the clipboard. Nothing was deleted or moved. To clear the folders later, move them to `C:\working\_archive\note master\HP-57\`.

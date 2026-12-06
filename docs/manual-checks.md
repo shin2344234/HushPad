@@ -1,8 +1,22 @@
 # Manual checks
 
-These need a person at the keyboard. Run them on the release build after `cargo build --release`, and start it from a normal terminal or Explorer. The checks that put a vault at risk use a debug build, which keeps its own vault in `%APPDATA%\Hushpad.Debug` and its own Windows Hello key, so your real notes stay out of it.
+## Scripted first
+
+`tools\checks.ps1` runs every check below that needs neither real Windows Hello nor a sign-in, on the debug sample (`target\debug\hushpad.exe --sample`, a throwaway vault in `%TEMP%\Hushpad-sample`). Build with `cargo build`, close any other debug Hushpad, then run it and leave the keyboard alone, since it sends keys and puts text on the clipboard:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\checks.ps1
+```
+
+`-Only capture,winlock,clipboard,locktimer,passwords,recovery,shortcut,tooltips,export` picks checks, and `-Long` adds the 5 minute lock spot check. Every run appends a dated section of PASS, FAIL and SKIP lines to `docs\check-results.md`, headed by the commit it ran against. A full run takes about 10 minutes.
+
+Each section below says which of its steps the script covers. The sample vault has no Windows Hello, so the script drives Windows messages and the sample's own screens, and whatever needs real Hello, a sign-in, another app or the installer stays on the human list (HP-58).
+
+What is left needs a person at the keyboard. Run it on the release build after `cargo build --release`, and start it from a normal terminal or Explorer. The checks that put a vault at risk use a debug build, which keeps its own vault in `%APPDATA%\Hushpad.Debug` and its own Windows Hello key, so your real notes stay out of it.
 
 ## Screen capture
+
+Scripted as `capture`: the window's capture flag and a screen grab with hiding off, on, and off again. By hand: steps 2 to 4, which need Teams, Discord and the snipping tool.
 
 1. With hiding on in settings, show Hushpad over a window with something recognizable in it.
 2. Share the whole screen in Teams and watch from a phone or a second account. The viewer should see the window behind Hushpad, or a black box, and never note text.
@@ -11,6 +25,8 @@ These need a person at the keyboard. Run them on the release build after `cargo 
 5. Turn hiding off in settings and snip again. Hushpad should appear now. Turn it back on.
 
 ## Lock timer
+
+Scripted as `locktimer`: steps 1, 2, 3 and 5, and step 4 with `-Long`.
 
 The timer counts from your last key press or click in Hushpad. Using other apps doesn't reset it.
 
@@ -22,6 +38,8 @@ The timer counts from your last key press or click in Hushpad. Using other apps 
 
 ## Windows lock and sleep
 
+Scripted as `winlock`: steps 1 to 3, by posting the messages Windows sends for a lock and for sleep. By hand: a real Win+L and a real sleep once, and step 4, which needs real Windows Hello.
+
 1. With "Lock when Windows locks or sleeps" on, press Win+L, sign back in, and show Hushpad. It should be locked.
 2. Turn the setting off, set the timer to Never, and press Win+L again. Hushpad should still be unlocked after you sign in.
 3. With the setting on, put the PC to sleep from the Start menu and wake it. Hushpad should be locked.
@@ -29,12 +47,16 @@ The timer counts from your last key press or click in Hushpad. Using other apps 
 
 ## Clipboard
 
+Scripted as `clipboard`: steps 1, 3 and 4 on the clipboard itself. Step 2 is checked through the formats that keep a copy out of Win+V history and the cloud clipboard, so look at Win+V once by hand.
+
 1. Copy a line from a note and paste it into Notepad. It should paste normally.
 2. Press Win+V. The copied line shouldn't be in clipboard history.
 3. Wait 30 seconds and paste again. Nothing should paste.
 4. Copy something in another app within those 30 seconds. Hushpad shouldn't clear it.
 
 ## Note passwords
+
+Scripted as `passwords`: steps 1, 3, 4 and 5 on the sample, whose second note has the password `sample` and whose recovery key is the all-zero phrase. Step 2 needs real Windows Hello to unlock the vault, so it stays by hand.
 
 1. Right-click a tab, pick Set password, and give it one.
 2. Lock with Ctrl+L and unlock with Windows Hello. That tab should show a padlock and stay locked.
@@ -44,10 +66,14 @@ The timer counts from your last key press or click in Hushpad. Using other apps 
 
 ## Export
 
+Scripted as `export`: both steps, with the image check done by reading the exported files.
+
 1. Right-click a tab with an image in it and pick Export. The dialog should warn that the file isn't encrypted before anything is written.
 2. Open the exported markdown in another editor and check the image shows from the folder beside it.
 
 ## Recovery key delay and erase
+
+Scripted as `recovery`: all six steps, on a copy of the sample vault started with `--vault`, so a restart keeps the count. It compares `%APPDATA%\Hushpad` before and after. The instructions below are for doing it by hand on a real debug vault.
 
 Use a debug build for these, since a wrong key here can erase the vault. Start with `target\debug\hushpad.exe` and set up a vault with a few notes you don't need. Keep the recovery key it shows.
 
@@ -62,11 +88,15 @@ Only a real recovery key from some other vault counts as a wrong try. A phrase w
 
 ## Start at sign-in and shortcut
 
+Scripted as `shortcut` and `tooltips`: the new shortcut hides the window and the hotkey message shows it, and hovering the gear and maximize buttons shows a tooltip. By hand: step 1 (sign out and in), the old shortcut no longer working, and the tooltip wording. The script never touches the sign-in setting or presses the old shortcut, because the debug build shares both with the installed copy.
+
 1. Turn on starting at sign-in, sign out, and sign back in. Hushpad should be in the tray, hidden and locked.
 2. Change the show-or-hide shortcut in settings and check the new one works with a single press and the old one doesn't.
 3. Hover the gear and the maximize button. Each should show its tooltip.
 
 ## Installer
+
+Not scripted. These steps need the installer's own pages and the installed copy.
 
 A scripted silent install and uninstall already covers the files, the shortcut, the sign-in entry and the uninstall entry. These are the interactive parts.
 
