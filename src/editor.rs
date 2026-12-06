@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BSTR, Interface, PCWSTR, w};
 
 mod buffer;
+mod render;
 
 use zeroize::{Zeroize, Zeroizing};
 
