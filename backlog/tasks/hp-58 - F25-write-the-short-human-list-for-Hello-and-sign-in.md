@@ -1,11 +1,11 @@
 ---
 id: HP-58
 title: 'F25: write the short human list for Hello and sign-in'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-06T05:26:20Z'
-updated_date: '2026-12-06T14:10:07Z'
+updated_date: '2026-12-06T14:10:38Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -24,16 +24,16 @@ Files: docs/manual-checks.md.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 docs/manual-checks.md has a short list of the checks that need real Windows Hello or a sign-in, run on the release build
-- [ ] #2 Its results go to the same dated results file
+- [x] #1 docs/manual-checks.md has a short list of the checks that need real Windows Hello or a sign-in, run on the release build
+- [x] #2 Its results go to the same dated results file
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -50,3 +50,9 @@ Files: docs/manual-checks.md.
 <!-- SECTION:NOTES:BEGIN -->
 Files: docs/manual-checks.md, docs/check-results.md
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added a 'Human list: Hello and sign-in' section to docs/manual-checks.md: six steps (human.hello-unlock, hello-cancel, win-l, sleep, password-hello, signin) for the release build, plus a pointer to the Installer steps that need Hello. It says to record results by hand in docs/check-results.md, in the script's line format, under a 'release build, by hand' heading, and that v1 is tagged only when each id has a PASS for the tagged commit. Docs only, no code, build or test affected.
+<!-- SECTION:FINAL_SUMMARY:END -->
