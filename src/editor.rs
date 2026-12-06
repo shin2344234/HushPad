@@ -33,6 +33,7 @@ mod control;
 mod doc;
 mod render;
 mod scroll;
+mod undo;
 
 use zeroize::{Zeroize, Zeroizing};
 
