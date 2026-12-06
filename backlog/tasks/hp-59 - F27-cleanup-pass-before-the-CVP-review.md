@@ -4,6 +4,7 @@ title: 'F27: cleanup pass before the CVP review'
 status: To Do
 assignee: []
 created_date: '2026-12-06T05:26:21Z'
+updated_date: '2026-12-06T17:25:33Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -63,6 +64,8 @@ dependencies:
   - HP-56
   - HP-57
   - HP-58
+  - HP-75
+  - HP-79
 type: chore
 ordinal: 59000
 ---
