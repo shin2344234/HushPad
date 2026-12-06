@@ -1,9 +1,10 @@
 ---
 id: HP-56
 title: 'F32: high-contrast colors in the editor'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:20Z'
+updated_date: '2026-12-06T15:33:25Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -33,3 +34,12 @@ Files: src/editor.rs and the new editor module.
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Files: src/editor/paint.rs, src/window.rs.
+1. Palette struct in paint.rs read from theme; solid highlight selection with highlight text redrawn on top in high contrast.
+2. apply_theme repaints every editor child window so a theme change shows at once.
+3. Pixel tests for the palette and selection.
+<!-- SECTION:PLAN:END -->
