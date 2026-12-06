@@ -1,9 +1,10 @@
 ---
 id: HP-23
 title: 'F31: per-tab undo and redo, grouped by word'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:10Z'
+updated_date: '2026-12-06T14:12:54Z'
 labels: []
 milestone: m-0
 dependencies:
