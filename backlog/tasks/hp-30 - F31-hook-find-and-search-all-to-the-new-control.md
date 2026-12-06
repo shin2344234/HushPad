@@ -1,9 +1,10 @@
 ---
 id: HP-30
 title: 'F31: hook find and search-all to the new control'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:12Z'
+updated_date: '2026-12-06T14:52:28Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -33,3 +34,9 @@ Files: src/window.rs (find_text, open_find, find_step), src/editor.rs (find, cou
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Add Document::find, count_matches, selection_units and select_and_reveal (UTF-16 unit offsets, as the find bar and find_all use) over search::find_all, plus tests. Files: src/editor/doc.rs, src/search.rs (read only). window.rs wiring left to HP-32.
+<!-- SECTION:PLAN:END -->
