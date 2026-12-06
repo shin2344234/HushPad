@@ -229,6 +229,9 @@ fn apply_look() {
 /// 136, which Windows has no named export for.
 fn set_menu_mode(mode: i32) {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    if !uxtheme_ordinals_known(windows_build()) {
+        return;
+    }
     type SetMode = unsafe extern "system" fn(i32) -> i32;
     type Flush = unsafe extern "system" fn();
     unsafe {
@@ -243,6 +246,41 @@ fn set_menu_mode(mode: i32) {
             let f: Flush = std::mem::transmute(f);
             f();
         }
+    }
+}
+
+/// The first Windows 10 build (1903) where uxtheme ordinal 135 is SetPreferredAppMode and 136
+/// is FlushMenuThemes. Build 1809 has AllowDarkModeForApp at 135, which takes a bool.
+const MIN_UXTHEME_BUILD: u32 = 18362;
+
+fn uxtheme_ordinals_known(build: u32) -> bool {
+    build >= MIN_UXTHEME_BUILD
+}
+
+/// The Windows build number from RtlGetVersion, which is not subject to the manifest lies of
+/// GetVersionEx. Returns 0 when it cannot be read, which keeps the ordinal calls off.
+fn windows_build() -> u32 {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    #[repr(C)]
+    struct OsVersion {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+    }
+    type RtlGetVersion = unsafe extern "system" fn(*mut OsVersion) -> i32;
+    unsafe {
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else {
+            return 0;
+        };
+        let Some(f) = GetProcAddress(ntdll, windows::core::s!("RtlGetVersion")) else {
+            return 0;
+        };
+        let f: RtlGetVersion = std::mem::transmute(f);
+        let mut v = OsVersion { size: std::mem::size_of::<OsVersion>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+        if f(&mut v) == 0 { v.build } else { 0 }
     }
 }
 
@@ -1273,6 +1311,19 @@ pub(super) fn set_font(font: windows::Win32::Graphics::Gdi::HFONT) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uxtheme_ordinals_need_build_1903() {
+        assert!(!uxtheme_ordinals_known(0));
+        assert!(!uxtheme_ordinals_known(17763));
+        assert!(uxtheme_ordinals_known(18362));
+        assert!(uxtheme_ordinals_known(26200));
+    }
+
+    #[test]
+    fn this_windows_build_is_readable() {
+        assert!(windows_build() >= 10240);
+    }
 
     #[test]
     fn civil_dates_round_trip() {
