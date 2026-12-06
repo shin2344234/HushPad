@@ -1,3 +1,6 @@
 ## HP-1 (2026-12-05)
 - Scratch vault folder and window-placement backup in the session scratchpad (`C:\Users\seth\AppData\Local\Temp\claude\s\960562030405\scratchpad`): used only to measure the release build against an empty vault. Left in the scratchpad, which the harness clears. The `HKCU\Software\Hushpad` Window value was exported before the run, still reads `4400 204 5160 744 1`, and was re-imported from `hushpad-reg-backup.reg` there.
 - The release copy started for the measure was stopped by its PID (65208). The installed Hushpad was closed by Seth and was not restarted.
+## HP-43 (2026-12-05)
+
+Nothing needed cleaning. Tests used temp folders that they delete themselves, and no process was started.
