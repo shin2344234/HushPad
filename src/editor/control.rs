@@ -17,8 +17,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HMENU, HWND_MESSAGE,
-    RegisterClassExW, SendMessageW, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND, WM_IME_CHAR, WM_IME_ENDCOMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CHILD,
+    RegisterClassExW, SPI_GETWHEELSCROLLLINES, SendMessageW, SystemParametersInfoW, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND, WM_IME_CHAR, WM_IME_ENDCOMPOSITION,
+    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CHILD,
     WS_VISIBLE,
 };
 use windows::core::{PCWSTR, w};
@@ -114,6 +114,20 @@ fn ime_flags(lparam: isize) -> isize {
     lparam & !(ISC_SHOWUICOMPOSITIONWINDOW | ISC_SHOWUIALLCANDIDATEWINDOW)
 }
 
+/// The signed notch count from WM_MOUSEWHEEL's wParam (HIWORD, in 120ths).
+fn wheel_delta(wparam: usize) -> i32 {
+    i32::from((wparam >> 16) as u16 as i16)
+}
+
+/// The Windows lines-per-notch setting, 3 if it cannot be read.
+fn wheel_lines() -> u32 {
+    let mut lines = 3u32;
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut lines as *mut u32 as *mut _), Default::default());
+    }
+    lines
+}
+
 fn down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(i32::from(vk.0)) < 0 }
 }
@@ -163,8 +177,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
             }
         }
+        WM_MOUSEWHEEL => {
+            if let Some(d) = doc(hwnd) {
+                d.wheel(wheel_delta(wparam.0), wheel_lines());
+            }
+            return LRESULT(0);
+        }
         WM_SIZE => {
             if let Some(d) = doc(hwnd) {
+                d.set_view_height(((lparam.0 >> 16) & 0xFFFF) as f32);
                 let client_width = (lparam.0 & 0xFFFF) as i32;
                 let _ = d.resize(text_width_of(client_width, unsafe { GetDpiForWindow(hwnd) }.max(96)));
             }
@@ -318,6 +339,32 @@ mod tests {
             send(hwnd, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
             assert_eq!(NOTICES.with(Cell::get), 3);
             let _ = DestroyWindow(parent);
+        }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_by_the_system_setting_and_typing_keeps_the_caret_in_view() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (60 << 16));
+        for _ in 0..30 {
+            type_str(hwnd, "x");
+            send(hwnd, WM_CHAR, 0x0D, 0);
+        }
+        let lh = doc(hwnd).unwrap().renderer().line_height();
+        // The caret is on the last row and the view ends there.
+        let bottom = doc(hwnd).unwrap().top() + 60.0;
+        assert!((bottom - 31.0 * lh).abs() < 0.01);
+        let before = doc(hwnd).unwrap().top();
+        // One notch up (positive delta) scrolls the Windows lines-per-notch setting.
+        send(hwnd, WM_MOUSEWHEEL, (120usize << 16) & 0xFFFF_0000, 0);
+        let moved = before - doc(hwnd).unwrap().top();
+        assert!((moved - wheel_lines() as f32 * lh).abs() < 0.01 || doc(hwnd).unwrap().top() == 0.0);
+        assert_eq!(wheel_delta((0xFF88usize) << 16), -120);
+        // Typing brings the caret back into view.
+        type_str(hwnd, "z");
+        assert!((doc(hwnd).unwrap().top() + 60.0 - 31.0 * lh).abs() < 0.01);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
         }
     }
 

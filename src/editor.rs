@@ -32,6 +32,7 @@ mod caret;
 mod control;
 mod doc;
 mod render;
+mod scroll;
 
 use zeroize::{Zeroize, Zeroizing};
 

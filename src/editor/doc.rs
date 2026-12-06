@@ -12,6 +12,7 @@ use windows::core::Result;
 use super::buffer::Buffer;
 use super::caret::{Caret, CaretKey, CaretState};
 use super::render::{Renderer, ShapedLine};
+use super::scroll::Scroll;
 
 /// Joins the UTF-16 units of WM_CHAR into characters. A character outside the
 /// basic plane, such as an emoji from the Win+. panel, arrives as two units.
@@ -44,6 +45,8 @@ pub struct Document {
     buf: Buffer,
     rows: Vec<ShapedLine>,
     caret: CaretState,
+    scroll: Scroll,
+    view_h: f32,
     renderer: Renderer,
     width: f32,
     decoder: CharDecoder,
@@ -57,6 +60,8 @@ impl Document {
             buf: Buffer::new(),
             rows,
             caret: CaretState::default(),
+            scroll: Scroll::default(),
+            view_h: 0.0,
             renderer,
             width,
             decoder: CharDecoder::default(),
@@ -74,6 +79,32 @@ impl Document {
 
     pub fn renderer(&self) -> &Renderer {
         &self.renderer
+    }
+
+    /// Pixels of text above the top of the view.
+    pub fn top(&self) -> f32 {
+        self.scroll.top
+    }
+
+    fn content_h(&self) -> f32 {
+        self.rows.len() as f32 * self.renderer.line_height()
+    }
+
+    /// Sets the view's height and keeps the caret in view.
+    pub fn set_view_height(&mut self, h: f32) {
+        self.view_h = h;
+        self.reveal();
+    }
+
+    /// Scrolls the least that shows the caret.
+    fn reveal(&mut self) {
+        let lh = self.renderer.line_height();
+        self.scroll.reveal(self.caret.caret.row as f32 * lh, lh, self.content_h(), self.view_h);
+    }
+
+    /// Turns the wheel by `delta` (WM_MOUSEWHEEL units) at `lines` per notch.
+    pub fn wheel(&mut self, delta: i32, lines: u32) {
+        self.scroll.wheel(delta, lines, self.renderer.line_height(), self.content_h(), self.view_h);
     }
 
     /// The caret as a byte offset into the text.
@@ -101,6 +132,7 @@ impl Document {
     fn reshape(&mut self, caret_at: usize) -> Result<()> {
         self.rows = self.renderer.shape_wrapped(self.buf.as_str(), self.width)?;
         self.caret = CaretState::at(self.locate(caret_at));
+        self.reveal();
         Ok(())
     }
 
@@ -158,6 +190,7 @@ impl Document {
     /// Moves the caret. `page_rows` is how many rows fit in the view.
     pub fn key(&mut self, key: CaretKey, page_rows: usize) {
         self.caret.press(&self.rows, key, page_rows);
+        self.reveal();
     }
 
     /// Wipes the text and the shaped rows' offsets, as the note closes or locks.
@@ -165,6 +198,7 @@ impl Document {
         self.buf.clear();
         self.rows = vec![ShapedLine::default()];
         self.caret = CaretState::default();
+        self.scroll = Scroll::default();
     }
 }
 
@@ -311,6 +345,26 @@ mod tests {
         d.key(CaretKey::End, 10);
         d.delete().unwrap();
         assert_eq!(d.text(), "é😀bline two");
+    }
+
+    #[test]
+    fn typing_past_the_bottom_scrolls_and_the_wheel_moves_by_lines() {
+        let mut d = doc(300.0);
+        let lh = d.renderer().line_height();
+        d.set_view_height(lh * 3.0);
+        for _ in 0..10 {
+            type_str(&mut d, "x\r");
+        }
+        // 11 rows, caret on the last, so the view ends at the last row.
+        assert_eq!(d.rows().len(), 11);
+        assert!((d.top() - lh * 8.0).abs() < 0.01);
+        d.wheel(120, 3);
+        assert!((d.top() - lh * 5.0).abs() < 0.01);
+        // Typing again brings the caret back into view.
+        type_str(&mut d, "y");
+        assert!((d.top() - lh * 8.0).abs() < 0.01);
+        d.wipe();
+        assert_eq!(d.top(), 0.0);
     }
 
     #[test]
