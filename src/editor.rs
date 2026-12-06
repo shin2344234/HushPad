@@ -19,13 +19,19 @@ mod table;
 mod undo;
 
 use crate::markdown;
-use crate::vault::ImageSource;
+use crate::vault::{ImageSource, Vault};
+
+pub use undo::Sealed;
 
 /// The body font's size in points.
 const BODY_PT: f32 = 11.0;
 
 /// The id every editor window sends with its EN_CHANGE notice. The window finds the tab by handle.
 const CONTROL_ID: u16 = 1;
+
+fn history_aad(note_id: &str) -> String {
+    format!("undo:{note_id}")
+}
 
 pub struct Editor {
     pub hwnd: HWND,
@@ -92,6 +98,25 @@ impl Editor {
             d.load(text);
         }
         self.format();
+    }
+
+    /// Locking: seals the undo and redo steps under the vault key and drops the plaintext. The
+    /// note's id is the associated data, so a history opens only for its own note. None when the
+    /// note has nothing to undo or redo, or no text loaded.
+    pub fn seal_history(&self, vault: &Vault) -> Option<Sealed> {
+        if self.locked {
+            return None;
+        }
+        let aad = history_aad(&self.note_id);
+        self.doc()?.seal_history(|plain| vault.seal_blob(aad.as_bytes(), plain))
+    }
+
+    /// Unlocking: puts a sealed history back, after `set_text`. One that does not open leaves it empty.
+    pub fn restore_history(&self, vault: &Vault, sealed: Sealed) {
+        let aad = history_aad(&self.note_id);
+        if let Some(d) = self.doc() {
+            d.restore_history(sealed, |blob| vault.open_blob(aad.as_bytes(), blob));
+        }
     }
 
     pub fn is_locked(&self) -> bool {
