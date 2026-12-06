@@ -33,6 +33,8 @@ pub struct ShapedLine {
     pub offsets: Vec<DWRITE_GLYPH_OFFSET>,
     /// True where the glyph is a blank, so a wrap may break after it.
     pub blank: Vec<bool>,
+    /// True when the line continues on the next row because of a wrap.
+    pub wrapped: bool,
 }
 
 impl ShapedLine {
@@ -46,6 +48,7 @@ impl ShapedLine {
             advances: self.advances[a..b].to_vec(),
             offsets: self.offsets[a..b].to_vec(),
             blank: self.blank[a..b].to_vec(),
+            wrapped: false,
         }
     }
 
@@ -77,6 +80,10 @@ impl ShapedLine {
             }
             rows.push(self.slice(start, end));
             start = end;
+        }
+        let last = rows.len() - 1;
+        for row in &mut rows[..last] {
+            row.wrapped = true;
         }
         rows
     }
@@ -217,7 +224,7 @@ impl Renderer {
                     }
                 }
             }
-            return Ok(ShapedLine { glyphs, advances, offsets, blank });
+            return Ok(ShapedLine { glyphs, advances, offsets, blank, wrapped: false });
         }
     }
 

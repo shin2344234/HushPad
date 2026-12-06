@@ -46,3 +46,7 @@ Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktr
 ## HP-12 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
+
+## HP-13 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build` and `cargo test` ran, in this worktree. No processes were started and no files were moved.

@@ -106,3 +106,9 @@ D-001 to D-009 were inferred by /adopt from the code and git history on 2026-12-
 - **Decision:** `Win32_Graphics_Direct2D`, `Win32_Graphics_Direct2D_Common`, `Win32_Graphics_DirectWrite` and `Win32_Graphics_Dxgi_Common` are now in `[dependencies.windows]`. The dev-dependency block keeps only `Win32_System_Diagnostics_Debug` for the spike. `src/editor/render.rs` shapes each line with `DWRITE_SCRIPT_ANALYSIS::default()`, which is right for Latin text. Mixed scripts and right-to-left text need `AnalyzeScript`. That waits for a separate OK to add `windows-core`. Decided by Claude, not yet reviewed by Seth.
 - **Alternatives considered:** adding `windows-core` now, which breaks P9.14 without an OK.
 - **Consequences:** No new crate, and `Cargo.lock` did not change. Non-Latin scripts shape without script-specific rules until `AnalyzeScript` is added.
+
+## D-302: A caret is a row and a glyph column, with no caret after the last glyph of a wrapped row (2026-12-06)
+- **Context:** HP-13 needs a caret and hit testing before the editor control exists (HP-32). `ShapedLine` holds glyph data and no text (D-015), so a caret cannot be a text offset yet.
+- **Decision:** `src/editor/caret.rs` holds `Caret { row, col }` over the wrapped rows, where `col` sits before glyph `col`. `ShapedLine` gains `wrapped`, true on every row of a line except its last. A wrapped row allows columns up to one less than its glyph count, because the spot after its last glyph is column 0 of the next row. Up, Down, PageUp and PageDown keep a goal x until a sideways key or a click. HP-14 maps a glyph column to a buffer offset. Decided by Claude, not yet reviewed by Seth.
+- **Alternatives considered:** storing a UTF-16 offset in the caret now, which needs a glyph to text map that `ShapedLine` does not carry.
+- **Consequences:** A ligature makes glyph columns and characters differ, so HP-14 needs the cluster map kept per row.
