@@ -1,9 +1,11 @@
 ---
 id: HP-91
 title: 'SR-10 (Low): make the vault.json reads that come before the header check total'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-06T19:49:08Z'
+updated_date: '2026-12-06T19:57:29Z'
 labels:
   - security
   - sr-low
