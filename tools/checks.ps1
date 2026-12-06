@@ -527,6 +527,7 @@ function To-Top {
 }
 function Copy-Note {
     Focus-App
+    Set-Clipboard -Value " "           # An empty note copies nothing, so a stale copy must not pass for it.
     [Hp]::Chord(0x11, 0x41)            # Ctrl+A
     Start-Sleep -Milliseconds 200
     [Hp]::Chord(0x11, 0x43)            # Ctrl+C
@@ -701,7 +702,8 @@ function Press-Ok([IntPtr]$dlg) { [Hp]::Post($dlg, 0x0111, 1, 0); Start-Sleep -M
 function Dialog-Text([IntPtr]$dlg) {
     ([Hp]::Children($dlg, "Static", $false) | ForEach-Object { [Hp]::Text($_) }) -join " "
 }
-function Note-Text { [Hp]::GetEditText((Editors)[0]).Replace("`r", "`n") }
+# The F31 editor answers no WM_GETTEXT (it keeps no readable copy), so read the note through Ctrl+A, Ctrl+C.
+function Note-Text { Copy-Note }
 
 $checks["passwords"] = {
     # The sample's second note has the password "sample" and starts locked. Opening
@@ -718,8 +720,8 @@ $checks["passwords"] = {
     Submit-Edit $edits[0]
     Start-Sleep -Seconds 3
     Expect "passwords.opens" ((Is-Unlocked) -and (Note-Text).Contains("Groceries")) "the right password opens the note"
-    # Lock this note from the tab menu: Export, Lock this note, Remove password, Delete.
-    Tab-Menu 1 2
+    # Lock this note from the tab menu: Export, Move to library, Lock this note, Remove password, Delete.
+    Tab-Menu 1 3
     Start-Sleep -Seconds 1
     Expect "passwords.relock" (-not (Is-Unlocked) -and @(Panel-Edits).Count -ge 1) "Lock this note shows the password field again with no text"
     # The recovery key opens it instead of the password.
@@ -728,14 +730,14 @@ $checks["passwords"] = {
     Submit-Edit $edits[0]
     Start-Sleep -Seconds 4
     Expect "passwords.recovery-key" ((Is-Unlocked) -and (Note-Text).Contains("Groceries")) "the 24 word recovery key opens the note"
-    # Remove the password: Export, Lock this note, Remove password.
-    Tab-Menu 1 3
+    # Remove the password: Export, Move to library, Lock this note, Remove password.
+    Tab-Menu 1 4
     $dlg = Find-Dialog "Hushpad"
     Expect "passwords.remove-warns" ($dlg -ne [IntPtr]::Zero -and (Dialog-Text $dlg) -match "Remove this note") "Remove password asks first"
     if ($dlg -ne [IntPtr]::Zero) { Press-Ok $dlg }
     Start-Sleep -Seconds 1
-    # Without a password the tab menu has Export, Set a password, Delete, so item 2 sets one.
-    Tab-Menu 1 2
+    # Without a password the tab menu has Export, Move to library, Set a password, Delete, so item 3 sets one.
+    Tab-Menu 1 3
     Start-Sleep -Seconds 1
     $edits = @(Panel-Edits)
     Expect "passwords.removed" ($edits.Count -eq 2) "after Remove password the tab menu offers Set a password again (two password fields showed)"
@@ -743,7 +745,7 @@ $checks["passwords"] = {
     # Set a password on the plain note, lock it, and open it again.
     Start-App
     Tab-Click 2
-    Tab-Menu 2 2
+    Tab-Menu 2 3
     Start-Sleep -Seconds 1
     $edits = @(Panel-Edits)
     if ($edits.Count -ne 2) { Expect "passwords.set" $false "Set a password did not show two fields" }
@@ -751,7 +753,7 @@ $checks["passwords"] = {
         [Hp]::SetText($edits[0], "correct horse"); [Hp]::SetText($edits[1], "correct horse")
         Submit-Edit $edits[1]
         Start-Sleep -Seconds 8
-        Tab-Menu 2 2
+        Tab-Menu 2 3
         Start-Sleep -Seconds 1
         Expect "passwords.set" (-not (Is-Unlocked) -and @(Panel-Edits).Count -ge 1) "a password set from the tab menu locks the note when asked"
         $edits = @(Panel-Edits)
