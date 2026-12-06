@@ -238,6 +238,12 @@ pub fn paint(
     }
 }
 
+/// The slot the active tab moves to when shifted by `delta`, or `None` at an end.
+pub fn moved_slot(active: usize, len: usize, delta: isize) -> Option<usize> {
+    let target = active.checked_add_signed(delta)?;
+    (active < len && target < len).then_some(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +295,15 @@ mod tests {
         assert_eq!(g.slot_at(0), 0);
         assert_eq!(g.slot_at(g.tab_rect(1).left + 1), 1);
         assert_eq!(g.slot_at(5000), 2);
+    }
+
+    #[test]
+    fn moved_slot_stops_at_the_ends() {
+        assert_eq!(moved_slot(1, 3, -1), Some(0));
+        assert_eq!(moved_slot(1, 3, 1), Some(2));
+        assert_eq!(moved_slot(0, 3, -1), None);
+        assert_eq!(moved_slot(2, 3, 1), None);
+        assert_eq!(moved_slot(0, 1, 1), None);
+        assert_eq!(moved_slot(0, 0, 1), None);
     }
 }

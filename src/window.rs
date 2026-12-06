@@ -961,6 +961,23 @@ fn close_tab(index: usize) {
     layout(hwnd);
 }
 
+/// Moves the active tab one slot left or right. It stops at either end.
+fn move_active(delta: isize) {
+    let moved = with_app(|app| {
+        let Some(target) = tabs::moved_slot(app.active, app.tabs.len(), delta) else {
+            return false;
+        };
+        app.tabs.swap(app.active, target);
+        app.active = target;
+        app.order_dirty = true;
+        schedule_save();
+        true
+    });
+    if moved == Some(true) {
+        invalidate();
+    }
+}
+
 fn cycle(delta: isize) {
     with_app(|app| {
         let n = app.tabs.len() as isize;
@@ -1282,9 +1299,9 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
     } else if ctrl && vk == VK_TAB {
         cycle(if shift { -1 } else { 1 });
     } else if ctrl && vk == VK_NEXT {
-        cycle(1);
+        if shift { move_active(1) } else { cycle(1) }
     } else if ctrl && vk == VK_PRIOR {
-        cycle(-1);
+        if shift { move_active(-1) } else { cycle(-1) }
     } else if vk == VK_F11 {
         toggle_maximized(main_hwnd());
     } else if vk == VK_F3 {
