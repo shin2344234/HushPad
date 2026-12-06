@@ -12,7 +12,8 @@ use zeroize::Zeroizing;
 
 use super::buffer::Buffer;
 use super::caret::{Caret, CaretKey, CaretState, caret_x, hit_test};
-use super::render::{Renderer, ShapedLine};
+use super::inline;
+use super::render::{MARKER, Renderer, ShapedLine};
 use super::scroll::Scroll;
 use super::undo::{Edit, History, Kind};
 
@@ -46,6 +47,10 @@ impl CharDecoder {
 pub struct Document {
     buf: Buffer,
     rows: Vec<ShapedLine>,
+    /// Inline style flags for each byte of the text, from the last parse.
+    looks: Vec<u8>,
+    /// The caret's line, as byte offsets. Markdown syntax shows dimmed there and hides elsewhere.
+    reveal: std::ops::Range<usize>,
     caret: CaretState,
     scroll: Scroll,
     view_h: f32,
@@ -78,6 +83,8 @@ impl Document {
         Ok(Document {
             buf: Buffer::new(),
             rows,
+            looks: Vec::new(),
+            reveal: 0..1,
             caret: CaretState::default(),
             scroll: Scroll::default(),
             view_h: 0.0,
@@ -165,6 +172,7 @@ impl Document {
 
     /// Scrolls the least that shows the caret.
     fn reveal(&mut self) {
+        self.show_syntax();
         let lh = self.renderer.line_height();
         self.scroll.reveal(self.caret.caret.row as f32 * lh, lh, self.content_h(), self.view_h);
         if self.wrap {
@@ -172,6 +180,24 @@ impl Document {
         } else {
             let x = caret_x(&self.rows[self.caret.caret.row], self.caret.caret.col);
             self.scroll.reveal_x(x, 1.0, self.content_w(), self.view_w);
+        }
+    }
+
+    /// Reshapes when the caret has moved to another line and some syntax would
+    /// show or hide: markdown marks show dimmed on the caret's line only.
+    /// The caret, the selection and the offsets stay on the same text.
+    fn show_syntax(&mut self) {
+        let at = self.offset();
+        let line = line_span(self.buf.as_str(), at);
+        if line == self.reveal {
+            return;
+        }
+        self.reveal = line;
+        if self.looks.iter().any(|l| l & MARKER != 0)
+            && let Ok(rows) = self.shape_rows()
+        {
+            self.rows = rows;
+            self.caret = CaretState::at(self.locate(at));
         }
     }
 
@@ -206,12 +232,23 @@ impl Document {
         self.reshape(at)
     }
 
-    fn reshape(&mut self, caret_at: usize) -> Result<()> {
-        self.rows = if self.wrap {
-            self.renderer.shape_wrapped(self.buf.as_str(), self.width)?
+    /// Shapes the rows from the text, the style flags and the revealed line.
+    fn shape_rows(&self) -> Result<Vec<ShapedLine>> {
+        let text = self.buf.as_str();
+        if self.wrap {
+            self.renderer.shape_wrapped_styled(text, &self.looks, &self.reveal, self.width)
         } else {
-            self.renderer.shape(self.buf.as_str())?
-        };
+            self.renderer.shape_styled(text, &self.looks, &self.reveal)
+        }
+    }
+
+    fn reshape(&mut self, caret_at: usize) -> Result<()> {
+        let text = self.buf.as_str();
+        // A CRLF becomes a space and a line feed, so a line break never reads as a blank line.
+        let source = crate::secret::replace(text, "\r\n", " \n");
+        self.looks = inline::looks(text, &crate::markdown::parse(&source));
+        self.reveal = line_span(text, caret_at);
+        self.rows = self.shape_rows()?;
         self.caret = CaretState::at(self.locate(caret_at));
         self.anchor = None;
         self.rect = None;
@@ -580,9 +617,20 @@ impl Document {
         self.history.clear();
         self.buf.clear();
         self.rows = vec![ShapedLine::default()];
+        self.looks = Vec::new();
+        self.reveal = 0..1;
         self.caret = CaretState::default();
         self.scroll = Scroll::default();
     }
+}
+
+/// The byte range of the line that holds `at`, one past its line break, so a
+/// line's start is in the range only for that line.
+fn line_span(text: &str, at: usize) -> std::ops::Range<usize> {
+    let at = at.min(text.len());
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    start..end + 1
 }
 
 /// What a mouse press selects: a point, a word or a paragraph.
@@ -1048,6 +1096,74 @@ mod tests {
         assert!(!a.redo().unwrap());
         b.wipe();
         assert!(!b.undo().unwrap());
+    }
+
+    #[test]
+    fn inline_markdown_renders_while_typing_with_marks_hidden_off_the_caret_line() {
+        use super::super::render::{BOLD, CODE, DIM, ITALIC, LINK, STRIKE};
+        let mut d = doc(600.0);
+        // Typed one character at a time, so each keystroke reparses.
+        type_str(&mut d, "x\r**b** _i_ ~~s~~ `c` [l](http://u)\ry");
+        assert_eq!(d.text(), "x\n**b** _i_ ~~s~~ `c` [l](http://u)\ny");
+        // The caret is on the last line: line 2 shows b, i, s, c and l with spaces, no marks.
+        let row = &d.rows()[1];
+        assert_eq!(row.glyphs.len(), "b i s c l".len());
+        assert!(row.look.iter().all(|l| l & DIM == 0));
+        let want = [BOLD, 0, ITALIC, 0, STRIKE, 0, CODE, 0, LINK];
+        assert_eq!(row.look, want);
+        // Offsets still count the source bytes, so the caret maps onto hidden text.
+        assert_eq!(row.starts[0], 4);
+        assert_eq!(row.end as usize, 2 + "**b** _i_ ~~s~~ `c` [l](http://u)".len());
+        // Moving the caret up shows the marks, dimmed, and the caret keeps its text.
+        let at = d.offset();
+        d.key(CaretKey::Up, 3);
+        // Column 1 of the hidden row sits on the space after b, byte 7 of the text.
+        assert_eq!(d.offset(), 7);
+        assert!(at > d.offset());
+        let row = &d.rows()[1];
+        assert_eq!(row.glyphs.len(), "**b** _i_ ~~s~~ `c` [l](http://u)".len());
+        assert!(row.look[..2].iter().all(|l| l & DIM != 0 && l & BOLD != 0));
+        assert_eq!(row.look[2], BOLD);
+        // Typing on that line keeps the marks shown, and the text is untouched by styling.
+        d.key(CaretKey::Home, 3);
+        type_str(&mut d, "z");
+        assert_eq!(d.text(), "x\nz**b** _i_ ~~s~~ `c` [l](http://u)\ny");
+        assert_eq!(d.rows()[1].glyphs.len(), "z**b** _i_ ~~s~~ `c` [l](http://u)".len());
+        // Back down: hidden again, selection state survives the reshape.
+        d.select_key(CaretKey::Down, 3);
+        assert!(d.selection().is_some());
+        assert_eq!(d.rows()[1].glyphs.len(), "zb i s c l".len());
+        // An unmatched mark is plain text and always shows.
+        d.select_all();
+        d.cut_selection().unwrap();
+        type_str(&mut d, "a **b\rc");
+        assert_eq!(d.rows()[0].glyphs.len(), "a **b".len());
+    }
+
+    #[test]
+    fn block_markdown_renders_while_typing_and_the_caret_line_shows_raw() {
+        use super::super::render::{BOLD, CODE, DIM, ITALIC, STRIKE};
+        let mut d = doc(600.0);
+        type_str(&mut d, "# Head\r> q\r- [x] t\r```\rcode\r```\r---\rend");
+        // The caret is on the last line, so every block above shows rendered.
+        let rows = d.rows();
+        assert_eq!(rows[0].glyphs.len(), "Head".len(), "hashes hidden");
+        assert!(rows[0].look.iter().all(|l| *l == BOLD));
+        assert_eq!(rows[1].glyphs.len(), "> q".len(), "quote arrow stays, dimmed");
+        assert_eq!(rows[1].look, [ITALIC | DIM, ITALIC | DIM, ITALIC]);
+        assert_eq!(rows[2].glyphs.len(), "[x] t".len(), "task bullet hidden");
+        assert_eq!(rows[2].look[4], STRIKE | DIM);
+        assert_eq!(rows[3].look, [CODE | DIM; 3]);
+        assert_eq!(rows[4].look, [CODE; 4]);
+        assert_eq!(rows[6].look, [DIM; 3]);
+        // Moving the caret onto the heading shows its raw markdown, hashes dimmed.
+        for _ in 0..7 {
+            d.key(CaretKey::Up, 3);
+        }
+        let row = &d.rows()[0];
+        assert_eq!(row.glyphs.len(), "# Head".len());
+        assert_eq!(row.look[0], BOLD | DIM);
+        assert_eq!(row.look[2], BOLD);
     }
 
     #[test]

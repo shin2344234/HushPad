@@ -9,12 +9,14 @@
 #![allow(dead_code)]
 
 use std::mem::{ManuallyDrop, size_of};
+use std::ops::Range;
 
 use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY};
 use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1RenderTarget};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN,
+    DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES,
     DWRITE_SHAPING_TEXT_PROPERTIES, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
     IDWriteFontFace, IDWriteTextAnalyzer,
@@ -25,9 +27,32 @@ use zeroize::Zeroizing;
 /// ERROR_INSUFFICIENT_BUFFER as an HRESULT: GetGlyphs wants a larger glyph array.
 const E_NOT_SUFFICIENT_BUFFER: HRESULT = HRESULT(0x8007007A_u32 as i32);
 
+/// Bits of a per-glyph look, and of the per-byte flags `inline::looks` builds.
+pub const BOLD: u8 = 1;
+pub const ITALIC: u8 = 2;
+pub const STRIKE: u8 = 4;
+pub const CODE: u8 = 8;
+pub const LINK: u8 = 16;
+/// Markdown syntax. It is hidden, or shown dimmed on the caret's line (then DIM replaces it).
+pub const MARKER: u8 = 32;
+pub const DIM: u8 = 64;
+
+/// The faces: regular, bold, italic, bold italic, then the code face.
+const CODE_FACE: usize = 4;
+
+fn face_index(look: u8) -> usize {
+    if look & CODE != 0 {
+        CODE_FACE
+    } else {
+        usize::from(look & BOLD != 0) | usize::from(look & ITALIC != 0) << 1
+    }
+}
+
 /// One line of a note after shaping. Glyph data only, no text.
 #[derive(Default)]
 pub struct ShapedLine {
+    /// Per glyph: the BOLD, ITALIC, STRIKE, CODE, LINK and DIM bits it draws with.
+    pub look: Vec<u8>,
     pub glyphs: Vec<u16>,
     pub advances: Vec<f32>,
     pub offsets: Vec<DWRITE_GLYPH_OFFSET>,
@@ -48,6 +73,7 @@ impl ShapedLine {
 
     fn slice(&self, a: usize, b: usize) -> ShapedLine {
         ShapedLine {
+            look: self.look[a..b].to_vec(),
             glyphs: self.glyphs[a..b].to_vec(),
             advances: self.advances[a..b].to_vec(),
             offsets: self.offsets[a..b].to_vec(),
@@ -100,9 +126,16 @@ impl ShapedLine {
     }
 }
 
+/// The three colors a row draws with: body text, dimmed syntax, and links.
+pub struct Brushes<'a> {
+    pub text: &'a ID2D1Brush,
+    pub dim: &'a ID2D1Brush,
+    pub link: &'a ID2D1Brush,
+}
+
 pub struct Renderer {
     analyzer: IDWriteTextAnalyzer,
-    face: IDWriteFontFace,
+    faces: [IDWriteFontFace; 5],
     em: f32,
     ascent: f32,
     line_height: f32,
@@ -122,19 +155,31 @@ impl Renderer {
             if !exists.as_bool() {
                 return Err(Error::from(E_FAIL));
             }
-            let font = coll.GetFontFamily(index)?.GetFirstMatchingFont(
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-            )?;
-            let face = font.CreateFontFace()?;
+            let open = |index: u32, weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE| -> Result<IDWriteFontFace> {
+                coll.GetFontFamily(index)?
+                    .GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, style)?
+                    .CreateFontFace()
+            };
+            let face = open(index, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
+            let bold = open(index, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL)?;
+            let italic = open(index, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_ITALIC)?;
+            let bold_italic = open(index, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_ITALIC)?;
+            // Inline code uses Consolas, or the body face where it is missing.
+            let mut code_at = 0u32;
+            let mut has_code = BOOL(0);
+            coll.FindFamilyName(w!("Consolas"), &mut code_at, &mut has_code)?;
+            let code = if has_code.as_bool() {
+                open(code_at, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL)?
+            } else {
+                face.clone()
+            };
             let analyzer = dwrite.CreateTextAnalyzer()?;
             let mut m = DWRITE_FONT_METRICS::default();
             face.GetMetrics(&mut m);
             let scale = em / f32::from(m.designUnitsPerEm);
             let ascent = f32::from(m.ascent) * scale;
             let line_height = (f32::from(m.ascent) + f32::from(m.descent) + f32::from(m.lineGap)) * scale;
-            Ok(Renderer { analyzer, face, em, ascent, line_height })
+            Ok(Renderer { analyzer, faces: [face, bold, italic, bold_italic, code], em, ascent, line_height })
         }
     }
 
@@ -145,10 +190,18 @@ impl Renderer {
     /// Splits `text` at line feeds and shapes each line. The UTF-16 copy the
     /// analyzer reads is zeroed before it is freed.
     pub fn shape(&self, text: &str) -> Result<Vec<ShapedLine>> {
+        self.shape_styled(text, &[], &(0..0))
+    }
+
+    /// Like `shape`, with one flag byte per byte of `text` (see `inline::looks`).
+    /// Syntax flagged MARKER is dropped from the glyphs, except on a line that
+    /// starts inside `reveal`, where it stays and draws dimmed. Glyph offsets
+    /// still count bytes of `text`, so the caret maps as before.
+    pub fn shape_styled(&self, text: &str, looks: &[u8], reveal: &Range<usize>) -> Result<Vec<ShapedLine>> {
         let mut base = 0;
         text.split('\n')
             .map(|l| {
-                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base);
+                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base, looks, reveal);
                 base += l.len() + 1;
                 line
             })
@@ -161,11 +214,53 @@ impl Renderer {
         Ok(self.shape(text)?.iter().flat_map(|l| l.wrap(width)).collect())
     }
 
-    fn shape_line(&self, line: &str, base: usize) -> Result<ShapedLine> {
+    /// `shape_styled`, then wraps every line to `width`.
+    pub fn shape_wrapped_styled(
+        &self,
+        text: &str,
+        looks: &[u8],
+        reveal: &Range<usize>,
+        width: f32,
+    ) -> Result<Vec<ShapedLine>> {
+        Ok(self.shape_styled(text, looks, reveal)?.iter().flat_map(|l| l.wrap(width)).collect())
+    }
+
+    /// Shapes one line as a run per stretch of equal look, skipping hidden syntax.
+    fn shape_line(&self, line: &str, base: usize, looks: &[u8], reveal: &Range<usize>) -> Result<ShapedLine> {
+        let shown = reveal.contains(&base);
+        let mut out = ShapedLine { end: (base + line.len()) as u32, ..ShapedLine::default() };
+        // The current run's start in the line and its look, None while syntax is hidden.
+        let mut run: Option<(usize, Option<u8>)> = None;
+        for at in line.char_indices().map(|(at, _)| at).chain(std::iter::once(line.len())) {
+            let want = if at == line.len() {
+                None
+            } else {
+                let raw = looks.get(base + at).copied().unwrap_or(0);
+                if raw & MARKER == 0 {
+                    Some(raw)
+                } else {
+                    shown.then_some((raw & !MARKER) | DIM)
+                }
+            };
+            let end = at == line.len();
+            let same = matches!(run, Some((_, l)) if l == want) && !end;
+            if !same {
+                if let Some((from, Some(look))) = run {
+                    self.shape_run(&line[from..at], base + from, look, &mut out)?;
+                }
+                run = Some((at, want));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Shapes `line`, which starts `base` bytes into the note, and appends its glyphs to `out`.
+    fn shape_run(&self, line: &str, base: usize, look: u8, out: &mut ShapedLine) -> Result<()> {
+        let face = &self.faces[face_index(look)];
         let utf16: Zeroizing<Vec<u16>> = Zeroizing::new(line.encode_utf16().collect());
         let len = utf16.len();
         if len == 0 {
-            return Ok(ShapedLine { end: base as u32, ..ShapedLine::default() });
+            return Ok(());
         }
         // The default script analysis suits Latin text. AnalyzeScript needs a COM
         // callback object, which needs a new crate (P9.14); see D-301.
@@ -181,7 +276,7 @@ impl Renderer {
                 self.analyzer.GetGlyphs(
                     PCWSTR(utf16.as_ptr()),
                     len as u32,
-                    &self.face,
+                    face,
                     false,
                     false,
                     &analysis,
@@ -219,7 +314,7 @@ impl Renderer {
                     glyphs.as_ptr(),
                     gprops.as_ptr(),
                     count,
-                    &self.face,
+                    face,
                     self.em,
                     false,
                     false,
@@ -263,33 +358,61 @@ impl Renderer {
                 }
                 prev = *s;
             }
-            let end = (base + line.len()) as u32;
-            return Ok(ShapedLine { glyphs, advances, offsets, blank, wrapped: false, starts, end });
+            out.look.extend(std::iter::repeat_n(look & !MARKER, n));
+            out.glyphs.extend(glyphs);
+            out.advances.extend(advances);
+            out.offsets.extend(offsets);
+            out.blank.extend(blank);
+            out.starts.extend(starts);
+            return Ok(());
         }
     }
 
     /// Draws the lines top to bottom with the top-left corner at (`x`, `y`).
-    /// The only note-derived input is glyph data.
-    pub fn draw(&self, target: &ID2D1RenderTarget, x: f32, y: f32, lines: &[ShapedLine], brush: &ID2D1Brush) {
+    /// The only note-derived input is glyph data. Each stretch of glyphs with
+    /// one look draws with its face and color. Struck text gets a line through
+    /// it and links an underline.
+    pub fn draw(&self, target: &ID2D1RenderTarget, x: f32, y: f32, lines: &[ShapedLine], brushes: &Brushes) {
         for (i, line) in lines.iter().enumerate() {
-            if line.glyphs.is_empty() {
-                continue;
-            }
-            let run = DWRITE_GLYPH_RUN {
-                fontFace: ManuallyDrop::new(Some(self.face.clone())),
-                fontEmSize: self.em,
-                glyphCount: line.glyphs.len() as u32,
-                glyphIndices: line.glyphs.as_ptr(),
-                glyphAdvances: line.advances.as_ptr(),
-                glyphOffsets: line.offsets.as_ptr(),
-                isSideways: BOOL(0),
-                bidiLevel: 0,
-            };
             let baseline = y + self.ascent + i as f32 * self.line_height;
-            unsafe {
-                target.DrawGlyphRun(vector2(x, baseline), &run, brush, DWRITE_MEASURING_MODE_NATURAL);
+            let mut px = x;
+            let mut a = 0;
+            while a < line.glyphs.len() {
+                let key = line.look[a];
+                let mut b = a + 1;
+                while b < line.glyphs.len() && line.look[b] == key {
+                    b += 1;
+                }
+                let run = DWRITE_GLYPH_RUN {
+                    fontFace: ManuallyDrop::new(Some(self.faces[face_index(key)].clone())),
+                    fontEmSize: self.em,
+                    glyphCount: (b - a) as u32,
+                    glyphIndices: line.glyphs[a..b].as_ptr(),
+                    glyphAdvances: line.advances[a..b].as_ptr(),
+                    glyphOffsets: line.offsets[a..b].as_ptr(),
+                    isSideways: BOOL(0),
+                    bidiLevel: 0,
+                };
+                let brush = if key & DIM != 0 {
+                    brushes.dim
+                } else if key & LINK != 0 {
+                    brushes.link
+                } else {
+                    brushes.text
+                };
+                let w: f32 = line.advances[a..b].iter().sum();
+                unsafe {
+                    target.DrawGlyphRun(vector2(px, baseline), &run, brush, DWRITE_MEASURING_MODE_NATURAL);
+                    for (on, at) in [(key & STRIKE != 0, baseline - self.ascent * 0.3), (key & LINK != 0, baseline + 2.0)] {
+                        if on {
+                            target.DrawLine(vector2(px, at), vector2(px + w, at), brush, 1.0, None);
+                        }
+                    }
+                }
+                drop(ManuallyDrop::into_inner(run.fontFace));
+                px += w;
+                a = b;
             }
-            drop(ManuallyDrop::into_inner(run.fontFace));
         }
     }
 }
@@ -323,10 +446,14 @@ mod tests {
     /// Shapes `text`, draws it black on white into a WIC bitmap, returns the
     /// count of dark pixels.
     fn ink(text: &str) -> usize {
+        ink_styled(text, &[], &(0..0))
+    }
+
+    fn ink_styled(text: &str, looks: &[u8], reveal: &Range<usize>) -> usize {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
-            let lines = r.shape(text).unwrap();
+            let lines = r.shape_styled(text, looks, reveal).unwrap();
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
             let bmp = wic.CreateBitmap(W, H, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand).unwrap();
@@ -341,10 +468,10 @@ mod tests {
             let rt = d2d.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
             let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
             let black = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
-            let brush = rt.CreateSolidColorBrush(&black, None).unwrap();
+            let brush: ID2D1Brush = rt.CreateSolidColorBrush(&black, None).unwrap().cast().unwrap();
             rt.BeginDraw();
             rt.Clear(Some(&white));
-            r.draw(&rt, 4.0, 4.0, &lines, &brush.cast().unwrap());
+            r.draw(&rt, 4.0, 4.0, &lines, &Brushes { text: &brush, dim: &brush, link: &brush });
             rt.EndDraw(None, None).unwrap();
             let rect = WICRect { X: 0, Y: 0, Width: W as i32, Height: H as i32 };
             let lock = bmp.Lock(&rect, WICBitmapLockRead.0 as u32).unwrap();
@@ -400,6 +527,28 @@ mod tests {
         assert_eq!(r.shape_wrapped("a
 
 b", 100.0).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn styled_runs_pick_faces_hide_marks_and_draw_lines() {
+        let text = "ab";
+        let plain = ink(text);
+        assert!(ink_styled(text, &[BOLD, BOLD], &(0..0)) > plain, "bold has more ink");
+        assert!(ink_styled(text, &[STRIKE, STRIKE], &(0..0)) > plain, "strike adds a line");
+        assert!(ink_styled(text, &[LINK, LINK], &(0..0)) > plain, "a link is underlined");
+        assert_ne!(ink_styled(text, &[CODE, CODE], &(0..0)), plain);
+        // A hidden mark leaves no glyph and no ink, and shows dimmed inside `reveal`.
+        let marks = [MARKER, 0];
+        assert_eq!(ink_styled(text, &marks, &(5..6)), ink("b"));
+        assert_eq!(ink_styled(text, &marks, &(0..1)), plain);
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let shown = r.shape_styled(text, &marks, &(0..1)).unwrap();
+        assert_eq!(shown[0].look, [DIM, 0]);
+        let hidden = r.shape_styled(text, &marks, &(5..6)).unwrap();
+        assert_eq!((hidden[0].glyphs.len(), hidden[0].starts[0]), (1, 1));
     }
 
     #[test]

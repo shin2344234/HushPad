@@ -113,3 +113,11 @@ Nothing needed cleaning. The debug app and checks.ps1 ran. Each run stopped its 
 ## HP-55 (2026-12-06)
 
 Nothing needed cleaning. The debug app ran from scripts in the session scratchpad that switched Windows high contrast on for a few seconds and back off; high contrast was read back as off. Each debug instance was stopped by its PID. Screenshots stay in the scratchpad.
+
+## HP-25 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy, and draw into in-memory WIC bitmaps. No processes were started and no files were moved.
+
+## HP-26 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. No processes were started and no files were moved.
