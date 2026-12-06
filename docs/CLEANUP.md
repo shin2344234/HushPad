@@ -296,3 +296,6 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 
 ## HP-90 (2026-12-06)
 - Nothing needed cleaning. The task added unit tests only. No process, port, emulator or archive was used.
+
+## HP-86 (2026-12-06)
+- Nothing needed cleaning. The task added a unit test only. No process, port, emulator or archive was used.

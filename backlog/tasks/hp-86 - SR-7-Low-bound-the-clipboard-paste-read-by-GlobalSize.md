@@ -1,10 +1,10 @@
 ---
 id: HP-86
 title: 'SR-7 (Low): bound the clipboard paste read by GlobalSize'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T19:29:06Z'
-updated_date: '2026-12-06T20:02:13Z'
+updated_date: '2026-12-06T20:05:02Z'
 labels:
   - security
   - sr-low
@@ -24,16 +24,16 @@ The review (SR-7) found read_text in src/clipboard.rs:66 scans CF_UNICODETEXT fo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Paste reads no more than GlobalSize / 2 UTF-16 units from the clipboard block
-- [ ] #2 A test pastes an unterminated CF_UNICODETEXT block and gets only its contents
+- [x] #1 Paste reads no more than GlobalSize / 2 UTF-16 units from the clipboard block
+- [x] #2 A test pastes an unterminated CF_UNICODETEXT block and gets only its contents
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -41,3 +41,9 @@ The review (SR-7) found read_text in src/clipboard.rs:66 scans CF_UNICODETEXT fo
 <!-- SECTION:PLAN:BEGIN -->
 Files: src/clipboard.rs. Pull the unit count into a pure fn bounded by GlobalSize/2 and the first zero; read_text uses it. Unit test on an unterminated slice plus a terminated one.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+read_text now slices the clipboard block to GlobalSize/2 units and stops at the first zero (until_nul). Unit test covers an unterminated block, a terminated one and an empty one. 224 tests pass, release build has no warnings.
+<!-- SECTION:NOTES:END -->

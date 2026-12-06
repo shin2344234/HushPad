@@ -7,7 +7,9 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows::core::{PCWSTR, w};
 use zeroize::Zeroizing;
 
@@ -49,6 +51,12 @@ fn encode(text: &str) -> Zeroizing<Vec<u8>> {
     bytes
 }
 
+/// The units before the first zero, or all of them when there is none.
+fn until_nul(units: &[u16]) -> &[u16] {
+    let len = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    &units[..len]
+}
+
 /// Reads the clipboard's plain text, with line breaks as the clipboard holds
 /// them. The result is overwritten when dropped.
 #[cfg_attr(test, allow(dead_code))] // the editor's tests use a fake clipboard
@@ -62,11 +70,10 @@ pub fn read_text(owner: HWND) -> Option<Zeroizing<String>> {
             if ptr.is_null() {
                 return None;
             }
-            let mut len = 0;
-            while *ptr.add(len) != 0 {
-                len += 1;
-            }
-            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            // Another program's block need not end in a zero, so never read
+            // past the block's own size.
+            let units = std::slice::from_raw_parts(ptr, GlobalSize(global) / 2);
+            let s = String::from_utf16_lossy(until_nul(units));
             let _ = GlobalUnlock(global);
             Some(Zeroizing::new(s))
         })();
@@ -114,6 +121,15 @@ pub fn clear_if_unchanged(owner: HWND, sequence: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_without_a_terminator_yields_only_its_contents() {
+        let block: Vec<u16> = "abc".encode_utf16().collect();
+        assert_eq!(until_nul(&block), &block[..]);
+        let terminated: Vec<u16> = "ab\0cd".encode_utf16().collect();
+        assert_eq!(until_nul(&terminated), &terminated[..2]);
+        assert!(until_nul(&[]).is_empty());
+    }
 
     #[test]
     fn the_staging_copy_is_utf16_sized_up_front() {
