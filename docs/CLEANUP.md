@@ -342,3 +342,5 @@ ote master\HP-81\_hp81-base`, then `git worktree prune`. Bring it back with `git
 - Started the debug hushpad.exe with --sample once to press Ctrl+Alt+D with real key events, then stopped it by PID. No hushpad process, port or file was left behind. The real vault in %APPDATA%\Hushpad was not touched.
 ## HP-77 (2026-12-06)
 Nothing needed cleaning. No processes, files or installs were left by this task.
+## HP-78 (2026-12-06)
+- Nothing needed cleaning. The task ran only `cargo test` and `cargo build --release`, started no app, port or emulator, and left no scratch files.

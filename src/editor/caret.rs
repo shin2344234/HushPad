@@ -21,6 +21,10 @@ pub enum CaretKey {
     Down,
     Home,
     End,
+    /// Ctrl+Home: the start of the note.
+    DocStart,
+    /// Ctrl+End: the end of the note.
+    DocEnd,
     PageUp,
     PageDown,
 }
@@ -112,6 +116,15 @@ impl CaretState {
                 self.goal_x = None;
                 self.caret.col = max_col(&rows[row]);
             }
+            CaretKey::DocStart => {
+                self.goal_x = None;
+                self.caret = Caret::default();
+            }
+            CaretKey::DocEnd => {
+                self.goal_x = None;
+                let last = rows.len() - 1;
+                self.caret = Caret { row: last, col: max_col(&rows[last]) };
+            }
             CaretKey::Up => {
                 if row > 0 {
                     vertical(self, row - 1);
@@ -184,6 +197,21 @@ mod tests {
         assert_eq!(s.caret, Caret { row: 1, col: 0 });
         s.press(&rows, CaretKey::Left, 5);
         assert_eq!(s.caret, Caret { row: 0, col: 3 });
+    }
+
+    #[test]
+    fn doc_start_and_doc_end_jump_to_the_first_and_last_caret_spots() {
+        let rows = [row(2, false), row(0, false), row(3, false)];
+        let mut s = CaretState::at(Caret { row: 1, col: 0 });
+        s.press(&rows, CaretKey::DocEnd, 5);
+        assert_eq!(s.caret, Caret { row: 2, col: 3 });
+        s.press(&rows, CaretKey::DocStart, 5);
+        assert_eq!(s.caret, Caret { row: 0, col: 0 });
+        // A wrapped last row has no caret after its last glyph.
+        let wrapped = [row(2, false), row(4, true)];
+        let mut s = CaretState::default();
+        s.press(&wrapped, CaretKey::DocEnd, 5);
+        assert_eq!(s.caret, Caret { row: 1, col: 3 });
     }
 
     #[test]
