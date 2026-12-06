@@ -1141,6 +1141,32 @@ mod tests {
     }
 
     #[test]
+    fn block_markdown_renders_while_typing_and_the_caret_line_shows_raw() {
+        use super::super::render::{BOLD, CODE, DIM, ITALIC, STRIKE};
+        let mut d = doc(600.0);
+        type_str(&mut d, "# Head\r> q\r- [x] t\r```\rcode\r```\r---\rend");
+        // The caret is on the last line, so every block above shows rendered.
+        let rows = d.rows();
+        assert_eq!(rows[0].glyphs.len(), "Head".len(), "hashes hidden");
+        assert!(rows[0].look.iter().all(|l| *l == BOLD));
+        assert_eq!(rows[1].glyphs.len(), "> q".len(), "quote arrow stays, dimmed");
+        assert_eq!(rows[1].look, [ITALIC | DIM, ITALIC | DIM, ITALIC]);
+        assert_eq!(rows[2].glyphs.len(), "[x] t".len(), "task bullet hidden");
+        assert_eq!(rows[2].look[4], STRIKE | DIM);
+        assert_eq!(rows[3].look, [CODE | DIM; 3]);
+        assert_eq!(rows[4].look, [CODE; 4]);
+        assert_eq!(rows[6].look, [DIM; 3]);
+        // Moving the caret onto the heading shows its raw markdown, hashes dimmed.
+        for _ in 0..7 {
+            d.key(CaretKey::Up, 3);
+        }
+        let row = &d.rows()[0];
+        assert_eq!(row.glyphs.len(), "# Head".len());
+        assert_eq!(row.look[0], BOLD | DIM);
+        assert_eq!(row.look[2], BOLD);
+    }
+
+    #[test]
     fn words_and_paragraphs_found_around_an_offset() {
         let t = "ab  cd\r\n\r\nx.y";
         assert_eq!(word_range(t, 1), 0..2);
