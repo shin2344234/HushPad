@@ -1,9 +1,10 @@
 ---
 id: HP-28
 title: 'F31: show images in place'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:11Z'
+updated_date: '2026-12-06T14:30:36Z'
 labels: []
 milestone: m-0
 dependencies:
@@ -34,3 +35,10 @@ Files: src/images.rs, src/editor.rs (set_images, paint_images, load_pictures), n
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. images.rs: expose the decoded pixels. 2. New src/editor/image.rs: size, build, D2D draw. 3. Document: pictures cache, Shown images, HIDE the source line, spacer rows for the picture height, raw while the caret is on the line, insert_image at caret. 4. Tests.
+Files: src/images.rs, src/editor/image.rs, src/editor/doc.rs, src/editor/render.rs, src/editor.rs
+<!-- SECTION:PLAN:END -->
