@@ -130,3 +130,9 @@ D-001 to D-009 were inferred by /adopt from the code and git history on 2026-12-
 - **Decision:** `Document::set_wrap` reshapes with `Renderer::shape` (no wrapping) when off. `Scroll` gains `left`, kept 0 while lines wrap, and `reveal_x` scrolls sideways just far enough to show the caret. The scrollable width is the widest row plus 1 pixel, so the caret after the last glyph fits. `control::set_wrap(hwnd, bool)` is the entry point for HP-35. The window shows the standard horizontal scrollbar (`ShowScrollBar`, `SetScrollInfo`, WM_HSCROLL) only while wrap is off, and the thumb position comes from `GetScrollInfo` so a long line is not cut to 16 bits. The wheel stays vertical. Decided by Claude, not yet reviewed by Seth.
 - **Alternatives considered:** drawing a scrollbar by hand, which is more code and ignores the system's look. Shift+wheel for sideways scrolling, which the criteria do not ask for.
 - **Consequences:** The vertical scrollbar is not part of this task. Drawing must subtract `Document::left()` from x when it is switched on (HP-32).
+
+## D-305: windows-core is approved as a direct dependency for AnalyzeScript (2026-12-06)
+- **Context:** D-301 left `AnalyzeScript` waiting for an OK to add `windows-core`, which its COM callback object needs. HP-64 holds that work.
+- **Decision:** Seth approved `windows-core` as a direct dependency in chat on 6 December 2026. HP-64 may add it. No other crate or feature comes with this approval.
+- **Alternatives considered:** keeping `DWRITE_SCRIPT_ANALYSIS::default()` for v1, which shapes mixed and right-to-left text without script-specific rules.
+- **Consequences:** `Cargo.toml` and `Cargo.lock` gain one entry when HP-64 runs. `windows` already pulls `windows-core` in, so the size cost is expected to be small, and HP-64 should measure it against `docs/size-report.md`.
