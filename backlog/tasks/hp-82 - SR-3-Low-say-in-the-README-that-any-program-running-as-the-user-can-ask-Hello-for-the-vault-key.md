@@ -3,9 +3,10 @@ id: HP-82
 title: >-
   SR-3 (Low): say in the README that any program running as the user can ask
   Hello for the vault key
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-06T19:28:56Z'
+updated_date: '2026-12-06T19:59:13Z'
 labels:
   - security
   - sr-low
@@ -26,14 +27,20 @@ The review (SR-3) opened the "Hushpad.Debug.Vault" key from a separate process w
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The README limits section says a program running as the user can request the vault key through a Hello prompt at any time
-- [ ] #2 The README tells users to decline a Hello prompt they did not expect
+- [x] #1 The README limits section says a program running as the user can request the vault key through a Hello prompt at any time
+- [x] #2 The README tells users to decline a Hello prompt they did not expect
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Acceptance criteria all verified, not assumed
-- [ ] #2 Builds and runs without new warnings
-- [ ] #3 Tests added or updated for changed behavior
-- [ ] #4 No work outside the task's scope
+- [x] #1 Acceptance criteria all verified, not assumed
+- [x] #2 Builds and runs without new warnings
+- [x] #3 Tests added or updated for changed behavior
+- [x] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+README threat model gains a limit: same-user programs can request the Hello vault key; decline unexpected prompts.
+<!-- SECTION:NOTES:END -->

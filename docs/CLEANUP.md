@@ -296,3 +296,6 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 
 ## HP-93 (2026-12-06)
 - Nothing needed cleaning. The debug exe was started three times (one against a test mutex held by a PowerShell process, two as a normal pair) and each was stopped by its PID. The test mutex was released. No hushpad process is left. No emulator, port or archive was used.
+
+## HP-82 (2026-12-06)
+Nothing set up for testing; docs-only change. No processes started, nothing moved.
