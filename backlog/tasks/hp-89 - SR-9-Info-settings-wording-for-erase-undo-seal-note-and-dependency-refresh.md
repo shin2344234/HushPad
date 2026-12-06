@@ -1,9 +1,10 @@
 ---
 id: HP-89
 title: 'SR-9 (Info): settings wording for erase, undo seal note and dependency refresh'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:29:23Z'
+updated_date: '2026-12-06T20:07:28Z'
 labels:
   - security
   - sr-info
