@@ -281,6 +281,17 @@ fn float_on_top() {
     }
 }
 
+/// The sample note's password, "sample" unless NM_SAMPLE_PW sets another for
+/// tools\memscan.ps1. The variable is removed once read, so the environment
+/// block does not keep a copy for the scan to find.
+#[cfg(debug_assertions)]
+fn sample_password() -> Zeroizing<String> {
+    let password = std::env::var("NM_SAMPLE_PW").unwrap_or_else(|_| "sample".into());
+    // SAFETY: the sample starts before any other thread reads the environment.
+    unsafe { std::env::remove_var("NM_SAMPLE_PW") };
+    Zeroizing::new(password)
+}
+
 /// Debug builds: a throwaway vault in the temp folder with sample notes,
 /// already unlocked. For checking rendering without touching real notes.
 #[cfg(debug_assertions)]
@@ -321,7 +332,7 @@ pub fn start_sample(samples: &[&str]) {
     let _ = v.save_index(&ids, active);
     // The second note has a password, "sample".
     if let (Some(id), Some(escrow)) = (ids.get(1), v.escrow_public()) {
-        let (key, lock) = vault::sample_note_lock(&escrow, id, "sample");
+        let (key, lock) = vault::sample_note_lock(&escrow, id, &sample_password());
         let _ = v.protect_note(id, key, lock, &Zeroizing::new(samples[1].replace('\r', "\n")));
         v.close_note(id);
     }
@@ -949,8 +960,11 @@ pub(super) fn place_recovery_edit(hwnd: HWND) {
     unsafe {
         match field {
             Some(r) => {
-                let inset = scale(10, dpi_of(hwnd));
-                let _ = MoveWindow(edit, r.left + inset, r.top + inset, r.right - r.left - inset * 2, r.bottom - r.top - inset * 2, true);
+                let dpi = dpi_of(hwnd);
+                let inset = scale(10, dpi);
+                let line = scale(FIELD_PT * 96 / 72 + 6, dpi);
+                let top = r.top + (r.bottom - r.top - line) / 2;
+                let _ = MoveWindow(edit, r.left + inset, top, r.right - r.left - inset * 2, line, true);
                 let _ = ShowWindow(edit, SW_SHOW);
             }
             None => {

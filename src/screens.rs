@@ -23,7 +23,6 @@ const GAP_L: i32 = 24;
 const WORD_COLS: usize = 4;
 const WORD_ROW_H: i32 = 26;
 const NUMBER_W: i32 = 22;
-const FIELD_H: i32 = 96;
 const LINE_FIELD_H: i32 = 36;
 const BUTTON_H: i32 = 36;
 const BUTTON_PAD: i32 = 20;
@@ -327,12 +326,6 @@ impl Builder<'_> {
         self.y += row_h * words.len().div_ceil(WORD_COLS) as i32;
     }
 
-    fn field(&mut self) {
-        let h = self.px(FIELD_H);
-        self.out.fields.push(self.row(h));
-        self.y += h;
-    }
-
     fn line_field(&mut self) {
         let h = self.px(LINE_FIELD_H);
         self.out.fields.push(self.row(h));
@@ -580,9 +573,9 @@ pub fn layout(screen: &Screen, hdc: HDC, area: RECT, dpi: u32, fonts: &Fonts) ->
         } => {
             b.title("Unlock with your recovery key");
             b.gap(GAP_S);
-            b.body("Type your 24 words in order, separated by spaces.");
+            b.body("Type your 24 words in order, separated by spaces. They stay hidden as you type.");
             b.gap(GAP_M);
-            b.field();
+            b.line_field();
             b.gap(GAP_M);
             let label = if *busy { "Unlocking…" } else { "Unlock" };
             let back = hello.then_some(("Back", Action::Back));

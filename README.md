@@ -71,7 +71,7 @@ Hushpad protects notes at rest. Someone who gets the vault folder from a stolen 
 These are the limits:
 
 - While Hushpad is unlocked, anything running as your Windows account can read its memory, its window, or your keystrokes. Hushpad can't defend against malware once you've unlocked it. Lock when you step away, or set a short timer.
-- The editor is Hushpad's own control, not a Windows one. It keeps note text in buffers that are overwritten before they are freed, and draws it through DirectWrite without keeping a copy. In `tools\memscan.ps1` runs, locking left no copy of the typed text or of other notes in Hushpad's private memory. Windows can also write process memory to the page file or the hibernation file. BitLocker on the system drive covers both.
+- The editor is Hushpad's own control, not a Windows one. It keeps note text in buffers that are overwritten before they are freed, and draws it through DirectWrite without keeping a copy. In `tools\memscan.ps1` runs, locking left no copy of the typed text or of other notes in Hushpad's private memory. The recovery key field and the note password fields are standard Windows password fields, which keep their text scrambled, and the scan found no copy of a typed recovery phrase or note password after unlocking or locking. The scan covers the debug build's sample vault, the text of note password and recovery key entry, and note text. It does not cover the find box, the library search box, the library dialog names, the clipboard, crash dumps, the page file or the hibernation file. Windows can also write process memory to the page file or the hibernation file. BitLocker on the system drive covers both.
 - Screenshot hiding uses `WDA_EXCLUDEFROMCAPTURE`. Snipping Tool, screen recorders and the screen sharing in Teams and Discord honor it. A phone camera doesn't, and neither do capture tools that run with driver access.
 - Copied text carries the formats that keep it out of Windows clipboard history and cloud clipboard, and Hushpad clears it after 30 seconds. Third-party clipboard managers may ignore those formats.
 - The erase-after-wrong-keys setting stops guessing inside Hushpad only. Someone who copied the vault files can keep guessing on their own machine. The recovery key's 256 bits make that hopeless. A short note password is the weak point, and Argon2id only slows guessing down.
@@ -97,7 +97,7 @@ Debug builds run beside an installed release copy without handing off to it. The
 - `--vault <dir>` uses another vault folder.
 - `NM_SAMPLE_TAB`, `NM_SAMPLE_FIND` and `NM_SAMPLE_SETTINGS` pick the sample tab to open, run a search, or open settings.
 
-Two scripts in `tools` drive a debug build with the sample vault. `memscan.ps1` locks Hushpad and searches its memory for note text, and `hotkey-timing.ps1` times showing and hiding. The checks that need a person, such as screen sharing, sleep and the erase setting, are in [docs/manual-checks.md](docs/manual-checks.md).
+Two scripts in `tools` drive a debug build with the sample vault. `memscan.ps1` locks Hushpad and searches its memory for note text, the recovery phrase (`-Recovery`) and a note password (`-Password <text>`), and `hotkey-timing.ps1` times showing and hiding. The checks that need a person, such as screen sharing, sleep and the erase setting, are in [docs/manual-checks.md](docs/manual-checks.md).
 
 If Hushpad ever panics, it writes the message and source location to `hushpad-crash.txt` in the temp folder.
 
