@@ -824,6 +824,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     sync_bar(hwnd);
                     return LRESULT(0);
                 }
+                // Ctrl+Home and Ctrl+End go to the start and end of the note, Shift selects.
+                if ctrl && !down(VK_MENU) && (vk == VK_HOME.0 || vk == VK_END.0) {
+                    let key = if vk == VK_HOME.0 { CaretKey::DocStart } else { CaretKey::DocEnd };
+                    if shift {
+                        d.select_key(key, 1);
+                    } else {
+                        d.key(key, 1);
+                    }
+                    sync_bar(hwnd);
+                    return LRESULT(0);
+                }
                 if let Some(key) = caret_key(vk)
                     && shift
                     && !down(VK_CONTROL)
@@ -1115,6 +1126,26 @@ mod tests {
         hold(VK_CONTROL.0, false);
         send(hwnd, WM_KEYDOWN, usize::from(VK_LEFT.0), 0);
         assert_eq!(sel(hwnd), None);
+        // Ctrl+Home and Ctrl+End jump across rows, and with Shift they select.
+        let at = |h: HWND| doc(h).unwrap().offset();
+        hold(VK_CONTROL.0, true);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        assert_eq!(at(hwnd), 0);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_END.0), 0);
+        assert_eq!(at(hwnd), 13);
+        hold(VK_SHIFT.0, true);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        assert_eq!(sel(hwnd), Some(0..13));
+        hold(VK_SHIFT.0, false);
+        // Plain End and Home stay on the row.
+        hold(VK_CONTROL.0, false);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_END.0), 0);
+        assert_eq!(at(hwnd), 7);
+        hold(VK_CONTROL.0, true);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_END.0), 0);
+        hold(VK_CONTROL.0, false);
+        send(hwnd, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
+        assert_eq!(at(hwnd), 8);
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

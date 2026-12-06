@@ -1447,6 +1447,27 @@ mod tests {
     }
 
     #[test]
+    fn doc_start_and_end_move_and_select_across_the_whole_note() {
+        let mut d = doc(600.0);
+        type_str(&mut d, "alpha beta
+gamma
+delta");
+        d.key(CaretKey::DocStart, 5);
+        assert_eq!(d.offset(), 0);
+        d.key(CaretKey::DocEnd, 5);
+        assert_eq!(d.offset(), d.text().len());
+        d.key(CaretKey::DocStart, 5);
+        d.select_key(CaretKey::DocEnd, 5);
+        assert_eq!(d.selection(), Some(0..d.text().len()));
+        d.select_key(CaretKey::DocStart, 5);
+        assert_eq!(d.selection(), None);
+        d.key(CaretKey::Right, 5);
+        d.key(CaretKey::Right, 5);
+        d.select_key(CaretKey::DocEnd, 5);
+        assert_eq!(d.selection(), Some(2..d.text().len()));
+    }
+
+    #[test]
     fn shift_keys_and_ctrl_a_extend_the_selection() {
         let mut d = doc(600.0);
         type_str(&mut d, "alpha beta\ngamma");
