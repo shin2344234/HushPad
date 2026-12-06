@@ -1054,6 +1054,92 @@ impl Vault {
         Ok(id)
     }
 
+    /// `id` and every shelf inside it, to any depth. A loop in a damaged index ends the walk.
+    pub fn shelf_subtree(&self, id: &str) -> Vec<String> {
+        let mut out = vec![id.to_string()];
+        let mut at = 0;
+        while at < out.len() {
+            let parent = out[at].clone();
+            for s in &self.shelves {
+                if s.parent.as_deref() == Some(parent.as_str()) && !out.contains(&s.id) {
+                    out.push(s.id.clone());
+                }
+            }
+            at += 1;
+        }
+        out
+    }
+
+    /// How many shelves sit inside `id` and how many notes sit in `id` or those shelves.
+    pub fn shelf_counts(&self, id: &str) -> (usize, usize) {
+        let tree = self.shelf_subtree(id);
+        let notes = self
+            .library
+            .iter()
+            .filter(|e| e.shelf.as_deref().is_some_and(|s| tree.iter().any(|t| t == s)))
+            .count();
+        (tree.len() - 1, notes)
+    }
+
+    /// Renames a shelf, in one index write. If the write fails, nothing changes.
+    pub fn rename_shelf(&mut self, id: &str, name: &str) -> Result<()> {
+        let Some(at) = self.shelves.iter().position(|s| s.id == id) else {
+            return Err(Error::Corrupt("The library".into()));
+        };
+        let before = self.library_state();
+        self.shelves[at].name = name.to_string();
+        self.write_index_or_restore(before)
+    }
+
+    /// Renames a note in the library, in one index write. If the write fails, nothing changes.
+    pub fn rename_library_note(&mut self, id: &str, name: &str) -> Result<()> {
+        let Some(at) = self.library.iter().position(|e| e.id == id) else {
+            return Err(Error::Corrupt("The library".into()));
+        };
+        let before = self.library_state();
+        self.library[at].name = name.to_string();
+        self.write_index_or_restore(before)
+    }
+
+    /// Deletes a note from the library for good, with its file and images.
+    /// The index is written first, so a failed write deletes nothing.
+    pub fn delete_library_note(&mut self, id: &str) -> Result<()> {
+        if !self.library.iter().any(|e| e.id == id) {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        let before = self.library_state();
+        self.library.retain(|e| e.id != id);
+        self.write_index_or_restore(before)?;
+        let _ = self.delete_note(id);
+        Ok(())
+    }
+
+    /// Deletes a shelf, the shelves inside it and every note on them, for good.
+    /// The index is written first, so a failed write deletes nothing.
+    pub fn delete_shelf(&mut self, id: &str) -> Result<()> {
+        if !self.shelves.iter().any(|s| s.id == id) {
+            return Err(Error::Corrupt("The library".into()));
+        }
+        let tree = self.shelf_subtree(id);
+        let doomed: Vec<String> = self
+            .library
+            .iter()
+            .filter(|e| e.shelf.as_deref().is_some_and(|s| tree.iter().any(|t| t == s)))
+            .map(|e| e.id.clone())
+            .collect();
+        let before = self.library_state();
+        self.shelves.retain(|s| !tree.contains(&s.id));
+        self.library.retain(|e| !doomed.contains(&e.id));
+        if self.last_shelf.as_ref().is_some_and(|s| tree.contains(s)) {
+            self.last_shelf = None;
+        }
+        self.write_index_or_restore(before)?;
+        for note in &doomed {
+            let _ = self.delete_note(note);
+        }
+        Ok(())
+    }
+
     /// Puts a tab note away on `shelf` and records the new tab order, in one
     /// index write. The note's file stays where it is. If the write fails,
     /// nothing changes in memory.
@@ -1805,6 +1891,53 @@ mod tests {
         let mut v = reopen(&tmp.0);
         v.load().unwrap();
         assert_eq!(v.library().len(), 1);
+        assert_eq!(v.shelves().len(), 1);
+    }
+
+    #[test]
+    fn library_items_rename_and_delete() {
+        let tmp = TempDir::new("library-edit");
+        let mut v = Vault::create(&tmp.0, &[1u8; 32], FAST).unwrap();
+        for id in ["a", "b", "c", "d"] {
+            v.save_note(id, id).unwrap();
+        }
+        v.save_index(&tab_ids(&["a", "b", "c", "d"]), 0).unwrap();
+        let work = v.add_shelf("Work", None).unwrap();
+        let deep = v.add_shelf("Deep", Some(&work)).unwrap();
+        let other = v.add_shelf("Other", None).unwrap();
+        v.move_to_library("a", "One", Some(&work), 1, &tab_ids(&["b", "c", "d"]), 0).unwrap();
+        v.move_to_library("b", "Two", Some(&deep), 2, &tab_ids(&["c", "d"]), 0).unwrap();
+        v.move_to_library("c", "Three", Some(&other), 3, &tab_ids(&["d"]), 0).unwrap();
+        assert_eq!(v.shelf_counts(&work), (1, 2));
+        assert_eq!(v.shelf_counts(&other), (0, 1));
+
+        v.rename_shelf(&other, "Elsewhere").unwrap();
+        v.rename_library_note("c", "Third").unwrap();
+        assert!(v.rename_shelf("none", "x").is_err());
+        assert!(v.rename_library_note("d", "x").is_err());
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert!(v.shelves().iter().any(|s| s.name == "Elsewhere"));
+        assert!(v.library().iter().any(|e| e.name == "Third"));
+
+        // A failed write deletes nothing, files included.
+        fs::create_dir(tmp.0.join("index.tmp")).unwrap();
+        assert!(v.delete_shelf(&work).is_err());
+        assert!(v.delete_library_note("c").is_err());
+        assert_eq!((v.shelves().len(), v.library().len()), (3, 3));
+        assert!(tmp.0.join("notes/a.nm").exists());
+        fs::remove_dir(tmp.0.join("index.tmp")).unwrap();
+
+        v.delete_shelf(&work).unwrap();
+        assert_eq!((v.shelves().len(), v.library().len()), (1, 1));
+        assert!(!tmp.0.join("notes/a.nm").exists());
+        assert!(!tmp.0.join("notes/b.nm").exists());
+        v.delete_library_note("c").unwrap();
+        assert!(!tmp.0.join("notes/c.nm").exists());
+        assert!(v.delete_library_note("c").is_err());
+        let mut v = reopen(&tmp.0);
+        v.load().unwrap();
+        assert!(v.library().is_empty());
         assert_eq!(v.shelves().len(), 1);
     }
 

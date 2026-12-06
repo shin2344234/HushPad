@@ -10,15 +10,16 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, SYSTEMTIME, WPARAM};
 use windows::Win32::Graphics::Gdi::{HDC, SetBkColor, SetTextColor};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::UI::Controls::{
-    HTREEITEM, NMHDR, NMTVGETINFOTIPW, NM_DBLCLK, TVE_EXPAND, TVGN_CARET, TVI_LAST, TVM_GETITEMW, TVM_GETNEXTITEM, TVI_ROOT, TVIF_PARAM, TVIF_STATE, TVIF_TEXT,
-    TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVIS_BOLD, TVITEMW, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW,
-    TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_GETINFOTIPW, TVS_HASBUTTONS, TVS_HASLINES, TVS_INFOTIP,
-    TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
+    HTREEITEM, NMHDR, NMTVDISPINFOW, NMTVGETINFOTIPW, NM_DBLCLK, NM_RCLICK, TVE_EXPAND, TVGN_CARET, TVHITTESTINFO, TVI_LAST,
+    TVM_EDITLABELW, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_HITTEST, TVM_SELECTITEM, TVI_ROOT, TVIF_PARAM, TVIF_STATE,
+    TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVIS_BOLD, TVITEMW, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW,
+    TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_ENDLABELEDITW, TVN_GETINFOTIPW, TVS_EDITLABELS, TVS_HASBUTTONS, TVS_HASLINES,
+    TVS_INFOTIP, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_F2, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, MoveWindow, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_KEYDOWN, WM_SETFONT,
+    CreateWindowExW, GetCursorPos, MoveWindow, PostMessageW, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_KEYDOWN, WM_SETFONT,
     WS_BORDER, WS_CHILD, WS_TABSTOP,
 };
 use windows::core::{PWSTR, w};
@@ -38,7 +39,24 @@ struct State {
     dates: Vec<Option<u64>>,
     /// Note id by tree item `lParam`, None for a shelf.
     ids: Vec<Option<String>>,
+    /// Shelf id by tree item `lParam`, None for a note.
+    shelf_ids: Vec<Option<String>>,
+    /// Tree item handle by tree item `lParam`.
+    items: Vec<isize>,
+    /// A finished label edit waiting for `finish_rename`.
+    pending: Option<(Sel, String)>,
 }
+
+/// What a tree row stands for.
+#[derive(Clone, Debug, PartialEq)]
+enum Sel {
+    Shelf(String),
+    Note(String),
+}
+
+/// Posted to the main window when a label edit ends, so the rows are rebuilt
+/// after the tree has finished with the item.
+pub(super) const WM_PANEL_RENAME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 15;
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -55,7 +73,7 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
             | WS_BORDER
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
-                TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_INFOTIP,
+                TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_INFOTIP | TVS_EDITLABELS,
             );
         let tree = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -97,6 +115,9 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
                 open: false,
                 dates: Vec::new(),
                 ids: Vec::new(),
+                shelf_ids: Vec::new(),
+                items: Vec::new(),
+                pending: None,
             })
         });
     }
@@ -159,11 +180,20 @@ fn clear() {
         }
         st.dates.clear();
         st.ids.clear();
+        st.shelf_ids.clear();
+        st.items.clear();
+        st.pending = None;
     });
 }
 
 /// Rebuilds the rows from the vault. A no-op while the panel is closed.
 pub(super) fn refresh() {
+    let keep = selected().map(|(_, sel)| sel);
+    refresh_select(keep);
+}
+
+/// Rebuilds the rows and selects `keep` when it is still there.
+fn refresh_select(keep: Option<Sel>) {
     if !with_state(|st| st.open).unwrap_or(false) {
         return;
     }
@@ -180,7 +210,18 @@ pub(super) fn refresh() {
             SendMessageW(st.tree, TVM_SETTEXTCOLOR, None, Some(LPARAM(fg)));
             st.dates.clear();
             st.ids.clear();
+            st.shelf_ids.clear();
+            st.items.clear();
             fill(st, TVI_ROOT, None, &shelves, &library);
+            let at = keep.and_then(|k| {
+                (0..st.items.len()).find(|&i| match &k {
+                    Sel::Shelf(id) => st.shelf_ids[i].as_deref() == Some(id.as_str()),
+                    Sel::Note(id) => st.ids[i].as_deref() == Some(id.as_str()),
+                })
+            });
+            if let Some(i) = at {
+                SendMessageW(st.tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(st.items[i])));
+            }
         }
     });
 }
@@ -199,7 +240,7 @@ unsafe fn fill(
         kids.sort_by_key(|s| s.name.to_lowercase());
         // A shelf that holds itself, which a damaged index could make, ends the walk at depth 64.
         for shelf in kids {
-            let item = insert(st, parent_item, &shelf.name, None, None, true);
+            let item = insert(st, parent_item, &shelf.name, None, None, Some(shelf.id.clone()));
             if depth_of(shelves, &shelf.id) < 64 {
                 fill(st, item, Some(&shelf.id), shelves, library);
             }
@@ -209,7 +250,7 @@ unsafe fn fill(
             library.iter().filter(|e| e.shelf.as_deref() == parent).collect();
         notes.sort_by_key(|e| e.name.to_lowercase());
         for note in notes {
-            insert(st, parent_item, &note.name, Some(note.date), Some(note.id.clone()), false);
+            insert(st, parent_item, &note.name, Some(note.date), Some(note.id.clone()), None);
         }
     }
 }
@@ -227,12 +268,21 @@ fn depth_of(shelves: &[crate::vault::Shelf], id: &str) -> usize {
     depth
 }
 
-unsafe fn insert(st: &mut State, parent: HTREEITEM, name: &str, date: Option<u64>, id: Option<String>, shelf: bool) -> HTREEITEM {
+unsafe fn insert(
+    st: &mut State,
+    parent: HTREEITEM,
+    name: &str,
+    date: Option<u64>,
+    id: Option<String>,
+    shelf_id: Option<String>,
+) -> HTREEITEM {
     unsafe {
         let mut text: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let index = st.dates.len();
         st.dates.push(date);
         st.ids.push(id);
+        let shelf = shelf_id.is_some();
+        st.shelf_ids.push(shelf_id);
         let insert = TVINSERTSTRUCTW {
             hParent: parent,
             hInsertAfter: TVI_LAST,
@@ -249,6 +299,7 @@ unsafe fn insert(st: &mut State, parent: HTREEITEM, name: &str, date: Option<u64
         };
         let item = SendMessageW(st.tree, TVM_INSERTITEMW, None, Some(LPARAM(&insert as *const _ as isize))).0;
         text.zeroize();
+        st.items.push(item);
         HTREEITEM(item)
     }
 }
@@ -299,8 +350,26 @@ pub(super) fn apply_theme() {
 /// Answers the tooltip request for a hovered row: the date a note was put away.
 pub(super) fn on_notify(lparam: LPARAM) -> bool {
     let hdr = unsafe { &*(lparam.0 as *const NMHDR) };
-    if hdr.code == NM_DBLCLK && hdr.hwndFrom == with_state(|st| st.tree).unwrap_or_default() {
+    let from_tree = hdr.hwndFrom == with_state(|st| st.tree).unwrap_or_default();
+    if hdr.code == NM_DBLCLK && from_tree {
         open_selected();
+        return true;
+    }
+    if hdr.code == NM_RCLICK && from_tree {
+        context_menu();
+        return true;
+    }
+    if hdr.code == TVN_ENDLABELEDITW && from_tree {
+        let info = unsafe { &*(lparam.0 as *const NMTVDISPINFOW) };
+        if !info.item.pszText.is_null() {
+            let text = unsafe { info.item.pszText.to_string() }.unwrap_or_default();
+            let sel = sel_of_item(info.item.hItem);
+            with_state(|st| st.pending = sel.map(|s| (s, text)));
+            unsafe {
+                let _ = PostMessageW(Some(main_hwnd()), WM_PANEL_RENAME, WPARAM(0), LPARAM(0));
+            }
+        }
+        // The rows are rebuilt from the vault, so the tree keeps its own text.
         return true;
     }
     if hdr.code != TVN_GETINFOTIPW {
@@ -324,6 +393,224 @@ pub(super) fn on_notify(lparam: LPARAM) -> bool {
         unsafe { *tip.pszText.0 = 0 };
     }
     true
+}
+
+/// The row for tree item `item`, as a shelf or a note.
+fn sel_of_item(item: HTREEITEM) -> Option<Sel> {
+    with_state(|st| unsafe {
+        let mut it = TVITEMW {
+            mask: TVIF_PARAM,
+            hItem: item,
+            ..Default::default()
+        };
+        SendMessageW(st.tree, TVM_GETITEMW, None, Some(LPARAM(&mut it as *mut _ as isize)));
+        let at = it.lParam.0 as usize;
+        match (st.shelf_ids.get(at)?, st.ids.get(at)?) {
+            (Some(id), _) => Some(Sel::Shelf(id.clone())),
+            (None, Some(id)) => Some(Sel::Note(id.clone())),
+            _ => None,
+        }
+    })
+    .flatten()
+}
+
+/// The selected row and its tree item.
+fn selected() -> Option<(HTREEITEM, Sel)> {
+    let item = with_state(|st| unsafe {
+        SendMessageW(st.tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_CARET as usize)), None).0
+    })?;
+    if item == 0 {
+        return None;
+    }
+    let item = HTREEITEM(item);
+    sel_of_item(item).map(|sel| (item, sel))
+}
+
+fn message(text: &str, flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    unsafe { MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), flags) }
+}
+
+fn save_failed(reason: &str, what: &str) {
+    message(&format!("The library couldn't be saved: {reason}. Nothing was {what}."), MB_OK | MB_ICONWARNING);
+}
+
+/// F2: opens the selected row's name for typing.
+pub(super) fn begin_rename() {
+    let Some((item, _)) = selected() else {
+        return;
+    };
+    if let Some(tree) = with_state(|st| st.tree) {
+        unsafe {
+            let _ = SetFocus(Some(tree));
+            SendMessageW(tree, TVM_EDITLABELW, None, Some(LPARAM(item.0)));
+        }
+    }
+}
+
+/// Applies the name typed in a label edit. An empty or unchanged name keeps the old one.
+pub(super) fn finish_rename() {
+    let Some((sel, typed)) = with_state(|st| st.pending.take()).flatten() else {
+        return;
+    };
+    let name: String = typed.trim().chars().take(120).collect();
+    let mut failure = None;
+    if !name.is_empty() {
+        let outcome = with_app(|app| {
+            let vault = app.vault.as_mut()?;
+            Some(match &sel {
+                Sel::Shelf(id) => vault.rename_shelf(id, &name).map_err(|e| e.to_string()),
+                Sel::Note(id) => {
+                    let shelf = vault.library().iter().find(|e| &e.id == id).map(|e| e.shelf.clone());
+                    let others: Vec<_> = vault.library().iter().filter(|e| &e.id != id).cloned().collect();
+                    if shelf.is_some_and(|s| super::library_dialog::name_taken(&others, s.as_deref(), &name)) {
+                        Err("\u{1}".to_string())
+                    } else {
+                        vault.rename_library_note(id, &name).map_err(|e| e.to_string())
+                    }
+                }
+            })
+        })
+        .flatten();
+        if let Some(Err(reason)) = outcome {
+            failure = Some(reason);
+        }
+    }
+    refresh_select(Some(sel));
+    match failure.as_deref() {
+        Some("\u{1}") => {
+            message("That name is already used on this shelf. Pick another.", MB_OK | MB_ICONWARNING);
+        }
+        Some(reason) => save_failed(reason, "renamed"),
+        None => {}
+    }
+}
+
+/// Del: deletes the selected row. A note asks first. A shelf asks with a count when it holds anything.
+pub(super) fn delete_selected() {
+    let Some((_, sel)) = selected() else {
+        return;
+    };
+    let info = with_app(|app| {
+        let v = app.vault.as_ref()?;
+        Some(match &sel {
+            Sel::Note(id) => (v.library().iter().find(|e| &e.id == id)?.name.clone(), 0, 0),
+            Sel::Shelf(id) => {
+                let (shelves, notes) = v.shelf_counts(id);
+                (v.shelves().iter().find(|s| &s.id == id)?.name.clone(), shelves, notes)
+            }
+        })
+    })
+    .flatten();
+    let Some((name, shelves, notes)) = info else {
+        return;
+    };
+    let question = match &sel {
+        Sel::Note(_) => Some(format!("Delete \"{name}\"? This can't be undone.")),
+        Sel::Shelf(_) if shelves + notes == 0 => None,
+        Sel::Shelf(_) => Some(format!("Delete {name} and its {}? This can't be undone.", holds(shelves, notes))),
+    };
+    if let Some(q) = question
+        && message(&q, MB_YESNO | MB_ICONWARNING | windows::Win32::UI::WindowsAndMessaging::MB_DEFBUTTON2) != IDYES
+    {
+        return;
+    }
+    let outcome = with_app(|app| {
+        let vault = app.vault.as_mut()?;
+        Some(match &sel {
+            Sel::Note(id) => vault.delete_library_note(id),
+            Sel::Shelf(id) => vault.delete_shelf(id),
+        })
+    })
+    .flatten();
+    if let Some(Err(e)) = outcome {
+        save_failed(&e.to_string(), "deleted");
+    }
+    refresh_select(None);
+    layout(main_hwnd());
+}
+
+/// "12 notes", "1 note and 2 shelves", for the delete question.
+fn holds(shelves: usize, notes: usize) -> String {
+    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match (notes, shelves) {
+        (n, 0) => plural(n, "note", "notes"),
+        (0, s) => plural(s, "shelf", "shelves"),
+        (n, s) => format!("{} and {}", plural(n, "note", "notes"), plural(s, "shelf", "shelves")),
+    }
+}
+
+/// Ctrl+Shift+N: adds a shelf named "New shelf" inside the selected shelf (or the
+/// selected note's shelf, or the top) and opens its name for typing.
+pub(super) fn new_shelf() {
+    if !is_open() {
+        return;
+    }
+    let parent = with_app(|app| {
+        let v = app.vault.as_ref()?;
+        match selected()?.1 {
+            Sel::Shelf(id) => Some(id),
+            Sel::Note(id) => v.library().iter().find(|e| e.id == id)?.shelf.clone(),
+        }
+    })
+    .flatten();
+    let made = with_app(|app| app.vault.as_mut().map(|v| v.add_shelf("New shelf", parent.as_deref()))).flatten();
+    match made {
+        Some(Ok(id)) => {
+            refresh_select(Some(Sel::Shelf(id)));
+            layout(main_hwnd());
+            begin_rename();
+        }
+        Some(Err(e)) => save_failed(&e.to_string(), "added"),
+        None => {}
+    }
+}
+
+const CMD_RENAME: usize = 1;
+const CMD_DELETE: usize = 2;
+const CMD_NEW_SHELF: usize = 3;
+
+/// The right-click menu: selects the row under the pointer, then offers the three commands.
+fn context_menu() {
+    let Some(tree) = with_state(|st| st.tree) else {
+        return;
+    };
+    let cmd = unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let mut local = pt;
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(tree, &mut local);
+        let mut hit = TVHITTESTINFO {
+            pt: local,
+            ..Default::default()
+        };
+        SendMessageW(tree, TVM_HITTEST, None, Some(LPARAM(&mut hit as *mut _ as isize)));
+        if hit.hItem.0 != 0 {
+            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(hit.hItem.0)));
+            let _ = SetFocus(Some(tree));
+        }
+        let has = selected().is_some() && hit.hItem.0 != 0;
+        let Ok(menu) = CreatePopupMenu() else {
+            return;
+        };
+        let item = |id: usize, text: PCWSTR, enabled: bool| {
+            let flags = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+            let _ = AppendMenuW(menu, flags, id, text);
+        };
+        item(CMD_RENAME, w!("Rename\tF2"), has);
+        item(CMD_DELETE, w!("Delete\tDel"), has);
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        item(CMD_NEW_SHELF, w!("New shelf\tCtrl+Shift+N"), true);
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, main_hwnd(), None);
+        let _ = DestroyMenu(menu);
+        cmd.0 as usize
+    };
+    match cmd {
+        CMD_RENAME => begin_rename(),
+        CMD_DELETE => delete_selected(),
+        CMD_NEW_SHELF => new_shelf(),
+        _ => {}
+    }
 }
 
 /// Opens the selected note into a tab. A shelf row does nothing.
@@ -401,6 +688,14 @@ unsafe extern "system" fn tree_proc(
         }
         if vk == VK_ESCAPE {
             toggle();
+            return LRESULT(0);
+        }
+        if vk == VK_F2 {
+            begin_rename();
+            return LRESULT(0);
+        }
+        if vk == VK_DELETE {
+            delete_selected();
             return LRESULT(0);
         }
         let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;

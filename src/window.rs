@@ -1466,6 +1466,8 @@ fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         }
     } else if letter(b'O') {
         library_panel::toggle();
+    } else if letter(b'N') && shift {
+        library_panel::new_shelf();
     } else if letter(b'F') && shift {
         find_all::open();
     } else if letter(b'F') {
@@ -2065,6 +2067,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             apply_theme(hwnd);
         }
         WM_NOTIFY if library_panel::on_notify(lparam) => return LRESULT(0),
+        library_panel::WM_PANEL_RENAME => {
+            library_panel::finish_rename();
+            return LRESULT(0);
+        }
         WM_CTLCOLORSTATIC => {
             if let Some(brush) = library_panel::ctl_color(HDC(wparam.0 as _), HWND(lparam.0 as _)) {
                 return brush;

@@ -357,3 +357,106 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 10:35:00 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
 - 2026-12-06 10:35:00 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
 - 2026-12-06 10:35:06 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+
+## Run 2026-12-06 10:40, 5988b47
+- 2026-12-06 10:39:34 | PASS | manage.new-shelf-empty | Ctrl+Shift+N in an empty library adds a shelf and opens its name (rows Work)
+- 2026-12-06 10:39:37 | PASS | manage.new-shelf-inside | Ctrl+Shift+N inside Work adds Deep under it (rows Work,-Deep)
+- 2026-12-06 10:39:44 | PASS | manage.setup | three notes are put away (rows Work,-Deep,-Extra,Plans,Secret)
+- 2026-12-06 10:39:47 | PASS | manage.rename-note | F2 on Plans renames it to Notes (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 10:39:50 | PASS | manage.rename-taken | a taken name is refused (' That name is already used on this shelf. Pick another.', rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 10:39:52 | PASS | manage.rename-empty | an empty name changes nothing (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 10:39:54 | PASS | manage.rename-shelf | F2 on a shelf renames it (rows Work,-Deeper,-Extra,Notes,Secret)
+- 2026-12-06 10:39:56 | PASS | manage.delete-note-asks | Del on a note asks (' Delete "Secret"? This can't be undone.') and No keeps it
+- 2026-12-06 10:39:58 | PASS | manage.delete-note | Yes deletes the note and its file (rows Work,-Deeper,-Extra,Notes, files 4 to 3)
+- 2026-12-06 10:39:59 | PASS | manage.delete-shelf-asks | Del on Work asks with a count (' Delete Work and its 1 note and 1 shelf? This can't be undone.') and No keeps it
+- 2026-12-06 10:40:00 | PASS | manage.delete-shelf | Yes deletes the shelf, its shelf and its note (rows Notes, files 3 to 2)
+- 2026-12-06 10:40:03 | PASS | manage.menu-new-shelf | the menu's New shelf adds a shelf (rows Menu,Notes)
+- 2026-12-06 10:40:05 | PASS | manage.menu-rename | the menu's Rename on the row under the pointer renames it (rows Menu2,Notes)
+- 2026-12-06 10:40:06 | PASS | manage.menu-delete | the menu's Delete removes the empty shelf (rows Notes)
+- 2026-12-06 10:40:06 | PASS | manage.files | the note files left match the notes kept (files 2)
+
+## Run 2026-12-06 10:41, 5988b47
+- 2026-12-06 10:40:14 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 10:40:16 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 10:40:16 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 10:40:16 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 10:40:17 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 10:40:18 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 10:40:19 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 10:40:19 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 10:40:21 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 10:40:21 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 10:40:23 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 10:40:26 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 10:40:29 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 10:40:29 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+- 2026-12-06 10:40:32 | PASS | close.setup | the sample opens with 3 tabs (saw 3)
+- 2026-12-06 10:40:34 | PASS | close.empty-no-question | Ctrl+W on a new empty note closes it with no question (tabs before 4, asked False, after 3)
+- 2026-12-06 10:40:35 | PASS | close.text-asks | Ctrl+W on a note with text asks about the library (text ' Move this note to the library?
+
+Yes moves it to the library.
+No deletes it, and that can't be undone.
+Cancel keeps it open.', buttons &Yes,&No,Cancel)
+- 2026-12-06 10:40:36 | PASS | close.cancel | Cancel keeps the tab (tabs 3)
+- 2026-12-06 10:40:37 | PASS | close.x-same-path | the x button on the tab asks the same question
+- 2026-12-06 10:40:37 | PASS | close.yes-moves | Yes opens the Move to library dialog
+- 2026-12-06 10:40:38 | PASS | close.library-cancel | Cancel in that dialog leaves the tab (tabs 3)
+- 2026-12-06 10:40:39 | PASS | close.no-deletes | No deletes the note (tabs 2, files 3 to 2)
+- 2026-12-06 10:40:44 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 10:40:44 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 10:40:44 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 10:40:45 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 10:40:45 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 10:40:53 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 10:40:53 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 10:40:59 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+- 2026-12-06 10:41:09 | PASS | open.setup | two notes are in the library and one tab is open (rows Plans,Secret, tabs 1)
+- 2026-12-06 10:41:10 | PASS | open.arrows | Down and Up move the selection (saw Plans, Secret, Plans)
+- 2026-12-06 10:41:11 | PASS | open.enter | Enter on Plans opens it as a second tab and the library keeps one note (tabs 2, rows Secret, visible editors 1)
+- 2026-12-06 10:41:12 | PASS | open.double-click | a double-click opens the other note (tabs 3, rows )
+- 2026-12-06 10:41:12 | PASS | open.password-asked | the password note opens locked and asks for its password
+- 2026-12-06 10:41:16 | PASS | open.password-opens | its own password opens it
+- 2026-12-06 10:41:17 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')
+
+## Run 2026-12-06 10:42, 5988b47
+- 2026-12-06 10:41:21 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 10:41:23 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 10:41:23 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 10:41:23 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 10:41:24 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 10:41:25 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 10:41:27 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 10:41:27 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 10:41:28 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 10:41:29 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 10:41:30 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 10:41:33 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 10:41:37 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 10:41:37 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+- 2026-12-06 10:41:40 | PASS | close.setup | the sample opens with 3 tabs (saw 3)
+- 2026-12-06 10:41:42 | PASS | close.empty-no-question | Ctrl+W on a new empty note closes it with no question (tabs before 4, asked False, after 3)
+- 2026-12-06 10:41:43 | PASS | close.text-asks | Ctrl+W on a note with text asks about the library (text ' Move this note to the library?
+
+Yes moves it to the library.
+No deletes it, and that can't be undone.
+Cancel keeps it open.', buttons &Yes,&No,Cancel)
+- 2026-12-06 10:41:44 | PASS | close.cancel | Cancel keeps the tab (tabs 3)
+- 2026-12-06 10:41:44 | PASS | close.x-same-path | the x button on the tab asks the same question
+- 2026-12-06 10:41:45 | PASS | close.yes-moves | Yes opens the Move to library dialog
+- 2026-12-06 10:41:45 | PASS | close.library-cancel | Cancel in that dialog leaves the tab (tabs 3)
+- 2026-12-06 10:41:47 | PASS | close.no-deletes | No deletes the note (tabs 2, files 3 to 2)
+- 2026-12-06 10:41:51 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 10:41:51 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 10:41:52 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 10:41:52 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 10:41:53 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 10:42:01 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 10:42:01 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 10:42:06 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+- 2026-12-06 10:42:17 | PASS | open.setup | two notes are in the library and one tab is open (rows Plans,Secret, tabs 1)
+- 2026-12-06 10:42:17 | PASS | open.arrows | Down and Up move the selection (saw Plans, Secret, Plans)
+- 2026-12-06 10:42:18 | PASS | open.enter | Enter on Plans opens it as a second tab and the library keeps one note (tabs 2, rows Secret, visible editors 1)
+- 2026-12-06 10:42:19 | PASS | open.double-click | a double-click opens the other note (tabs 3, rows )
+- 2026-12-06 10:42:19 | PASS | open.password-asked | the password note opens locked and asks for its password
+- 2026-12-06 10:42:23 | PASS | open.password-opens | its own password opens it
+- 2026-12-06 10:42:25 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')

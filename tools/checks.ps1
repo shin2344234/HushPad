@@ -1245,6 +1245,141 @@ $checks["open"] = {
     Lib-Click $dlg "Cancel"
 }
 
+# ---- Rename, delete and new shelf in the panel (F33, HP-51) ----
+
+# Moves the panel's selection to row $n by keys posted to the tree.
+function Panel-Select([int]$n) {
+    $tree = Panel-Tree
+    [Hp]::Post($tree, 0x0100, 0x24, 0); Start-Sleep -Milliseconds 150
+    for ($i = 0; $i -lt $n; $i++) { [Hp]::Post($tree, 0x0100, 0x28, 0); Start-Sleep -Milliseconds 150 }
+}
+function Panel-Key([int]$vk) { [Hp]::Post((Panel-Tree), 0x0100, $vk, 0); Start-Sleep -Milliseconds 600 }
+function Panel-LabelEdit { @([Hp]::Children((Panel-Tree), "Edit", $true)) }
+# Types a name into the open label editor and presses Enter.
+function Panel-Name([string]$name) {
+    $e = @(Panel-LabelEdit)
+    if ($e.Count -ne 1) { return $false }
+    Type-Text $e[0] $name
+    [Hp]::Key(0x0D)
+    Start-Sleep -Milliseconds 700
+    $true
+}
+function Panel-NewShelf {
+    Focus-App
+    [Hp]::KeyDown(0x11); [Hp]::KeyDown(0x10); [Hp]::Key(0x4E); [Hp]::KeyUp(0x10); [Hp]::KeyUp(0x11)
+    Start-Sleep -Milliseconds 700
+}
+function Put-Away([int]$tab, [string]$name, [int]$downs) {
+    Tab-Menu $tab 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { return $false }
+    [Hp]::SetText((Lib-Edit $dlg), $name)
+    $tree = ([Hp]::Children($dlg, "SysTreeView", $true))[0]
+    for ($i = 0; $i -lt $downs; $i++) { [Hp]::Post($tree, 0x0100, 0x28, 0); Start-Sleep -Milliseconds 150 }
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 500
+    $true
+}
+
+$checks["manage"] = {
+    Start-App
+    [Hp]::SetClientSize($script:hwnd, (Scale 900), (Scale 500))
+    Start-Sleep -Milliseconds 500
+    $notes = Join-Path (Join-Path $env:TEMP "Hushpad-sample") "notes"
+    Focus-App
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 700
+
+    # An empty library takes a new shelf at the top, named right away.
+    Panel-NewShelf
+    $named = Panel-Name "Work"
+    Expect "manage.new-shelf-empty" ($named -and (Rows-Text @(Panel-Rows)) -eq "Work") ("Ctrl+Shift+N in an empty library adds a shelf and opens its name (rows {0})" -f (Rows-Text @(Panel-Rows)))
+    # With a shelf selected, the new shelf goes inside it.
+    Panel-NewShelf
+    $named = Panel-Name "Deep"
+    Expect "manage.new-shelf-inside" ($named -and (Rows-Text @(Panel-Rows)) -eq "Work,-Deep") ("Ctrl+Shift+N inside Work adds Deep under it (rows {0})" -f (Rows-Text @(Panel-Rows)))
+
+    # Put three notes away: two on top, one on the Work shelf (Library, then Work, is two Downs).
+    $ok = (Put-Away 2 "Secret" 0) -and (Put-Away 1 "Plans" 0) -and (Put-Away 0 "Extra" 1)
+    Expect "manage.setup" ($ok -and (Rows-Text @(Panel-Rows)) -eq "Work,-Deep,-Extra,Plans,Secret") ("three notes are put away (rows {0})" -f (Rows-Text @(Panel-Rows)))
+    if (-not $ok) { return }
+    $files = @(Get-ChildItem $notes -File).Count
+
+    # F2 renames the selected note.
+    Panel-Select 3
+    Panel-Key 0x71
+    $named = Panel-Name "Notes"
+    Expect "manage.rename-note" ($named -and (Rows-Text @(Panel-Rows)) -eq "Work,-Deep,-Extra,Notes,Secret") ("F2 on Plans renames it to Notes (rows {0})" -f (Rows-Text @(Panel-Rows)))
+    # A name used on the same shelf is refused with a message, in any case.
+    Panel-Select 4
+    Panel-Key 0x71
+    $named = Panel-Name "notes"
+    $dlg = Find-Dialog "Hushpad"
+    $text = if ($dlg -ne [IntPtr]::Zero) { Dialog-Text $dlg } else { "" }
+    if ($dlg -ne [IntPtr]::Zero) { Press-Ok $dlg }
+    Expect "manage.rename-taken" ($text -match "already used" -and (Rows-Text @(Panel-Rows)) -eq "Work,-Deep,-Extra,Notes,Secret") ("a taken name is refused ('{0}', rows {1})" -f $text, (Rows-Text @(Panel-Rows)))
+    # An empty name keeps the old one.
+    Panel-Select 4
+    Panel-Key 0x71
+    $named = Panel-Name ""
+    Expect "manage.rename-empty" ((Rows-Text @(Panel-Rows)) -eq "Work,-Deep,-Extra,Notes,Secret") ("an empty name changes nothing (rows {0})" -f (Rows-Text @(Panel-Rows)))
+    # A shelf renames too.
+    Panel-Select 1
+    Panel-Key 0x71
+    $named = Panel-Name "Deeper"
+    Expect "manage.rename-shelf" ($named -and (Rows-Text @(Panel-Rows)) -eq "Work,-Deeper,-Extra,Notes,Secret") ("F2 on a shelf renames it (rows {0})" -f (Rows-Text @(Panel-Rows)))
+
+    # Del on a note asks, No keeps it, Yes deletes it and its file.
+    Panel-Select 4
+    Panel-Key 0x2E
+    $dlg = Find-Dialog "Hushpad"
+    $text = if ($dlg -ne [IntPtr]::Zero) { Dialog-Text $dlg } else { "" }
+    if ($dlg -ne [IntPtr]::Zero) { Press-Id $dlg 7 }
+    Expect "manage.delete-note-asks" ($text -match "Delete .Secret" -and (Rows-Text @(Panel-Rows)) -match "Secret" -and @(Get-ChildItem $notes -File).Count -eq $files) ("Del on a note asks ('{0}') and No keeps it" -f $text)
+    Panel-Key 0x2E
+    $dlg = Find-Dialog "Hushpad"
+    if ($dlg -ne [IntPtr]::Zero) { Press-Id $dlg 6 }
+    Expect "manage.delete-note" ((Rows-Text @(Panel-Rows)) -eq "Work,-Deeper,-Extra,Notes" -and @(Get-ChildItem $notes -File).Count -eq ($files - 1)) ("Yes deletes the note and its file (rows {0}, files {1} to {2})" -f (Rows-Text @(Panel-Rows)), $files, @(Get-ChildItem $notes -File).Count)
+
+    # Del on a shelf that holds things asks with a count, and Yes deletes all of it.
+    $files = @(Get-ChildItem $notes -File).Count
+    Panel-Select 0
+    Panel-Key 0x2E
+    $dlg = Find-Dialog "Hushpad"
+    $text = if ($dlg -ne [IntPtr]::Zero) { Dialog-Text $dlg } else { "" }
+    if ($dlg -ne [IntPtr]::Zero) { Press-Id $dlg 7 }
+    Expect "manage.delete-shelf-asks" ($text -match "Delete Work and its 1 note and 1 shelf" -and (Rows-Text @(Panel-Rows)) -match "Work") ("Del on Work asks with a count ('{0}') and No keeps it" -f $text)
+    Panel-Key 0x2E
+    $dlg = Find-Dialog "Hushpad"
+    if ($dlg -ne [IntPtr]::Zero) { Press-Id $dlg 6 }
+    Expect "manage.delete-shelf" ((Rows-Text @(Panel-Rows)) -eq "Notes" -and @(Get-ChildItem $notes -File).Count -eq ($files - 1)) ("Yes deletes the shelf, its shelf and its note (rows {0}, files {1} to {2})" -f (Rows-Text @(Panel-Rows)), $files, @(Get-ChildItem $notes -File).Count)
+
+    # The right-click menu offers the same three commands. On the empty area only New shelf works.
+    $tree = Panel-Tree
+    [Hp]::CursorToClient($tree, (Scale 60), (Scale 200))
+    Focus-App
+    [Hp]::Click($tree, (Scale 60), (Scale 200), $true)
+    Start-Sleep -Milliseconds 500
+    [Hp]::Key(0x26); Start-Sleep -Milliseconds 100; [Hp]::Key(0x0D)   # Up wraps to the last item, New shelf
+    Start-Sleep -Milliseconds 700
+    $named = Panel-Name "Menu"
+    Expect "manage.menu-new-shelf" ($named -and (Rows-Text @(Panel-Rows)) -eq "Menu,Notes") ("the menu's New shelf adds a shelf (rows {0})" -f (Rows-Text @(Panel-Rows)))
+    [Hp]::CursorToClient($tree, (Scale 60), (Scale 9))
+    [Hp]::Click($tree, (Scale 60), (Scale 9), $true)
+    Start-Sleep -Milliseconds 500
+    Pick-Menu 1                                                         # Rename
+    $named = Panel-Name "Menu2"
+    Expect "manage.menu-rename" ($named -and (Rows-Text @(Panel-Rows)) -eq "Menu2,Notes") ("the menu's Rename on the row under the pointer renames it (rows {0})" -f (Rows-Text @(Panel-Rows)))
+    [Hp]::CursorToClient($tree, (Scale 60), (Scale 9))
+    [Hp]::Click($tree, (Scale 60), (Scale 9), $true)
+    Start-Sleep -Milliseconds 500
+    Pick-Menu 2                                                         # Delete (an empty shelf goes with no question)
+    Expect "manage.menu-delete" ((Rows-Text @(Panel-Rows)) -eq "Notes") ("the menu's Delete removes the empty shelf (rows {0})" -f (Rows-Text @(Panel-Rows)))
+
+    # Everything is in the vault, not just on screen: the index holds no leftovers.
+    Expect "manage.files" (@(Get-ChildItem $notes -File).Count -eq ($files - 1)) ("the note files left match the notes kept (files {0})" -f @(Get-ChildItem $notes -File).Count)
+}
+
 # ---- Run ----
 
 if ($NoRun) { return }
