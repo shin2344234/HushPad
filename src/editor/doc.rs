@@ -59,6 +59,10 @@ pub struct Document {
     tables: Vec<Table>,
     /// The images alone on their line that have a picture. Each draws as a picture, its source hidden, unless the caret is on its line.
     images: Vec<Shown>,
+    /// The task boxes of the last parse. A plain click on one flips it.
+    tasks: Vec<crate::markdown::Task>,
+    /// The links of the last parse as start, end and target. A Ctrl+click on one opens it. Targets are note text, so they wipe on drop.
+    links: Vec<(usize, usize, Zeroizing<String>)>,
     /// Reads this note's encrypted images. None while the note is locked.
     source: Option<ImageSource>,
     /// Decoded pictures by id, at most 2560 pixels on the longest side.
@@ -99,6 +103,8 @@ impl Document {
             reveal: 0..1,
             tables: Vec::new(),
             images: Vec::new(),
+            tasks: Vec::new(),
+            links: Vec::new(),
             source: None,
             pictures: Pictures::new(),
             caret: CaretState::default(),
@@ -362,6 +368,8 @@ impl Document {
         let source = crate::secret::replace(text, "\r\n", " \n");
         let parsed = crate::markdown::parse(&source);
         self.looks = inline::looks(text, &parsed);
+        self.tasks = parsed.tasks.clone();
+        self.links = parsed.links.iter().map(|l| (l.start as usize, l.end as usize, Zeroizing::new(l.url.clone()))).collect();
         let bytes = inline::byte_map(text);
         self.tables = table::build(&self.renderer, &parsed, &bytes)?;
         Self::load_pictures(&self.source, &mut self.pictures, &parsed);
@@ -548,6 +556,55 @@ impl Document {
     fn hit(&self, x: f32, y: f32) -> usize {
         let c = hit_test(&self.rows, self.renderer.line_height(), x + self.scroll.left, y + self.scroll.top);
         self.offset_of(c)
+    }
+
+    /// The byte offset of the character drawn under a point in view pixels, or None over blank space.
+    /// Hidden marks have no glyph, so they never answer.
+    fn glyph_at(&self, x: f32, y: f32) -> Option<usize> {
+        let (x, y) = (x + self.scroll.left, y + self.scroll.top);
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let row = self.rows.get((y / self.renderer.line_height()) as usize)?;
+        let mut left = 0.0;
+        for (i, adv) in row.advances.iter().enumerate() {
+            left += adv;
+            if x < left {
+                return row.starts.get(i).map(|s| *s as usize);
+            }
+        }
+        None
+    }
+
+    /// The target of the link drawn at a point in view pixels.
+    pub fn link_at(&self, x: f32, y: f32) -> Option<&str> {
+        let at = self.glyph_at(x, y)?;
+        self.links.iter().find(|l| l.0 <= at && at < l.1).map(|l| l.2.as_str())
+    }
+
+    fn task_at(&self, x: f32, y: f32) -> Option<crate::markdown::Task> {
+        let at = self.glyph_at(x, y)? as u32;
+        self.tasks.iter().copied().find(|t| t.open <= at && at < t.open + 3)
+    }
+
+    pub fn has_task_at(&self, x: f32, y: f32) -> bool {
+        self.task_at(x, y).is_some()
+    }
+
+    /// Flips the task box drawn at a point between `[ ]` and `[x]`, as one undoable edit.
+    /// The caret stays where it was. Returns whether there was a box.
+    pub fn toggle_task_at(&mut self, x: f32, y: f32) -> Result<bool> {
+        let Some(task) = self.task_at(x, y) else { return Ok(false) };
+        let at = task.open as usize + 1;
+        let new = if task.checked { " " } else { "x" };
+        // A box the text no longer matches (an uppercase X) flips by its real letter.
+        let old = self.buf.as_str()[at..at + 1].to_string();
+        let keep = self.offset();
+        self.buf.delete(at..at + 1);
+        self.buf.insert(at, new);
+        self.history.record(Kind::Other, vec![Edit::remove(at, &old), Edit::insert(at, new)], keep, keep);
+        self.changed(keep)?;
+        Ok(true)
     }
 
     /// Counts a left press toward a double or triple click. `time` is in ms.
@@ -750,6 +807,8 @@ impl Document {
         self.looks = Vec::new();
         self.tables = Vec::new();
         self.images = Vec::new();
+        self.tasks = Vec::new();
+        self.links = Vec::new();
         self.source = None;
         self.pictures.clear();
         self.reveal = 0..1;

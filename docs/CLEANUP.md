@@ -129,3 +129,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-28 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The tests make a vault in a folder under the temp directory named `hp28-<pid>-<size>` and delete it at the end of each test, and draw into in-memory WIC bitmaps. No processes were started and no files were moved.
+
+## HP-31 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The new tests send mouse messages to a message-only window and record the links that would open, so no browser started. No processes were started and no files were moved.

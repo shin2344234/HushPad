@@ -10,7 +10,10 @@
 
 use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Controls::{SetScrollInfo, ShowScrollBar};
+#[cfg(not(test))]
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT,
@@ -20,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetScrollInfo, GetWindowLongPtrW, HMENU, SB_HORZ, SCROLLINFO,
     SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SB_LEFT, SB_LINELEFT, SB_LINERIGHT, SB_PAGELEFT,
     SB_PAGERIGHT, SB_RIGHT, SB_THUMBPOSITION, SB_THUMBTRACK, GWL_STYLE, WM_HSCROLL, WS_HSCROLL,
-    GetWindowLongW, HWND_MESSAGE, GetMessageTime, GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+    GetCursorPos, GetWindowLongW, HWND_MESSAGE, IDC_HAND, IDC_IBEAM, LoadCursorW, SetCursor, WM_SETCURSOR, GetMessageTime, GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_COPY, WM_CUT, WM_PASTE, WM_TIMER, KillTimer, SetTimer,
     RegisterClassExW, SPI_GETWHEELSCROLLLINES, SendMessageW, SystemParametersInfoW, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND, WM_IME_CHAR, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CHILD,
@@ -203,6 +206,29 @@ fn hscroll(hwnd: HWND, code: u32) {
 /// MK_SHIFT and MK_LBUTTON in a mouse message's wParam.
 const MK_SHIFT: usize = 0x0004;
 const MK_LBUTTON: usize = 0x0001;
+
+/// Opens a Ctrl+clicked link with the default handler. Only http, https and mailto open.
+fn open_url(url: &str) {
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
+        return;
+    }
+    #[cfg(test)]
+    OPENED.with(|o| o.borrow_mut().push(url.to_string()));
+    #[cfg(not(test))]
+    {
+        let wide: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
+        }
+    }
+}
+
+// Tests record the links that would open, so none launches a browser.
+#[cfg(test)]
+thread_local! {
+    static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// The signed client point in a mouse message's lParam.
 fn point(lparam: isize) -> (i32, i32) {
@@ -431,6 +457,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             if let Some(d) = doc(hwnd) {
                 let (x, y) = mouse_pos(hwnd, lparam.0);
                 let (px, py) = point(lparam.0);
+                let plain = wparam.0 & MK_SHIFT == 0 && !down(VK_MENU);
+                // A Ctrl+click on a link opens it, and a plain click on a task box flips it. Neither moves the caret.
+                if plain && down(VK_CONTROL) && let Some(url) = d.link_at(x, y).map(str::to_string) {
+                    open_url(&url);
+                    return LRESULT(0);
+                }
+                if plain && !down(VK_CONTROL) && d.toggle_task_at(x, y).unwrap_or(false) {
+                    unsafe {
+                        let _ = SetFocus(Some(hwnd));
+                    }
+                    return LRESULT(0);
+                }
                 let (dx, dy) = unsafe { (GetSystemMetrics(SM_CXDOUBLECLK), GetSystemMetrics(SM_CYDOUBLECLK)) };
                 let time = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
                 let clicks = d.count_click(time.0, px, py, time.1, dx.max(dy) / 2);
@@ -474,6 +512,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 let _ = unsafe { ReleaseCapture() };
             }
             return LRESULT(0);
+        }
+        // The hand shows over a task box, and over a link while Ctrl is held. The text area shows the I-beam.
+        WM_SETCURSOR if lparam.0 & 0xFFFF == 1 => {
+            let mut at = windows::Win32::Foundation::POINT::default();
+            let hand = unsafe { GetCursorPos(&mut at).is_ok() && ScreenToClient(hwnd, &mut at).as_bool() } && {
+                let (x, y) = mouse_pos(hwnd, (at.x as u16 as isize) | ((at.y as isize) << 16));
+                doc(hwnd).is_some_and(|d| d.has_task_at(x, y) || (down(VK_CONTROL) && d.link_at(x, y).is_some()))
+            };
+            unsafe {
+                SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_IBEAM }).ok());
+            }
+            return LRESULT(1);
         }
         WM_HSCROLL => {
             hscroll(hwnd, (wparam.0 & 0xFFFF) as u32);
@@ -837,6 +887,96 @@ mod tests {
         HELD.with(|h| h.borrow_mut().extend_from_slice(holds));
         send(hwnd, WM_KEYDOWN, usize::from(vk), 0);
         HELD.with(|h| h.borrow_mut().clear());
+    }
+
+    /// The client point over the glyph that starts at byte `at`, on row `row`.
+    fn over(hwnd: HWND, row: usize, at: u32) -> isize {
+        let d = doc(hwnd).unwrap();
+        let r = &d.rows()[row];
+        let col = r.starts.iter().position(|s| *s == at).expect("a glyph there");
+        let x = PAD + super::super::caret::caret_x(r, col) as i32 + 2;
+        let y = (row as f32 * d.renderer().line_height()) as i32 + 4;
+        (x & 0xFFFF) as isize | ((y as isize) << 16)
+    }
+
+    #[test]
+    fn a_plain_click_on_a_task_box_flips_it_as_one_undoable_edit_and_leaves_the_caret() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
+        type_str(hwnd, "- [ ] one\r- [x] two\rend");
+        let caret = doc(hwnd).unwrap().offset();
+        // The box of the first task: its `[` is byte 2, and the click lands on its `]`.
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, over(hwnd, 0, 4));
+        send(hwnd, WM_LBUTTONUP, 0, over(hwnd, 0, 4));
+        assert_eq!(text(hwnd), "- [x] one\n- [x] two\nend");
+        assert_eq!(doc(hwnd).unwrap().offset(), caret);
+        assert_eq!(doc(hwnd).unwrap().selection(), None);
+        // A click on the finished one flips it back.
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, over(hwnd, 1, 14));
+        assert_eq!(text(hwnd), "- [x] one\n- [ ] two\nend");
+        // Ctrl+Z undoes the last flip, and again the first.
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "- [x] one\n- [x] two\nend");
+        chord(hwnd, &[VK_CONTROL.0], u16::from(b'Z'));
+        assert_eq!(text(hwnd), "- [ ] one\n- [x] two\nend");
+        // A click on the task's words only places the caret.
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, over(hwnd, 0, 7));
+        send(hwnd, WM_LBUTTONUP, 0, over(hwnd, 0, 7));
+        assert_eq!(text(hwnd), "- [ ] one\n- [x] two\nend");
+        assert_eq!(doc(hwnd).unwrap().offset(), 7);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn ctrl_click_opens_http_https_and_mailto_links_and_a_plain_click_only_places_the_caret() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
+        type_str(hwnd, "[a](http://u.example) [b](https://v.example) [c](mailto:x@y.example) [d](file:///c:/x) [e](javascript:alert)\rend");
+        OPENED.with(|o| o.borrow_mut().clear());
+        // Hidden marks leave only the link words on the row, so find each by the glyph that starts its text.
+        let text_now = text(hwnd);
+        let start_of = |link: &str| text_now.find(link).unwrap() as u32 + 1;
+        HELD.with(|h| h.borrow_mut().push(VK_CONTROL.0));
+        for link in ["[a]", "[b]", "[c]", "[d]", "[e]"] {
+            send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, over(hwnd, 0, start_of(link)));
+            send(hwnd, WM_LBUTTONUP, 0, over(hwnd, 0, start_of(link)));
+        }
+        HELD.with(|h| h.borrow_mut().clear());
+        assert_eq!(
+            OPENED.with(|o| o.borrow().clone()),
+            ["http://u.example", "https://v.example", "mailto:x@y.example"]
+        );
+        // A plain click on a link opens nothing and puts the caret there.
+        OPENED.with(|o| o.borrow_mut().clear());
+        send(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, over(hwnd, 0, start_of("[a]")));
+        send(hwnd, WM_LBUTTONUP, 0, over(hwnd, 0, start_of("[a]")));
+        assert!(OPENED.with(|o| o.borrow().is_empty()));
+        assert_eq!(doc(hwnd).unwrap().offset(), 1);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn the_hand_shows_over_a_task_box_and_over_a_link_only_with_ctrl() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 400 | (200 << 16));
+        type_str(hwnd, "- [ ] one\r[a](http://u.example)\rend");
+        let d = doc(hwnd).unwrap();
+        let at = |lp: isize| {
+            let (x, y) = mouse_pos(hwnd, lp);
+            (d.has_task_at(x, y), d.link_at(x, y).is_some())
+        };
+        assert_eq!(at(over(hwnd, 0, 4)), (true, false));
+        assert_eq!(at(over(hwnd, 1, 11)), (false, true));
+        assert_eq!(at(over(hwnd, 0, 7)), (false, false));
+        // Blank space past the end of a row is neither.
+        assert_eq!(at((380_isize) | (4 << 16)), (false, false));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     #[test]
