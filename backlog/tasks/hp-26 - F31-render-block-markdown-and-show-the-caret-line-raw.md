@@ -1,9 +1,10 @@
 ---
 id: HP-26
 title: 'F31: render block markdown, and show the caret line raw'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:11Z'
+updated_date: '2026-12-06T14:22:27Z'
 labels: []
 milestone: m-0
 dependencies:
