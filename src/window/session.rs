@@ -135,8 +135,7 @@ pub(super) fn on_work_done() {
                 fail(Status::error(f.message));
             }
             Work::Recovery(Ok(mut v)) => {
-                v.header.failures = Default::default();
-                let _ = v.write_header();
+                let _ = v.reset_recovery_failures();
                 let broken = with_app(|app| matches!(app.screen, Some(Screen::Locked { hello_broken: true, .. })))
                     .unwrap_or(false);
                 let reenroll = broken || v.header.hello_challenge().is_none();
@@ -497,30 +496,21 @@ fn submit_recovery() {
 /// to 5 minutes, and the opt-in wipe runs once the limit is reached.
 fn wrong_recovery_key() {
     let dir = dir();
-    let Ok(mut header) = vault::read_header(&dir) else {
-        fail(Status::error("That recovery key doesn't open this vault."));
-        return;
-    };
-    header.failures.count += 1;
-    let delay = (1u64 << (header.failures.count - 1).min(9)).min(300);
-    header.failures.until = now_secs() + delay;
-    if let Some(limit) = header.settings.wipe_after
-        && header.failures.count >= limit
-    {
-        let _ = vault::wipe(&dir);
-        with_app(|app| {
-            app.settings = Settings::default();
-            app.screen = Some(setup_screen());
-        });
-        layout(main_hwnd());
-        info_box("That was the last wrong recovery key allowed, so Hushpad erased the vault as its settings asked.");
-        return;
+    match vault::recovery_failed(&dir, now_secs()) {
+        Err(_) => fail(Status::error("That recovery key doesn't open this vault.")),
+        Ok(vault::RecoveryFailure::Erased) => {
+            with_app(|app| {
+                app.settings = Settings::default();
+                app.screen = Some(setup_screen());
+            });
+            layout(main_hwnd());
+            info_box("That was the last wrong recovery key allowed, so Hushpad erased the vault as its settings asked.");
+        }
+        Ok(vault::RecoveryFailure::Wait(delay)) => fail(Status::error(format!(
+            "That recovery key doesn't open this vault. Wait {delay} second{} before the next try.",
+            if delay == 1 { "" } else { "s" }
+        ))),
     }
-    let _ = vault::write_header(&dir, &header);
-    fail(Status::error(format!(
-        "That recovery key doesn't open this vault. Wait {delay} second{} before the next try.",
-        if delay == 1 { "" } else { "s" }
-    )));
 }
 
 fn unlock(mut v: Vault) {

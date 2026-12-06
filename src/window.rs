@@ -961,6 +961,23 @@ fn close_tab(index: usize) {
     layout(hwnd);
 }
 
+/// Moves the active tab one slot left or right. It stops at either end.
+fn move_active(delta: isize) {
+    let moved = with_app(|app| {
+        let Some(target) = tabs::moved_slot(app.active, app.tabs.len(), delta) else {
+            return false;
+        };
+        app.tabs.swap(app.active, target);
+        app.active = target;
+        app.order_dirty = true;
+        schedule_save();
+        true
+    });
+    if moved == Some(true) {
+        invalidate();
+    }
+}
+
 fn cycle(delta: isize) {
     with_app(|app| {
         let n = app.tabs.len() as isize;
@@ -1216,7 +1233,7 @@ fn on_drop_files(drop: &ENDROPFILES) {
             ed.select(cp, cp);
         }
     });
-    let mut skipped = 0;
+    let (mut too_big, mut not_image) = (0, 0);
     for i in 0..count {
         let len = unsafe { DragQueryFileW(hdrop, i, None) };
         let mut buf = vec![0u16; len as usize + 1];
@@ -1224,18 +1241,13 @@ fn on_drop_files(drop: &ENDROPFILES) {
             DragQueryFileW(hdrop, i, Some(&mut buf));
         }
         let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-        let small = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= images::DROP_MAX);
-        match small.then(|| std::fs::read(&path).ok()).flatten().and_then(images::prepare) {
-            Some(bytes) => insert_image(&bytes),
-            None => skipped += 1,
+        match images::load_drop(&path) {
+            Ok(bytes) => insert_image(&bytes),
+            Err(images::Skip::TooBig) => too_big += 1,
+            Err(images::Skip::NotImage) => not_image += 1,
         }
     }
-    if skipped > 0 {
-        let text = if skipped == 1 {
-            "That file isn't an image Hushpad can show, so it was skipped.".to_string()
-        } else {
-            format!("{skipped} files aren't images Hushpad can show, so they were skipped.")
-        };
+    if let Some(text) = images::skip_message(too_big, not_image) {
         let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
         unsafe {
             MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
@@ -1287,9 +1299,9 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
     } else if ctrl && vk == VK_TAB {
         cycle(if shift { -1 } else { 1 });
     } else if ctrl && vk == VK_NEXT {
-        cycle(1);
+        if shift { move_active(1) } else { cycle(1) }
     } else if ctrl && vk == VK_PRIOR {
-        cycle(-1);
+        if shift { move_active(-1) } else { cycle(-1) }
     } else if vk == VK_F11 {
         toggle_maximized(main_hwnd());
     } else if vk == VK_F3 {
