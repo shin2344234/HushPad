@@ -18,7 +18,7 @@ const TAB_MAX_W: i32 = 200;
 const GAP: i32 = 4;
 const CLOSE: i32 = 18;
 const TEXT_INSET: i32 = 10;
-const RADIUS: i32 = 8;
+pub const RADIUS: i32 = 8;
 const ICON_W: i32 = 18;
 const BUTTON_W: i32 = 30;
 
@@ -133,7 +133,7 @@ impl Geometry {
     }
 }
 
-unsafe fn fill_round(hdc: HDC, r: RECT, color: COLORREF, radius: i32) {
+pub unsafe fn fill_round(hdc: HDC, r: RECT, color: COLORREF, radius: i32) {
     unsafe {
         let brush = CreateSolidBrush(color);
         let old_brush = SelectObject(hdc, brush.into());

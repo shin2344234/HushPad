@@ -7,20 +7,24 @@
 use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, SYSTEMTIME, WPARAM};
-use windows::Win32::Graphics::Gdi::{HDC, SetBkColor, SetTextColor};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, CreatePen, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, GetObjectW, HDC, HFONT, InvalidateRect, LOGFONTW, LineTo, MoveToEx,
+    PS_SOLID, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::UI::Controls::{
     HTREEITEM, NMHDR, NMTVDISPINFOW, NMTVGETINFOTIPW, NM_DBLCLK, NM_RCLICK, TVE_EXPAND, TVGN_CARET, TVHITTESTINFO, TVI_LAST,
-    TVM_EDITLABELW, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_HITTEST, TVM_SELECTITEM, TVI_ROOT, TVIF_PARAM, TVIF_STATE,
+    TVM_EDITLABELW, TVM_GETITEMRECT, TVM_GETITEMW, TVM_GETNEXTITEM, TVM_HITTEST, TVM_SELECTITEM, TVI_ROOT, TVIF_PARAM, TVIF_STATE,
     TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVIS_BOLD, TVITEMW, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW,
-    TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_BEGINDRAGW, TVN_ENDLABELEDITW, TVN_GETINFOTIPW, NMTREEVIEWW, TVGN_DROPHILITE, TVS_EDITLABELS, TVS_HASBUTTONS, TVS_HASLINES,
+    TVM_SETBKCOLOR, TVM_SETTEXTCOLOR, TVN_BEGINDRAGW, TVN_ENDLABELEDITW, TVN_GETINFOTIPW, NMTREEVIEWW, TVGN_DROPHILITE, TVS_EDITLABELS, TVS_HASBUTTONS, NM_CUSTOMDRAW, NMTVCUSTOMDRAW, TVIF_CHILDREN, TVIS_DROPHILITED, TVIS_EXPANDED, SetWindowTheme,
     TVS_INFOTIP, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, ReleaseCapture, SetCapture, VK_ESCAPE, VK_DOWN, VK_F2, VK_LBUTTON, VK_RETURN, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, GetKeyState, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, ReleaseCapture, SetCapture, VK_ESCAPE, VK_DOWN, VK_F2, VK_LBUTTON, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, ES_AUTOHSCROLL, GetCursorPos, GetWindowTextW, SetWindowTextW, MoveWindow, PostMessageW, SendMessageW, ShowWindow, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETFONT,
-    WS_BORDER, WS_CHILD, WS_TABSTOP,
+    WS_CHILD, WS_TABSTOP,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 use zeroize::Zeroize;
@@ -56,6 +60,10 @@ struct State {
     drag: Option<Sel>,
     /// True once the tree has capture for the drag.
     captured: bool,
+    /// The row under the pointer, as a tree item handle, or 0.
+    hover: isize,
+    /// The tree's font in bold, for shelf names.
+    bold: HFONT,
 }
 
 impl State {
@@ -108,16 +116,15 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::HMODULE) {
     unsafe {
         let style = WS_CHILD
-            | WS_BORDER
             | WS_TABSTOP
             | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
-                TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_INFOTIP | TVS_EDITLABELS,
+                TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_INFOTIP | TVS_EDITLABELS,
             );
         let search = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("EDIT"),
             None,
-            WS_CHILD | WS_BORDER | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             0,
             0,
             0,
@@ -178,8 +185,64 @@ pub(super) unsafe fn create(parent: HWND, instance: windows::Win32::Foundation::
                 cut: None,
                 drag: None,
                 captured: false,
+                hover: 0,
+                bold: HFONT::default(),
             })
         });
+        // The double buffer stops a row repaint from flickering.
+        SendMessageW(tree, TVM_SETEXTENDEDSTYLE, Some(WPARAM(TVS_EX_DOUBLEBUFFER)), Some(LPARAM(TVS_EX_DOUBLEBUFFER as isize)));
+        apply_look();
+    }
+}
+
+const TVM_SETEXTENDEDSTYLE: u32 = 0x1100 + 44;
+const TVS_EX_DOUBLEBUFFER: usize = 4;
+const CDDS_PREPAINT: u32 = 1;
+const CDDS_ITEMPREPAINT: u32 = 0x0001_0001;
+const CDRF_SKIPDEFAULT: isize = 4;
+const CDRF_NOTIFYITEMDRAW: isize = 0x20;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+thread_local! {
+    static NOTIFY_RESULT: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// The value the window procedure returns for the notification `on_notify` just took.
+pub(super) fn notify_result() -> isize {
+    NOTIFY_RESULT.with(|r| r.replace(0))
+}
+
+/// Gives the tree the dark scroll bars and the window's popup menus the dark look, or
+/// the system look under a high-contrast theme.
+fn apply_look() {
+    let hc = crate::theme::high_contrast();
+    let class = if hc { w!("Explorer") } else { w!("DarkMode_Explorer") };
+    if let Some(tree) = with_state(|st| st.tree) {
+        unsafe {
+            let _ = SetWindowTheme(tree, class, PCWSTR::null());
+        }
+    }
+    set_menu_mode(if hc { 0 } else { 2 });
+}
+
+/// Sets uxtheme's preferred app mode (0 default, 2 force dark) through its ordinals 135 and
+/// 136, which Windows has no named export for.
+fn set_menu_mode(mode: i32) {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type SetMode = unsafe extern "system" fn(i32) -> i32;
+    type Flush = unsafe extern "system" fn();
+    unsafe {
+        let Ok(lib) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
+        if let Some(f) = GetProcAddress(lib, windows::core::PCSTR(135 as *const u8)) {
+            let f: SetMode = std::mem::transmute(f);
+            f(mode);
+        }
+        if let Some(f) = GetProcAddress(lib, windows::core::PCSTR(136 as *const u8)) {
+            let f: Flush = std::mem::transmute(f);
+            f();
+        }
     }
 }
 
@@ -307,7 +370,8 @@ fn refresh_select(keep: Option<Sel>) {
             let wide: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
             let _ = SetWindowTextW(st.empty, PCWSTR(wide.as_ptr()));
             SendMessageW(st.tree, TVM_DELETEITEM, None, Some(LPARAM(TVI_ROOT.0)));
-            let (bg, fg) = (crate::theme::field_bg().0 as isize, crate::theme::text().0 as isize);
+            st.hover = 0;
+            let (bg, fg) = (crate::theme::bg().0 as isize, crate::theme::text().0 as isize);
             SendMessageW(st.tree, TVM_SETBKCOLOR, None, Some(LPARAM(bg)));
             SendMessageW(st.tree, TVM_SETTEXTCOLOR, None, Some(LPARAM(fg)));
             st.dates.clear();
@@ -450,6 +514,7 @@ pub(super) fn ctl_color(hdc: HDC, control: HWND) -> Option<LRESULT> {
 
 /// Repaints with new theme colors.
 pub(super) fn apply_theme() {
+    apply_look();
     refresh();
 }
 
@@ -457,6 +522,20 @@ pub(super) fn apply_theme() {
 pub(super) fn on_notify(lparam: LPARAM) -> bool {
     let hdr = unsafe { &*(lparam.0 as *const NMHDR) };
     let from_tree = hdr.hwndFrom == with_state(|st| st.tree).unwrap_or_default();
+    NOTIFY_RESULT.with(|r| r.set(0));
+    if hdr.code == NM_CUSTOMDRAW && from_tree {
+        let cd = unsafe { &*(lparam.0 as *const NMTVCUSTOMDRAW) };
+        let result = match cd.nmcd.dwDrawStage.0 {
+            CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW,
+            CDDS_ITEMPREPAINT => {
+                unsafe { draw_row(cd) };
+                CDRF_SKIPDEFAULT
+            }
+            _ => 0,
+        };
+        NOTIFY_RESULT.with(|r| r.set(result));
+        return true;
+    }
     if hdr.code == NM_DBLCLK && from_tree {
         open_selected();
         return true;
@@ -511,6 +590,82 @@ pub(super) fn on_notify(lparam: LPARAM) -> bool {
         unsafe { *tip.pszText.0 = 0 };
     }
     true
+}
+
+/// Paints one row the way the tab strip paints a tab: a rounded fill for the selected row
+/// and for the hovered one, the name in the UI font, and a chevron for a shelf.
+unsafe fn draw_row(cd: &NMTVCUSTOMDRAW) {
+    let Some((tree, hover, bold, caret)) = with_state(|st| unsafe {
+        let caret = SendMessageW(st.tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_CARET as usize)), None).0;
+        (st.tree, st.hover, st.bold, caret)
+    }) else {
+        return;
+    };
+    let hdc = cd.nmcd.hdc;
+    let item = cd.nmcd.dwItemSpec as isize;
+    let dpi = dpi_of(main_hwnd());
+    unsafe {
+        let mut slot = [item, 0];
+        SendMessageW(tree, TVM_GETITEMRECT, Some(WPARAM(1)), Some(LPARAM(slot.as_mut_ptr() as isize)));
+        let text_rc: RECT = std::mem::transmute(slot);
+        let mut client = RECT::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(tree, &mut client);
+        let mut buf = [0u16; 260];
+        let mut it = TVITEMW {
+            mask: TVIF_TEXT | TVIF_STATE | TVIF_CHILDREN,
+            hItem: HTREEITEM(item),
+            stateMask: windows::Win32::UI::Controls::TREE_VIEW_ITEM_STATE_FLAGS(TVIS_BOLD.0 | TVIS_EXPANDED.0 | TVIS_DROPHILITED.0),
+            pszText: PWSTR(buf.as_mut_ptr()),
+            cchTextMax: buf.len() as i32,
+            ..Default::default()
+        };
+        SendMessageW(tree, TVM_GETITEMW, None, Some(LPARAM(&mut it as *mut _ as isize)));
+        let row = RECT {
+            left: client.left + scale(4, dpi),
+            right: client.right - scale(4, dpi),
+            top: text_rc.top,
+            bottom: text_rc.bottom,
+        };
+        let drop = it.state.0 & TVIS_DROPHILITED.0 != 0;
+        let selected = caret == item;
+        let color = if drop {
+            crate::tabs::fill_round(hdc, row, crate::theme::accent(), scale(crate::tabs::RADIUS, dpi));
+            crate::theme::on_accent(false)
+        } else if selected {
+            crate::tabs::fill_round(hdc, row, crate::theme::selected_bg(), scale(crate::tabs::RADIUS, dpi));
+            crate::theme::text()
+        } else if hover == item {
+            crate::tabs::fill_round(hdc, row, crate::theme::tab_hover(), scale(crate::tabs::RADIUS, dpi));
+            crate::theme::text()
+        } else {
+            crate::theme::muted()
+        };
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, color);
+        let is_bold = it.state.0 & TVIS_BOLD.0 != 0 && !bold.is_invalid();
+        let old = if is_bold { Some(SelectObject(hdc, bold.into())) } else { None };
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        let mut label = RECT { left: text_rc.left, right: row.right - scale(6, dpi), top: row.top, bottom: row.bottom };
+        if n > 0 {
+            DrawTextW(hdc, &mut buf[..n], &mut label, DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        if let Some(old) = old {
+            SelectObject(hdc, old);
+        }
+        buf.zeroize();
+        if it.cChildren.0 > 0 {
+            let pen = CreatePen(PS_SOLID, scale(1, dpi).max(1), color);
+            let old_pen = SelectObject(hdc, pen.into());
+            let (cx, cy, a) = (text_rc.left - scale(11, dpi), (row.top + row.bottom) / 2, scale(3, dpi));
+            let expanded = it.state.0 & TVIS_EXPANDED.0 != 0;
+            let pts = if expanded { [(cx - a, cy - a / 2), (cx, cy + a / 2 + 1), (cx + a, cy - a / 2)] } else { [(cx - a / 2, cy - a), (cx + a / 2 + 1, cy), (cx - a / 2, cy + a)] };
+            let _ = MoveToEx(hdc, pts[0].0, pts[0].1, None);
+            let _ = LineTo(hdc, pts[1].0, pts[1].1);
+            let _ = LineTo(hdc, pts[2].0, pts[2].1);
+            SelectObject(hdc, old_pen);
+            let _ = DeleteObject(pen.into());
+        }
+    }
 }
 
 /// The row for tree item `item`, as a shelf or a note.
@@ -1003,6 +1158,21 @@ unsafe extern "system" fn tree_proc(
             _ => {}
         }
     }
+    if msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE {
+        let at = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
+        let item = if msg == WM_MOUSELEAVE { 0 } else { row_at(at.0, at.1) };
+        if with_state(|st| std::mem::replace(&mut st.hover, item) != item).unwrap_or(false) {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, true);
+            }
+        }
+        if msg == WM_MOUSEMOVE {
+            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            unsafe {
+                let _ = TrackMouseEvent(&mut track);
+            }
+        }
+    }
     if msg == WM_KEYDOWN {
         let vk = VIRTUAL_KEY(wparam.0 as u16);
         if vk == VK_RETURN {
@@ -1085,6 +1255,19 @@ pub(super) fn set_font(font: windows::Win32::Graphics::Gdi::HFONT) {
             SendMessageW(c, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
         }
     }
+    unsafe {
+        let mut face = LOGFONTW::default();
+        if GetObjectW(font.into(), size_of::<LOGFONTW>() as i32, Some(&mut face as *mut _ as *mut _)) == 0 {
+            return;
+        }
+        face.lfWeight = 700;
+        let bold = CreateFontIndirectW(&face);
+        if let Some(old) = with_state(|st| std::mem::replace(&mut st.bold, bold)) {
+            if !old.is_invalid() {
+                let _ = DeleteObject(old.into());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1114,6 +1297,8 @@ mod tests {
             cut: Some(Sel::Shelf("shelf-1".into())),
             drag: Some(Sel::Note("note-1".into())),
             captured: true,
+            hover: 0,
+            bold: HFONT::default(),
         };
         st.wipe_names();
         assert!(st.dates.is_empty() && st.ids.is_empty() && st.shelf_ids.is_empty() && st.items.is_empty());

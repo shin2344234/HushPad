@@ -266,3 +266,11 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - The reverted line in `src/editor.rs` was restored from a copy in %TEMP% (editor.rs.bak) before the commit.
 - The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
 - No other files, emulators or ports were used.
+
+## HP-79 (2026-12-06)
+
+- Debug Hushpad, started by `tools/checks.ps1 -Only panellook,panellookhc` and the regression runs of `panel`, `open`, `manage`, `move`, `search`, `locklib` and `library`, was stopped each time by Stop-App, by PID. No hushpad process is left.
+- Screenshots hp79-*.png in %TEMP% were scratch output of the checks and stay there.
+- The NM_FORCE_HC variable is set only inside the `panellookhc` check and removed in a finally block.
+- The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
+- No other files, emulators or ports were used.

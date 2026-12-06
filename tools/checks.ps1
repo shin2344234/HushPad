@@ -64,6 +64,7 @@ public static class Hp {
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetSysColor(int i);
     public struct RECT { public int l, t, r, b; }
     public struct POINT { public int x, y; }
 
@@ -1594,6 +1595,84 @@ $checks["findpaint"] = {
     $g1 = Grab-Editor $edit
     $share = Diff-Share $g0 $g1
     Expect "findpaint.search-all-hit" ($share -gt 0.001) ("opening a Search all hit shows the match with no further input (changed share {0:P2})" -f $share)
+}
+
+# ---- Library panel look (F33, HP-79) ----
+function Panel-Colors($bmp, [int]$x, [int]$y0, [int]$y1) {
+    $seen = @{}
+    for ($y = $y0; $y -lt $y1; $y++) { $c = $bmp.GetPixel($x, $y); $seen["{0:X2}{1:X2}{2:X2}" -f $c.R, $c.G, $c.B] = 1 }
+    @($seen.Keys)
+}
+function Panel-Look([string]$tag, [string]$bgHex, [string]$selHex, [string]$hovHex, [bool]$hc) {
+    Start-App
+    [Hp]::SetClientSize($script:hwnd, (Scale 900), (Scale 500))
+    Tab-Menu 2 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "$tag.setup" "FAIL" "the Move to library dialog did not open"; return }
+    [Hp]::SetForegroundWindow($dlg) | Out-Null
+    Lib-Click $dlg "New shelf"
+    $label = @([Hp]::Children(([Hp]::Children($dlg, "SysTreeView", $true))[0], "Edit", $true))
+    if ($label.Count -eq 1) { Type-Text $label[0] "Work"; [Hp]::Key(0x0D); Start-Sleep -Milliseconds 500 }
+    [Hp]::SetText((Lib-Edit $dlg), "Plans")
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 800
+    Tab-Menu 0 2
+    $dlg = Find-LibraryDialog
+    if ($dlg -eq [IntPtr]::Zero) { Result "$tag.setup" "FAIL" "the dialog did not open for the second note"; return }
+    [Hp]::SetText((Lib-Edit $dlg), "Budget")
+    Lib-Click $dlg "OK"
+    Start-Sleep -Milliseconds 800
+    Focus-App
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 700
+    Panel-Select 0
+    $tree = Panel-Tree
+    $wo = [Hp]::ClientOrigin($script:hwnd); $to = [Hp]::ClientOrigin($tree); $ts = [Hp]::ClientSize($tree)
+    $tx = $to[0] - $wo[0]; $ty = $to[1] - $wo[1]
+    # Rest the pointer on the third row (the second note) and keep the first row selected.
+    $rowH = [int]((Scale 18))
+    [Hp]::CursorToClient($script:hwnd, $tx + (Scale 150), $ty + [int]($rowH * 2.5))
+    Start-Sleep -Milliseconds 700
+    $shot = Join-Path $env:TEMP "hp79-$tag.png"
+    $bmp = Grab $shot
+    $col = @(Panel-Colors $bmp ($tx + $ts[0] - (Scale 12)) ($ty + 2) ($ty + $rowH * 4))
+    $below = @(Panel-Colors $bmp ($tx + $ts[0] - (Scale 12)) ($ty + $ts[1] - (Scale 40)) ($ty + $ts[1] - (Scale 10)))
+    Expect "$tag.background" ($below.Count -eq 1 -and $below[0] -eq $bgHex) ("the empty part of the panel is the notes-screen background (saw {0}, want {1})" -f ($below -join ","), $bgHex)
+    Expect "$tag.selected" ($col -contains $selHex) ("the selected row uses the tab strip's selected fill (colors in the rows: {0}, want {1})" -f ($col -join ","), $selHex)
+    Expect "$tag.hover" ($col -contains $hovHex) ("the hovered row uses the tab strip's hover fill (want {0})" -f $hovHex)
+    if (-not $hc) {
+        $bad = @($col + $below) | Where-Object { $_ -in @("0078D7", "FFFFFF", "F0F0F0", "E5F3FF", "CCE8FF") }
+        Expect "$tag.no-system-colors" (-not $bad) ("no system blue, white or light gray in the rows (saw {0})" -f ($bad -join ","))
+    }
+    # The selected row stays selected when focus moves to the editor.
+    Click-At 100 200
+    Start-Sleep -Milliseconds 600
+    $bmp2 = Grab ""
+    $col2 = @(Panel-Colors $bmp2 ($tx + $ts[0] - (Scale 12)) ($ty + 2) ($ty + $rowH * 2))
+    Expect "$tag.selected-keeps" ($col2 -contains $selHex) ("the selected row keeps its fill with focus in the editor (colors {0})" -f ($col2 -join ","))
+    # The right-click menu: look at the screen just below and right of the pointer.
+    [Hp]::CursorToClient($script:hwnd, ($tx + (Scale 100)), [int]($ty + $rowH * 0.5))
+    Focus-App
+    [Hp]::Click($tree, (Scale 100), [int]($rowH * 0.5), $true)
+    Start-Sleep -Milliseconds 700
+    Start-Sleep -Milliseconds 700
+    $sbmp = Grab ""
+    $mshot = Join-Path $env:TEMP "hp79-$tag-menu.png"
+    $sbmp.Save($mshot)
+    # The menu opens at the pointer, so its body is just right of and below the click.
+    $mc = $sbmp.GetPixel($tx + (Scale 100) + (Scale 40), [int]($ty + $rowH * 0.5) + (Scale 20))
+    $light = ($mc.R -gt 200 -and $mc.G -gt 200 -and $mc.B -gt 200)
+    Expect "$tag.menu" ($light -eq $hc) ("the right-click menu is {0} (pixel {1},{2},{3})" -f $(if ($hc) { "light, the system look" } else { "dark" }), $mc.R, $mc.G, $mc.B)
+    [Hp]::Key(0x1B)
+    Result "$tag.screenshot" "INFO" "$shot, $mshot"
+}
+$checks["panellook"] = { Panel-Look "panellook" "1E1F22" "2B2D31" "25272B" $false }
+$checks["panellookhc"] = {
+    $env:NM_FORCE_HC = "1"
+    try {
+        $c = { param($i) "{0:X2}{1:X2}{2:X2}" -f ($i -band 255), (($i -shr 8) -band 255), (($i -shr 16) -band 255) }
+        Panel-Look "panellookhc" (& $c ([Hp]::GetSysColor(5))) (& $c ([Hp]::GetSysColor(15))) (& $c ([Hp]::GetSysColor(15))) $true
+    } finally { Remove-Item Env:NM_FORCE_HC -ErrorAction SilentlyContinue }
 }
 
 # ---- Run ----

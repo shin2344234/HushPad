@@ -166,3 +166,10 @@ Once the new editor is on screen (HP-32), check by hand what the scripted tests 
 ## Library panel (F33, HP-49)
 
 Scripted as `panel`, nothing left by hand. Ctrl+O and the open-book button (just left of the gear) each open and close the panel, and the editor loses and regains the panel's width. An empty library shows the message about the tab's right-click menu. After two notes are put away, the tree shows the shelf with both notes by name. Resting the pointer on a note shows a tooltip with the date it was put away, read through UI Automation. Opening a note from the panel is HP-50, and clearing the panel at lock is HP-54.
+
+## Library panel look in high contrast (F33, HP-79)
+
+1. Open the panel (Ctrl+O) with a shelf and two notes in the library, then turn on a high-contrast theme (Alt+Left Shift+PrintScreen).
+2. The panel's background, names, chevrons and scroll bar should take the theme's colors, with no dark-palette part left. The selected row and the row under the pointer should show the theme's face color, like the tab strip.
+3. Right-click a row. The menu should look like any other system menu in the theme.
+4. Turn high contrast off. The panel should return to the dark palette and its dark menu.

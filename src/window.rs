@@ -2068,7 +2068,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             apply_theme(hwnd);
         }
-        WM_NOTIFY if library_panel::on_notify(lparam) => return LRESULT(0),
+        WM_NOTIFY if library_panel::on_notify(lparam) => return LRESULT(library_panel::notify_result()),
         library_panel::WM_PANEL_RENAME => {
             library_panel::finish_rename();
             return LRESULT(0);

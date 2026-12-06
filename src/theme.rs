@@ -37,6 +37,9 @@ pub fn refresh() -> bool {
     let mut hc = HighContrast { size: size_of::<HighContrast>() as u32, flags: 0, default_scheme: std::ptr::null_mut() };
     let ok = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.size, Some(&mut hc as *mut _ as *mut _), Default::default()) };
     let on = ok.is_ok() && hc.flags & HCF_HIGHCONTRASTON != 0;
+    // A debug build can fake the flag to screenshot the system-color path without changing the desktop theme.
+    #[cfg(debug_assertions)]
+    let on = on || std::env::var_os("NM_FORCE_HC").is_some();
     HIGH_CONTRAST.swap(on, Ordering::Relaxed) != on
 }
 

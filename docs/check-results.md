@@ -718,3 +718,185 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 11:26:54 | FAIL | findpaint.f3-next-again | the editor shows the new match with no further input (changed share 0.00%)
 - 2026-12-06 11:26:55 | FAIL | findpaint.shift-f3-previous | the editor shows the new match with no further input (changed share 0.00%)
 - 2026-12-06 11:26:57 | PASS | findpaint.search-all-hit | opening a Search all hit shows the match with no further input (changed share 0.34%)
+
+## Run 2026-12-06 11:31, a2d9f91
+- 2026-12-06 11:31:12 | FAIL | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 221F1E)
+- 2026-12-06 11:31:12 | FAIL | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22, want 312D2B)
+- 2026-12-06 11:31:12 | FAIL | panellook.hover | the hovered row uses the tab strip's hover fill (want 252728)
+- 2026-12-06 11:31:12 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:31:13 | FAIL | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:31:13 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png
+
+## Run 2026-12-06 11:31, a2d9f91
+- 2026-12-06 11:31:36 | FAIL | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:31:36 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:31:36 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:31:36 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:31:37 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:31:37 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png
+- 2026-12-06 11:31:49 | FAIL | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 11:31:49 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 11:31:49 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 11:31:50 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 11:31:50 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png
+
+## Run 2026-12-06 11:32, a2d9f91
+- 2026-12-06 11:32:08 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:32:08 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:32:08 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:32:08 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:32:09 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:32:09 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png
+- 2026-12-06 11:32:21 | PASS | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 11:32:21 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 11:32:21 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 11:32:22 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 11:32:22 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png
+
+## Run 2026-12-06 11:32, a2d9f91
+- 2026-12-06 11:32:44 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:32:44 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:32:44 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:32:44 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:32:45 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:32:45 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png
+- 2026-12-06 11:32:57 | PASS | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 11:32:57 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 11:32:57 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 11:32:58 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 11:32:58 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png
+
+## Run 2026-12-06 11:33, a2d9f91
+- 2026-12-06 11:33:22 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:33:22 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:33:22 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:33:22 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:33:23 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:33:25 | PASS | panellook.menu | the right-click menu is dark (pixel 30,31,34)
+- 2026-12-06 11:33:25 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png, C:\Users\seth\AppData\Local\Temp\hp79-panellook-menu.png
+- 2026-12-06 11:33:37 | PASS | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 11:33:37 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 11:33:37 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 11:33:38 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 11:33:39 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 255,255,255)
+- 2026-12-06 11:33:39 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png
+
+## Run 2026-12-06 11:34, a2d9f91
+- 2026-12-06 11:34:00 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:34:00 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:34:00 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:34:00 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:34:01 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:34:02 | PASS | panellook.menu | the right-click menu is dark (pixel 30,31,34)
+- 2026-12-06 11:34:02 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png, C:\Users\seth\AppData\Local\Temp\hp79-panellook-menu.png
+
+## Run 2026-12-06 11:34, a2d9f91
+- 2026-12-06 11:34:21 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:34:21 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:34:21 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:34:21 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:34:22 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:34:23 | PASS | panellook.menu | the right-click menu is dark (pixel 30,31,34)
+- 2026-12-06 11:34:23 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png, C:\Users\seth\AppData\Local\Temp\hp79-panellook-menu.png
+
+## Run 2026-12-06 11:35, a2d9f91
+- 2026-12-06 11:34:53 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:34:53 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:34:53 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:34:53 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:34:54 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:34:56 | PASS | panellook.menu | the right-click menu is dark (pixel 30,31,34)
+- 2026-12-06 11:34:56 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png, C:\Users\seth\AppData\Local\Temp\hp79-panellook-menu.png
+- 2026-12-06 11:35:08 | PASS | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 11:35:08 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 11:35:08 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 11:35:09 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 11:35:10 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 255,255,255)
+- 2026-12-06 11:35:10 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png
+
+## Run 2026-12-06 11:35, a2d9f91
+- 2026-12-06 11:35:29 | PASS | panellook.background | the empty part of the panel is the notes-screen background (saw 1E1F22, want 1E1F22)
+- 2026-12-06 11:35:29 | PASS | panellook.selected | the selected row uses the tab strip's selected fill (colors in the rows: 2B2D31,1E1F22,25272B, want 2B2D31)
+- 2026-12-06 11:35:29 | PASS | panellook.hover | the hovered row uses the tab strip's hover fill (want 25272B)
+- 2026-12-06 11:35:29 | PASS | panellook.no-system-colors | no system blue, white or light gray in the rows (saw )
+- 2026-12-06 11:35:30 | PASS | panellook.selected-keeps | the selected row keeps its fill with focus in the editor (colors 2B2D31,1E1F22)
+- 2026-12-06 11:35:31 | PASS | panellook.menu | the right-click menu is dark (pixel 44,44,44)
+- 2026-12-06 11:35:31 | INFO | panellook.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellook.png, C:\Users\seth\AppData\Local\Temp\hp79-panellook-menu.png
+- 2026-12-06 11:35:43 | PASS | panellookhc.background | the empty part of the panel is the notes-screen background (saw FFFFFF, want FFFFFF)
+- 2026-12-06 11:35:43 | PASS | panellookhc.selected | the selected row uses the tab strip's selected fill (colors in the rows: F0F0F0,FFFFFF, want F0F0F0)
+- 2026-12-06 11:35:43 | PASS | panellookhc.hover | the hovered row uses the tab strip's hover fill (want F0F0F0)
+- 2026-12-06 11:35:45 | PASS | panellookhc.selected-keeps | the selected row keeps its fill with focus in the editor (colors F0F0F0,FFFFFF)
+- 2026-12-06 11:35:46 | PASS | panellookhc.menu | the right-click menu is light, the system look (pixel 249,249,249)
+- 2026-12-06 11:35:46 | INFO | panellookhc.screenshot | C:\Users\seth\AppData\Local\Temp\hp79-panellookhc.png, C:\Users\seth\AppData\Local\Temp\hp79-panellookhc-menu.png
+
+## Run 2026-12-06 11:38, a2d9f91
+- 2026-12-06 11:35:55 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 11:35:55 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 11:35:56 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 11:35:57 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 11:35:57 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 11:36:05 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 11:36:05 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 11:36:16 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+- 2026-12-06 11:36:27 | PASS | open.setup | two notes are in the library and one tab is open (rows Plans,Secret, tabs 1)
+- 2026-12-06 11:36:27 | PASS | open.arrows | Down and Up move the selection (saw Plans, Secret, Plans)
+- 2026-12-06 11:36:28 | PASS | open.enter | Enter on Plans opens it as a second tab and the library keeps one note (tabs 2, rows Secret, visible editors 1)
+- 2026-12-06 11:36:29 | PASS | open.double-click | a double-click opens the other note (tabs 3, rows )
+- 2026-12-06 11:36:29 | PASS | open.password-asked | the password note opens locked and asks for its password
+- 2026-12-06 11:36:33 | PASS | open.password-opens | its own password opens it
+- 2026-12-06 11:36:35 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')
+- 2026-12-06 11:36:42 | PASS | manage.new-shelf-empty | Ctrl+Shift+N in an empty library adds a shelf and opens its name (rows Work)
+- 2026-12-06 11:36:45 | PASS | manage.new-shelf-inside | Ctrl+Shift+N inside Work adds Deep under it (rows Work,-Deep)
+- 2026-12-06 11:36:52 | PASS | manage.setup | three notes are put away (rows Work,-Deep,-Extra,Plans,Secret)
+- 2026-12-06 11:36:54 | PASS | manage.rename-note | F2 on Plans renames it to Notes (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 11:36:58 | PASS | manage.rename-taken | a taken name is refused (' That name is already used on this shelf. Pick another.', rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 11:37:00 | PASS | manage.rename-empty | an empty name changes nothing (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 11:37:02 | PASS | manage.rename-shelf | F2 on a shelf renames it (rows Work,-Deeper,-Extra,Notes,Secret)
+- 2026-12-06 11:37:04 | PASS | manage.delete-note-asks | Del on a note asks (' Delete "Secret"? This can't be undone.') and No keeps it
+- 2026-12-06 11:37:05 | PASS | manage.delete-note | Yes deletes the note and its file (rows Work,-Deeper,-Extra,Notes, files 4 to 3)
+- 2026-12-06 11:37:07 | PASS | manage.delete-shelf-asks | Del on Work asks with a count (' Delete Work and its 1 note and 1 shelf? This can't be undone.') and No keeps it
+- 2026-12-06 11:37:08 | PASS | manage.delete-shelf | Yes deletes the shelf, its shelf and its note (rows Notes, files 3 to 2)
+- 2026-12-06 11:37:11 | PASS | manage.menu-new-shelf | the menu's New shelf adds a shelf (rows Menu,Notes)
+- 2026-12-06 11:37:13 | PASS | manage.menu-rename | the menu's Rename on the row under the pointer renames it (rows Menu2,Notes)
+- 2026-12-06 11:37:14 | PASS | manage.menu-delete | the menu's Delete removes the empty shelf (rows Notes)
+- 2026-12-06 11:37:14 | PASS | manage.files | the note files left match the notes kept (files 2)
+- 2026-12-06 11:37:31 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 11:37:33 | PASS | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 11:37:35 | PASS | move.name-asks | the same name asks (' Work already holds a note with that name. Move it and rename it?') and No leaves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 11:37:39 | PASS | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 11:37:42 | PASS | move.loop-drag | Work onto Deep is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 11:37:45 | PASS | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,--Other,-Plans,-Same)
+- 2026-12-06 11:37:47 | PASS | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 11:37:50 | PASS | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 11:37:50 | PASS | move.files | no note file moved or lost (files 4)
+- 2026-12-06 11:38:05 | PASS | search.setup | three notes are put away and the search box shows (rows Work,-Small,Big,Sealed)
+- 2026-12-06 11:38:06 | PASS | search.text | text in a note on a shelf matches and keeps the shelf (rows Work,-Small)
+- 2026-12-06 11:38:06 | PASS | search.text-case | text matches in any case (rows Big)
+- 2026-12-06 11:38:07 | PASS | search.name | a note name matches (rows Sealed)
+- 2026-12-06 11:38:08 | PASS | search.shelf | a shelf name matches and keeps what is on it (rows Work,-Small)
+- 2026-12-06 11:38:09 | PASS | search.password-text | a note with its own password does not match by its text (rows , message 'Nothing in the library matches.')
+- 2026-12-06 11:38:09 | PASS | search.clear | clearing the box shows every row again (rows Work,-Small,Big,Sealed)
+- 2026-12-06 11:38:19 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:38:19 | PASS | locklib.on-disk | no file in the vault folder holds a shelf or note name ()
+- 2026-12-06 11:38:22 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:38:22 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:38:22 | PASS | locklib.search-typed | the search narrows the rows (rows Kept)
+- 2026-12-06 11:38:24 | PASS | locklib.rows-gone | the panel is hidden and holds no rows after the lock (0 rows)
+- 2026-12-06 11:38:24 | PASS | locklib.search-gone | the search box holds no text after the lock (text '')
+- 2026-12-06 11:38:28 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 11:38:29 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 11:38:29 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 11:38:29 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 11:38:30 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 11:38:31 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 11:38:33 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 11:38:33 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 11:38:34 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 11:38:35 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 11:38:36 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 11:38:39 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 11:38:43 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 11:38:43 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+
+## HP-79 side-by-side comparison (2026-12-06)
+Screenshots of the notes screen with the panel open were taken by `tools/checks.ps1 -Only panellook,panellookhc` (files hp79-panellook.png and hp79-panellookhc.png in %TEMP%) and compared by eye and by pixel probes. Dark palette: the panel's background matches the notes screen (1E1F22), the first row shows the tab strip's selected fill (2B2D31), the row under the pointer shows its hover fill (25272B), and names use the tab strip's font. The search box, the scroll bar and the right-click menu are dark. High contrast was simulated with the debug-only NM_FORCE_HC switch, which turns on the system-color path without changing the desktop theme: the panel then uses COLOR_WINDOW, COLOR_BTNFACE and COLOR_WINDOWTEXT like the tab strip and the editor, and the menu keeps the system look. A real high-contrast theme still needs the manual check in docs/manual-checks.md.
