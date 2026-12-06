@@ -1,9 +1,10 @@
 ---
 id: HP-11
 title: 'F31: draw a note''s text as DirectWrite glyph runs, read only'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:06Z'
+updated_date: '2026-12-06T05:50:19Z'
 labels: []
 milestone: m-0
 dependencies:
