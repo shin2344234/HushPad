@@ -7,7 +7,8 @@ use windows::Win32::Graphics::Gdi::{
     SetTextColor, TRANSPARENT,
 };
 
-use crate::window::{MUTED, TEXT, scale};
+use crate::theme;
+use crate::window::scale;
 
 pub const STRIP_H: i32 = 36;
 const TAB_TOP: i32 = 5;
@@ -33,9 +34,6 @@ pub fn buttons_width(dpi: u32) -> i32 {
 /// Strip width kept free on the right so the window can always be dragged.
 const DRAG_ROOM: i32 = 60;
 
-const TAB_ACTIVE: COLORREF = COLORREF(0x0031_2D2B);
-const TAB_HOVER: COLORREF = COLORREF(0x002B_2725);
-const CLOSE_HOVER: COLORREF = COLORREF(0x0042_3D3A);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -184,9 +182,9 @@ pub fn paint(
             let tab = geo.tab_rect(i);
             let hovered = matches!(hover, Hit::Tab(h) | Hit::Close(h) if h == i);
             if i == active {
-                fill_round(hdc, tab, TAB_ACTIVE, radius);
+                fill_round(hdc, tab, theme::tab_active(), radius);
             } else if hovered {
-                fill_round(hdc, tab, TAB_HOVER, radius);
+                fill_round(hdc, tab, theme::tab_hover(), radius);
             }
 
             let show_close = i == active || hovered;
@@ -196,7 +194,7 @@ pub fn paint(
                 right: if show_close { close.left - geo.px(2) } else { tab.right - geo.px(TEXT_INSET) },
                 ..tab
             };
-            let color = if i == active { TEXT } else { MUTED };
+            let color = if i == active { theme::tab_active_text() } else { theme::muted() };
             if let Some(Some(icon)) = icons.get(i) {
                 let icon_rect = RECT {
                     right: text_rect.left + geo.px(ICON_W),
@@ -211,17 +209,18 @@ pub fn paint(
 
             if show_close {
                 if hover == Hit::Close(i) {
-                    fill_round(hdc, close, CLOSE_HOVER, radius / 2);
+                    fill_round(hdc, close, theme::close_hover(), radius / 2);
                 }
-                draw_text(hdc, "\u{00D7}", close, if hover == Hit::Close(i) { TEXT } else { MUTED }, true);
+                let x_color = if hover == Hit::Close(i) { theme::text() } else { color };
+                draw_text(hdc, "\u{00D7}", close, x_color, true);
             }
         }
 
         let plus = geo.plus_rect();
         if hover == Hit::Plus {
-            fill_round(hdc, plus, TAB_HOVER, radius);
+            fill_round(hdc, plus, theme::tab_hover(), radius);
         }
-        draw_text(hdc, "+", plus, if hover == Hit::Plus { TEXT } else { MUTED }, true);
+        draw_text(hdc, "+", plus, if hover == Hit::Plus { theme::text() } else { theme::muted() }, true);
 
         // Segoe Fluent Icons: Settings, and Maximize or Restore.
         SelectObject(hdc, icon_font.into());
@@ -230,9 +229,9 @@ pub fn paint(
             let r = geo.button_rect(i);
             let hovered = hover == Hit::Button(i);
             if hovered {
-                fill_round(hdc, r, TAB_HOVER, radius);
+                fill_round(hdc, r, theme::tab_hover(), radius);
             }
-            draw_text(hdc, &glyph.to_string(), r, if hovered { TEXT } else { MUTED }, true);
+            draw_text(hdc, &glyph.to_string(), r, if hovered { theme::text() } else { theme::muted() }, true);
         }
         SelectObject(hdc, old_font);
     }

@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use zeroize::Zeroizing;
 
-use crate::window::{BG, MUTED, TEXT, scale};
+use crate::theme;
+use crate::window::scale;
 
 const COL_W: i32 = 440;
 const SIDE: i32 = 24;
@@ -30,11 +31,6 @@ const BUTTON_MIN_W: i32 = 150;
 const CHECK: i32 = 16;
 const RADIUS: i32 = 8;
 
-const ACCENT: COLORREF = COLORREF(0x00F7_A27A);
-const ACCENT_HOVER: COLORREF = COLORREF(0x00FB_B996);
-const DISABLED: COLORREF = COLORREF(0x0042_3D3A);
-const FIELD_BG: COLORREF = COLORREF(0x0031_2D2B);
-const ERROR: COLORREF = COLORREF(0x0075_6CE0);
 
 #[derive(Clone, Default)]
 pub struct Status {
@@ -628,27 +624,34 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
         SetBkMode(hdc, TRANSPARENT);
         for (r, item) in &layout.items {
             match item {
-                Item::Title(t) => draw(hdc, fonts.title, t, *r, TEXT, DT_WORDBREAK),
-                Item::Body(t) => draw(hdc, fonts.body, t, *r, MUTED, DT_WORDBREAK),
-                Item::Label(t) => draw(hdc, fonts.body, t, *r, TEXT, DT_SINGLELINE | DT_VCENTER | DT_LEFT),
-                Item::Status(s) => draw(hdc, fonts.body, &s.text, *r, if s.error { ERROR } else { MUTED }, DT_WORDBREAK),
+                Item::Title(t) => draw(hdc, fonts.title, t, *r, theme::text(), DT_WORDBREAK),
+                Item::Body(t) => draw(hdc, fonts.body, t, *r, theme::muted(), DT_WORDBREAK),
+                Item::Label(t) => draw(hdc, fonts.body, t, *r, theme::text(), DT_SINGLELINE | DT_VCENTER | DT_LEFT),
+                Item::Status(s) => draw(hdc, fonts.body, &s.text, *r, if s.error { theme::error() } else { theme::muted() }, DT_WORDBREAK),
                 Item::Word(n, word) => {
                     let num = RECT {
                         right: r.left + px(NUMBER_W),
                         ..*r
                     };
-                    draw(hdc, fonts.body, &n.to_string(), num, MUTED, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                    draw(hdc, fonts.body, &n.to_string(), num, theme::muted(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
                     let text = RECT {
                         left: r.left + px(NUMBER_W + 8),
                         ..*r
                     };
-                    draw(hdc, fonts.body, word, text, TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    draw(hdc, fonts.body, word, text, theme::text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 }
             }
         }
 
         for &field in &layout.fields {
-            fill_round(hdc, field, FIELD_BG, px(RADIUS));
+            if theme::high_contrast() {
+                // Same color as the page, so an outline marks the field.
+                fill_round(hdc, field, theme::text(), px(RADIUS));
+                let inner = RECT { left: field.left + 2, top: field.top + 2, right: field.right - 2, bottom: field.bottom - 2 };
+                fill_round(hdc, inner, theme::field_bg(), px(RADIUS));
+            } else {
+                fill_round(hdc, field, theme::field_bg(), px(RADIUS));
+            }
         }
 
         for b in &layout.buttons {
@@ -656,19 +659,19 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
             match b.kind {
                 Kind::Filled => {
                     let bg = match (b.enabled, hovered) {
-                        (false, _) => DISABLED,
-                        (true, true) => ACCENT_HOVER,
-                        (true, false) => ACCENT,
+                        (false, _) => theme::disabled_bg(),
+                        (true, true) => theme::accent_hover(),
+                        (true, false) => theme::accent(),
                     };
                     fill_round(hdc, b.rect, bg, px(RADIUS));
-                    let fg = if b.enabled { BG } else { MUTED };
+                    let fg = if b.enabled { theme::on_accent(hovered) } else { theme::disabled_text() };
                     draw(hdc, fonts.body, &b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | windows::Win32::Graphics::Gdi::DT_CENTER);
                 }
                 Kind::Link => {
                     let fg = match (b.enabled, hovered) {
-                        (false, _) => MUTED,
-                        (true, true) => TEXT,
-                        (true, false) => ACCENT,
+                        (false, _) => theme::disabled_text(),
+                        (true, true) => theme::text(),
+                        (true, false) => theme::link(),
                     };
                     draw(hdc, fonts.body, &b.label, b.rect, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
                 }
@@ -681,8 +684,8 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
                         right: b.rect.left + size,
                         bottom: top + size,
                     };
-                    let border = if hovered { TEXT } else { MUTED };
-                    fill_round(hdc, bx, if checked { ACCENT } else { border }, px(4));
+                    let border = if hovered { theme::text() } else { theme::muted() };
+                    fill_round(hdc, bx, if checked { theme::accent() } else { border }, px(4));
                     if !checked {
                         let inner = RECT {
                             left: bx.left + 1,
@@ -690,10 +693,10 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
                             right: bx.right - 1,
                             bottom: bx.bottom - 1,
                         };
-                        fill_round(hdc, inner, BG, px(4));
+                        fill_round(hdc, inner, theme::bg(), px(4));
                     } else {
                         // A check mark from two strokes.
-                        let pen = CreatePen(PS_SOLID, px(2).max(2), BG);
+                        let pen = CreatePen(PS_SOLID, px(2).max(2), theme::on_accent(false));
                         let old = SelectObject(hdc, pen.into());
                         let _ = MoveToEx(hdc, bx.left + size * 3 / 13, bx.top + size * 7 / 13, None);
                         let _ = LineTo(hdc, bx.left + size * 6 / 13, bx.top + size * 10 / 13);
@@ -705,7 +708,7 @@ pub fn paint(hdc: HDC, layout: &Layout, fonts: &Fonts, hover: Option<Action>, dp
                         left: bx.right + px(10),
                         ..b.rect
                     };
-                    let fg = if b.enabled { TEXT } else { MUTED };
+                    let fg = if b.enabled { theme::text() } else { theme::disabled_text() };
                     draw(hdc, fonts.body, &b.label, label, fg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
                 }
             }

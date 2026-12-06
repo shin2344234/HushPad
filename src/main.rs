@@ -11,6 +11,7 @@ mod screens;
 mod search;
 mod secret;
 mod tabs;
+mod theme;
 mod tray;
 mod vault;
 mod window;

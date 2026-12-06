@@ -760,7 +760,7 @@ fn sync_save_bar() {
 pub(super) fn paint_save_bar(hwnd: HWND, hdc: HDC, rc: RECT, font: HFONT) {
     let dpi = dpi_of(hwnd);
     let bar = RECT { top: rc.bottom - scale(BAR_H, dpi), ..rc };
-    let brush = unsafe { CreateSolidBrush(SAVE_BAR_BG) };
+    let brush = unsafe { CreateSolidBrush(crate::theme::save_bar_bg()) };
     let mut text: Vec<u16> = "Your notes aren't saved yet. Hushpad will keep trying every 5 seconds.".encode_utf16().collect();
     let mut r = RECT { left: bar.left + scale(PAD, dpi), right: bar.right - scale(PAD, dpi), ..bar };
     unsafe {
@@ -768,7 +768,7 @@ pub(super) fn paint_save_bar(hwnd: HWND, hdc: HDC, rc: RECT, font: HFONT) {
         let _ = DeleteObject(brush.into());
         let old = SelectObject(hdc, font.into());
         SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+        SetTextColor(hdc, crate::theme::save_bar_text());
         DrawTextW(hdc, &mut text, &mut r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(hdc, old);
     }

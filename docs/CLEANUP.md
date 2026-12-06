@@ -109,3 +109,7 @@ Nothing needed cleaning. Only docs/manual-checks.md changed, and no build, app o
 ## HP-35 (2026-12-06)
 
 Nothing needed cleaning. The debug app and checks.ps1 ran. Each run stopped its own PID. One debug instance I opened by hand (PID 72684) was stopped. The sample vault in %TEMP%\Hushpad-sample is recreated by every run and was left alone.
+
+## HP-55 (2026-12-06)
+
+Nothing needed cleaning. The debug app ran from scripts in the session scratchpad that switched Windows high contrast on for a few seconds and back off; high contrast was read back as off. Each debug instance was stopped by its PID. Screenshots stay in the scratchpad.

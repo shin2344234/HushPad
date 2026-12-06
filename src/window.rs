@@ -45,7 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, MF_CHECKED, SetWindowDisplayAffinity,
     WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SYSKEYDOWN, IsZoomed, NCCALCSIZE_PARAMS, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE, WS_CAPTION, WS_MAXIMIZEBOX, WS_SYSMENU, WS_EX_TOPMOST, WindowFromPoint,
     ES_MULTILINE, ES_AUTOVSCROLL, PBT_APMSUSPEND, WM_POWERBROADCAST, WM_QUERYENDSESSION,
-    WM_WTSSESSION_CHANGE,
+    WM_WTSSESSION_CHANGE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 
@@ -104,9 +104,6 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const BG: COLORREF = COLORREF(0x0022_1F1E);
 pub const TEXT: COLORREF = COLORREF(0x00DE_DDDC);
 pub const MUTED: COLORREF = COLORREF(0x0085_7E7A);
-const BORDER: COLORREF = COLORREF(0x0042_3D3A);
-const SAVE_BAR_BG: COLORREF = COLORREF(0x0032_32B4);
-const FIELD_BG: COLORREF = COLORREF(0x0031_2D2B);
 
 // Sizes in pixels at 96 DPI.
 const DEFAULT_W: i32 = 760;
@@ -273,8 +270,9 @@ pub fn create() -> Option<HWND> {
         }
 
         H.with(|h| {
-            h.bg_brush.set(CreateSolidBrush(BG));
-            h.field_brush.set(CreateSolidBrush(FIELD_BG));
+            crate::theme::refresh();
+            h.bg_brush.set(CreateSolidBrush(crate::theme::bg()));
+            h.field_brush.set(CreateSolidBrush(crate::theme::field_bg()));
             h.taskbar_created.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         });
 
@@ -309,7 +307,7 @@ pub fn create() -> Option<HWND> {
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
-            &BORDER as *const _ as _,
+            &crate::theme::border() as *const _ as _,
             size_of::<COLORREF>() as u32,
         );
 
@@ -491,12 +489,44 @@ fn toggle_maximized(hwnd: HWND) {
     }
 }
 
+/// Re-reads the Windows high-contrast setting and the system colors, then
+/// rebuilds what holds a color: the two brushes and the DWM border.
+fn apply_theme(hwnd: HWND) {
+    crate::theme::refresh();
+    unsafe {
+        H.with(|h| {
+            for (cell, color) in [(&h.bg_brush, crate::theme::bg()), (&h.field_brush, crate::theme::field_bg())] {
+                let old = cell.replace(CreateSolidBrush(color));
+                let _ = DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(old.0));
+            }
+        });
+    }
+    if !is_maximized() {
+        let border = crate::theme::border();
+        unsafe {
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, size_of::<COLORREF>() as u32);
+        }
+    }
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+    // The find bar and the lock-screen fields are child controls.
+    let (find, recovery, pw, pw2) = H.with(|h| (h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()));
+    for edit in [find, recovery, pw, pw2] {
+        if !edit.0.is_null() {
+            unsafe {
+                let _ = InvalidateRect(Some(edit), None, true);
+            }
+        }
+    }
+}
+
 /// Matches the frame and the button's tooltip to a maximize or restore,
 /// however it happened: the button, F11, Win+Up, or a drag to the top edge.
 /// Maximized drops the rounded corners and the border.
 fn on_maximize_changed(hwnd: HWND, maximized: bool) {
     // DWMWA_COLOR_NONE hides the border.
-    let (corner, border) = if maximized { (DWMWCP_DONOTROUND, COLORREF(0xFFFF_FFFE)) } else { (DWMWCP_ROUND, BORDER) };
+    let (corner, border) = if maximized { (DWMWCP_DONOTROUND, COLORREF(0xFFFF_FFFE)) } else { (DWMWCP_ROUND, crate::theme::border()) };
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, size_of_val(&corner) as u32);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, size_of::<COLORREF>() as u32);
@@ -1602,9 +1632,15 @@ fn paint_into(hwnd: HWND, hdc: HDC, rc: RECT) {
             let field = field_rect(hwnd);
             unsafe {
                 FillRect(hdc, &field, field_brush);
+                if crate::theme::high_contrast() {
+                    // The field matches the page, so a text-colored outline marks it.
+                    let outline = CreateSolidBrush(crate::theme::text());
+                    windows::Win32::Graphics::Gdi::FrameRect(hdc, &field, outline);
+                    let _ = DeleteObject(outline.into());
+                }
                 let old = SelectObject(hdc, ui_font.into());
                 SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, MUTED);
+                SetTextColor(hdc, crate::theme::muted());
                 let mut status: Vec<u16> = app.find_status.encode_utf16().collect();
                 let mut r = RECT {
                     left: field.right + scale(12, dpi),
@@ -2027,14 +2063,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             session::save_all();
             return LRESULT(1);
         }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            apply_theme(hwnd);
+        }
         WM_CTLCOLOREDIT
             if H.with(|h| [h.find_edit.get(), h.recovery_edit.get(), h.pw_edit.get(), h.pw_confirm.get()])
                 .contains(&HWND(lparam.0 as _)) =>
         {
             let hdc = HDC(wparam.0 as _);
             unsafe {
-                SetTextColor(hdc, TEXT);
-                SetBkColor(hdc, FIELD_BG);
+                SetTextColor(hdc, crate::theme::text());
+                SetBkColor(hdc, crate::theme::field_bg());
             }
             return LRESULT(H.with(|h| h.field_brush.get()).0 as isize);
         }

@@ -17,8 +17,6 @@ const HEADER_H: i32 = 30;
 const ROW_INSET: i32 = 10;
 const WHEEL_ROWS: i32 = 3;
 
-const SELECTED_BG: COLORREF = COLORREF(0x0031_2D2B);
-const HIT_FG: COLORREF = COLORREF(0x00F7_A27A);
 
 struct Hit {
     note_id: String,
@@ -276,7 +274,7 @@ pub(super) fn paint(hwnd: HWND, hdc: HDC, app: &App) {
             bottom: r.top + px(HEADER_H),
             ..r
         };
-        draw(hdc, &summary, &mut header, MUTED);
+        draw(hdc, &summary, &mut header, crate::theme::muted());
 
         SelectObject(hdc, field_font.into());
         let line_h = px(ROW_H) / 2 - px(3);
@@ -291,7 +289,7 @@ pub(super) fn paint(hwnd: HWND, hdc: HDC, app: &App) {
                 ..r
             };
             if i == state.selected {
-                let brush = CreateSolidBrush(SELECTED_BG);
+                let brush = CreateSolidBrush(crate::theme::selected_bg());
                 FillRect(hdc, &row, brush);
                 let _ = DeleteObject(brush.into());
             }
@@ -303,7 +301,7 @@ pub(super) fn paint(hwnd: HWND, hdc: HDC, app: &App) {
                 top: top + px(4),
                 bottom: top + px(4) + line_h,
             };
-            draw(hdc, &hit.title, &mut title, TEXT);
+            draw(hdc, &hit.title, &mut title, crate::theme::text());
 
             // The snippet in three runs so the match stands out.
             let mut x = left;
@@ -313,7 +311,7 @@ pub(super) fn paint(hwnd: HWND, hdc: HDC, app: &App) {
                 top: title.bottom,
                 bottom: title.bottom + line_h,
             };
-            for (text, color) in [(&hit.snippet.before, MUTED), (&hit.snippet.hit, HIT_FG), (&hit.snippet.after, MUTED)] {
+            for (text, color) in [(&hit.snippet.before, crate::theme::muted()), (&hit.snippet.hit, crate::theme::link()), (&hit.snippet.after, crate::theme::muted())] {
                 if x >= right {
                     break;
                 }
