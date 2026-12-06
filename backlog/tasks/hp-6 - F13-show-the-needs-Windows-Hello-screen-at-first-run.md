@@ -1,9 +1,10 @@
 ---
 id: HP-6
 title: 'F13: show the needs-Windows-Hello screen at first run'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T05:26:05Z'
+updated_date: '2026-12-06T05:32:27Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -33,3 +34,13 @@ Files: src/window/session.rs (setup_screen, begin_setup, Work::Setup), src/scree
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Files: src/window/session.rs, src/screens.rs
+1. Add Screen::NeedsHello with Settings and Try again buttons.
+2. On a failed or cancelled enroll at setup, keep the new vault in memory and show it instead of unlocking.
+3. Try again re-runs enroll; success unlocks.
+4. Unit test the setup outcome decision.
+<!-- SECTION:PLAN:END -->
