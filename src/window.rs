@@ -18,17 +18,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
 };
 use windows::Win32::UI::Controls::{
-    ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, NMHDR, TOOLTIPS_CLASSW, TTF_SUBCLASS,
+    ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TOOLTIPS_CLASSW, TTF_SUBCLASS,
     TTM_ADDTOOLW, TTM_NEWTOOLRECTW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
 };
-use windows::Win32::UI::Controls::RichEdit::{EN_DROPFILES, EN_SELCHANGE, ENDROPFILES};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, HOT_KEY_MODIFIERS, VK_F11, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_OEM_COMMA, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus,
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F3,
     VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
-use windows::Win32::UI::Shell::{DefSubclassProc, DragQueryFileW, HDROP, SetWindowSubclass, ShellExecuteW};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, GetWindowTextLengthW, GetWindowTextW, HTBOTTOM,
@@ -40,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_EXITSIZEMOVE, WM_NOTIFY, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
+    WM_NCLBUTTONDBLCLK, WM_EXITSIZEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME, AppendMenuW, CreatePopupMenu, DestroyMenu, ES_PASSWORD, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, MF_CHECKED, SetWindowDisplayAffinity,
     WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SYSKEYDOWN, IsZoomed, NCCALCSIZE_PARAMS, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SW_MAXIMIZE, SW_RESTORE, WS_CAPTION, WS_MAXIMIZEBOX, WS_SYSMENU, WS_EX_TOPMOST, WindowFromPoint,
@@ -53,7 +52,7 @@ use crate::editor::{self, Editor};
 use crate::screens::{self, Screen};
 use crate::tabs::{self, Geometry, Hit, STRIP_H};
 use crate::vault::{Hotkey, Settings, Vault};
-use crate::{autoformat, clipboard, grid, images, tray};
+use crate::{clipboard, images, tray};
 
 mod export;
 mod find_all;
@@ -119,7 +118,6 @@ const FIELD_INSET: i32 = 8;
 const UI_PT: i32 = 9;
 const FIELD_PT: i32 = 10;
 /// Table cells match the editor's 11 pt body text.
-const CELL_PT: i32 = 11;
 const TITLE_PT: i32 = 16;
 const DRAG_THRESHOLD: i32 = 4;
 
@@ -132,8 +130,6 @@ struct Handles {
     field_brush: Cell<HBRUSH>,
     ui_font: Cell<HFONT>,
     field_font: Cell<HFONT>,
-    cell_font: Cell<HFONT>,
-    header_font: Cell<HFONT>,
     title_font: Cell<HFONT>,
     /// The lock screen's recovery key field.
     recovery_edit: Cell<HWND>,
@@ -199,8 +195,6 @@ thread_local! {
         field_brush: Cell::new(HBRUSH::default()),
         ui_font: Cell::new(HFONT::default()),
         field_font: Cell::new(HFONT::default()),
-        cell_font: Cell::new(HFONT::default()),
-        header_font: Cell::new(HFONT::default()),
         title_font: Cell::new(HFONT::default()),
         recovery_edit: Cell::new(HWND::default()),
         pw_edit: Cell::new(HWND::default()),
@@ -621,8 +615,6 @@ fn update_fonts(hwnd: HWND) {
     let dpi = dpi_of(hwnd);
     let ui = make_font(UI_PT, dpi, FW_NORMAL.0);
     let field = make_font(FIELD_PT, dpi, FW_NORMAL.0);
-    let cell = make_font(CELL_PT, dpi, FW_NORMAL.0);
-    let header = make_font(CELL_PT, dpi, FW_SEMIBOLD.0);
     let title = make_font(TITLE_PT, dpi, FW_SEMIBOLD.0);
     let icon = make_icon_font(UI_PT, dpi);
     H.with(|h| unsafe {
@@ -630,8 +622,6 @@ fn update_fonts(hwnd: HWND) {
             h.icon_font.replace(icon),
             h.ui_font.replace(ui),
             h.field_font.replace(field),
-            h.cell_font.replace(cell),
-            h.header_font.replace(header),
             h.title_font.replace(title),
         ] {
             if !old.is_invalid() {
@@ -697,9 +687,6 @@ fn layout(hwnd: HWND) {
             unsafe {
                 let _ = MoveWindow(ed.hwnd, pad, top, (rc.right - pad * 2).max(0), (bottom - top).max(0), true);
             }
-        }
-        if let Some(ed) = app.tabs.get_mut(app.active) {
-            ed.reflow();
         }
         // Search results and password panels take the editor's place.
         if let Some(ed) = app.tabs.get(app.active) {
@@ -922,8 +909,6 @@ fn activate(app: &mut App, index: usize) {
         let ed = &mut app.tabs[index];
         if ed.dirty {
             ed.format();
-        } else {
-            ed.reflow();
         }
         let _ = ShowWindow(ed.hwnd, SW_SHOW);
         let _ = SetFocus(Some(ed.hwnd));
@@ -1198,80 +1183,22 @@ unsafe extern "system" fn find_proc(
 
 // ---- Called from the editor's subclass procedure ----
 
-/// Runs an autoformat rule on the active note. Returns false when the rule
-/// declined, so the key keeps its normal behavior.
-fn run_autoformat(rule: impl FnOnce(&[u16], (u32, u32)) -> Option<autoformat::Edit>) -> bool {
-    let changed = with_app(|app| {
-        let ed = app.tabs.get_mut(app.active)?;
-        let text = ed.read_text();
-        let edit = rule(&text, ed.selection())?;
-        ed.apply_edit(&edit);
-        Some(edit.changes_text())
-    })
-    .flatten();
-    match changed {
-        Some(changed) => {
-            if changed {
-                schedule_format();
-            }
-            true
-        }
-        None => false,
-    }
-}
-
-/// Copies the selection as plain text, kept out of clipboard history, and
-/// clears it again after 30 seconds. With `cut`, the selection goes too.
-pub fn on_copy(edit: HWND, cut: bool) {
-    let picked = with_app(|app| {
-        let ed = app.tabs.iter().find(|e| e.hwnd == edit)?;
-        let (start, end) = ed.selection();
-        (start != end).then(|| (ed.selected_text(), start, end))
-    })
-    .flatten();
-    let Some((text, start, end)) = picked else {
-        return;
-    };
-    let text = crate::secret::replace(&text, "\r", "\r\n");
-    let Some(sequence) = clipboard::copy_private(main_hwnd(), &text) else {
-        return;
-    };
-    H.with(|h| h.clip_seq.set(sequence));
-    unsafe {
-        SetTimer(Some(main_hwnd()), TIMER_CLIPBOARD, clipboard::CLEAR_AFTER_MS, None);
-    }
-    if cut {
-        with_app(|app| {
-            if let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == edit) {
-                ed.apply_edit(&autoformat::Edit {
-                    start,
-                    end,
-                    insert: String::new(),
-                    select: (start, start),
-                });
-            }
-        });
-        schedule_format();
-    }
-}
-
 /// Empties the clipboard if it still holds Hushpad's last copy.
 fn clear_clipboard() {
     let sequence = H.with(|h| h.clip_seq.replace(0));
     clipboard::clear_if_unchanged(main_hwnd(), sequence);
 }
 
-pub fn on_paste(edit: HWND) -> bool {
-    if images::clipboard_has_only_image() {
-        if let Some(bytes) = images::clipboard_image(edit) {
-            insert_image(&bytes);
-        }
-        return true;
+/// Ctrl+V on an image: the image goes into the vault and its markdown into the note.
+/// Returns false when the clipboard holds more than an image, so the editor pastes text.
+fn paste_image(edit: HWND) -> bool {
+    if !images::clipboard_has_only_image() {
+        return false;
     }
-    match editor::clipboard_text(edit) {
-        Some(clip) if autoformat::is_url(&clip) => run_autoformat(|t, s| autoformat::paste_link(t, s, &clip)),
-        _ => false,
+    if let Some(bytes) = images::clipboard_image(edit) {
+        insert_image(&bytes);
     }
+    true
 }
 
 /// Encrypts an image into the vault and puts its markdown on a line of its
@@ -1287,9 +1214,7 @@ fn insert_image(bytes: &[u8]) {
                 return None;
             }
         };
-        let ed = app.tabs.get_mut(app.active)?;
-        let edit = autoformat::insert_block(&ed.read_text(), ed.selection(), &format!("![image](nm:{id})"));
-        ed.apply_edit(&edit);
+        app.tabs.get_mut(app.active)?.insert_image(&id);
         Some(())
     })
     .flatten();
@@ -1298,62 +1223,7 @@ fn insert_image(bytes: &[u8]) {
     }
 }
 
-/// Image files dropped on an editor. Files that aren't images are skipped.
-fn on_drop_files(drop: &ENDROPFILES) {
-    let hdrop = HDROP(drop.hDrop.0);
-    let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
-    let cp = drop.cp.max(0) as u32;
-    with_app(|app| {
-        if let Some(ed) = app.tabs.get(app.active) {
-            ed.select(cp, cp);
-        }
-    });
-    let (mut too_big, mut not_image) = (0, 0);
-    for i in 0..count {
-        let len = unsafe { DragQueryFileW(hdrop, i, None) };
-        let mut buf = vec![0u16; len as usize + 1];
-        unsafe {
-            DragQueryFileW(hdrop, i, Some(&mut buf));
-        }
-        let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-        match images::load_drop(&path) {
-            Ok(bytes) => insert_image(&bytes),
-            Err(images::Skip::TooBig) => too_big += 1,
-            Err(images::Skip::NotImage) => not_image += 1,
-        }
-    }
-    if let Some(text) = images::skip_message(too_big, not_image) {
-        let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-        unsafe {
-            MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
-        }
-    }
-}
-
-/// Keys that write markdown. Returns None for keys this doesn't cover.
-fn autoformat_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> Option<bool> {
-    let wrap = |marker: &'static str| run_autoformat(move |t, s| Some(autoformat::wrap(t, s, marker)));
-    let key = |c: u8| vk.0 == u16::from(c);
-    Some(match (ctrl, shift) {
-        (false, _) if vk == VK_RETURN => run_autoformat(|t, s| autoformat::on_enter(t, s, shift)),
-        (false, _) if vk == VK_TAB => run_autoformat(|t, s| autoformat::on_tab(t, s, shift)),
-        (true, false) if key(b'B') => wrap("**"),
-        (true, false) if key(b'I') => wrap("_"),
-        (true, false) if key(b'E') => wrap("`"),
-        (true, true) if key(b'X') => wrap("~~"),
-        (true, false) if key(b'K') => run_autoformat(|t, s| Some(autoformat::link(t, s))),
-        (true, false) if (b'0'..=b'6').any(key) => {
-            let level = (vk.0 - u16::from(b'0')) as usize;
-            run_autoformat(|t, s| Some(autoformat::heading(t, s, level)))
-        }
-        _ => return None,
-    })
-}
-
-pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
-    if let Some(handled) = autoformat_key(vk, ctrl, shift) {
-        return handled;
-    }
+fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
     let letter = |c: u8| ctrl && vk.0 == u16::from(c);
     if vk == VK_ESCAPE {
         if with_app(|app| app.find_open).unwrap_or(false) {
@@ -1381,10 +1251,6 @@ pub fn on_editor_key(vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         toggle_maximized(main_hwnd());
     } else if vk == VK_F3 {
         find_step(if shift { FindMode::Previous } else { FindMode::Next });
-    } else if ctrl && vk == VK_RETURN {
-        if with_app(|app| app.tabs.get_mut(app.active).is_some_and(|e| e.toggle_task_on_caret_line())).unwrap_or(false) {
-            schedule_format();
-        }
     } else if letter(b'L') {
         session::lock_asking();
     } else if ctrl && vk == VK_OEM_COMMA {
@@ -1441,116 +1307,6 @@ fn tab_menu(hwnd: HWND, index: usize) {
         MENU_DELETE => close_tab(index),
         _ => {}
     }
-}
-
-fn open_url(url: &str) {
-    let lower = url.to_ascii_lowercase();
-    if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
-        return;
-    }
-    let wide: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
-    unsafe {
-        ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL);
-    }
-}
-
-fn grid_fonts() -> grid::Fonts {
-    H.with(|h| grid::Fonts {
-        body: h.cell_font.get(),
-        header: h.header_font.get(),
-    })
-}
-
-/// Draws every rendered table and image in `edit`. Runs right after RichEdit paints.
-pub fn paint_overlays(edit: HWND) {
-    let fonts = grid_fonts();
-    let dpi = dpi_of(edit);
-    with_app(|app| {
-        let Some(ed) = app.tabs.iter().find(|e| e.hwnd == edit) else {
-            return;
-        };
-        unsafe {
-            let hdc = GetDC(Some(edit));
-            for table in ed.rendered_tables() {
-                let layout = grid::layout(hdc, ed, table, &fonts, dpi);
-                grid::paint(hdc, table, &layout, &fonts, dpi);
-            }
-            ed.paint_images(hdc);
-            ReleaseDC(Some(edit), hdc);
-        }
-    });
-}
-
-/// If `(x, y)` is on a drawn table, moves the caret to that cell's source text.
-fn click_table(ed: &mut Editor, x: i32, y: i32) -> bool {
-    let fonts = grid_fonts();
-    let dpi = dpi_of(ed.hwnd);
-    let target = unsafe {
-        let hdc = GetDC(Some(ed.hwnd));
-        let found = ed.rendered_tables().find_map(|table| {
-            let (row, col) = grid::layout(hdc, ed, table, &fonts, dpi).hit(x, y)?;
-            let row = &table.rows[row];
-            Some(row.cells.get(col).map_or(row.start, |c| c.0))
-        });
-        ReleaseDC(Some(ed.hwnd), hdc);
-        found
-    };
-    let Some(pos) = target else {
-        return false;
-    };
-    ed.select_and_reveal(pos, pos);
-    unsafe {
-        let _ = SetFocus(Some(ed.hwnd));
-    }
-    true
-}
-
-pub fn on_editor_click(edit: HWND, x: i32, y: i32, ctrl: bool) -> bool {
-    enum Action {
-        Open(String),
-        Toggled,
-        Handled,
-        None,
-    }
-    let action = with_app(|app| {
-        let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == edit) else {
-            return Action::None;
-        };
-        if !ctrl && click_table(ed, x, y) {
-            return Action::Handled;
-        }
-        let pos = ed.char_at_point(x, y);
-        if ctrl && let Some(url) = ed.link_at(pos) {
-            return Action::Open(url);
-        }
-        if !ctrl && ed.toggle_task_at(pos) {
-            return Action::Toggled;
-        }
-        Action::None
-    });
-    match action {
-        Some(Action::Open(url)) => {
-            open_url(&url);
-            true
-        }
-        Some(Action::Toggled) => {
-            schedule_format();
-            true
-        }
-        Some(Action::Handled) => true,
-        _ => false,
-    }
-}
-
-pub fn wants_hand_cursor(edit: HWND, x: i32, y: i32, ctrl: bool) -> bool {
-    with_app(|app| {
-        let Some(ed) = app.tabs.iter().find(|e| e.hwnd == edit) else {
-            return false;
-        };
-        let pos = ed.char_at_point(x, y);
-        (ctrl && ed.link_at(pos).is_some()) || ed.has_task_at(pos)
-    })
-    .unwrap_or(false)
 }
 
 // ---- Window procedure ----
@@ -1805,8 +1561,6 @@ fn shutdown(hwnd: HWND) {
                 h.field_brush.get().0,
                 h.ui_font.get().0,
                 h.field_font.get().0,
-                h.cell_font.get().0,
-                h.header_font.get().0,
                 h.title_font.get().0,
             ] {
                 let _ = DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(obj));
@@ -1990,22 +1744,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             return LRESULT(0);
         }
-        WM_NOTIFY => {
-            let header = unsafe { &*(lparam.0 as *const NMHDR) };
-            if header.code == EN_DROPFILES {
-                // Zero tells RichEdit not to insert the files itself.
-                on_drop_files(unsafe { &*(lparam.0 as *const ENDROPFILES) });
-                return LRESULT(0);
-            }
-            if header.code == EN_SELCHANGE {
-                with_app(|app| {
-                    if let Some(ed) = app.tabs.iter_mut().find(|e| e.hwnd == header.hwndFrom) {
-                        ed.on_selection_change();
-                    }
-                });
-            }
-            return LRESULT(0);
-        }
         WM_TIMER if wparam.0 == TIMER_FORMAT => {
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_FORMAT);
@@ -2110,6 +1848,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DEBUG_LOCK => {
             session::lock();
             return LRESULT(0);
+        }
+        editor::control::WM_EDITOR_KEY => {
+            let (ctrl, shift) = (lparam.0 & 1 != 0, lparam.0 & 2 != 0);
+            return LRESULT(isize::from(on_editor_key(VIRTUAL_KEY(wparam.0 as u16), ctrl, shift)));
+        }
+        editor::control::WM_EDITOR_PASTE_IMAGE => {
+            let focus = with_app(|app| app.tabs.get(app.active).map(|e| e.hwnd)).flatten().unwrap_or(hwnd);
+            return LRESULT(isize::from(paste_image(focus)));
         }
         editor::control::WM_EDITOR_DROP => {
             return LRESULT(drop_tab(hwnd, lparam.0).map_or(0, |t| t.0 as isize));

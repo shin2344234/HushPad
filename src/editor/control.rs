@@ -120,7 +120,7 @@ fn text_width(hwnd: HWND) -> f32 {
 }
 
 /// The document behind a window made by `create`, if it is still alive.
-fn doc<'a>(hwnd: HWND) -> Option<&'a mut Document> {
+pub(crate) fn doc<'a>(hwnd: HWND) -> Option<&'a mut Document> {
     unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Document).as_mut() }
 }
 
@@ -269,6 +269,28 @@ fn view_pos(hwnd: HWND, x: i32, y: i32) -> (f32, f32) {
 /// screen point, packed like a mouse message's. The parent answers with the
 /// editor window of the tab under that point, made the current tab, or 0.
 pub const WM_EDITOR_DROP: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 10;
+
+/// Sent to the parent for a key the editor does not use: wParam is the virtual key,
+/// lParam has bit 0 set while Ctrl is down and bit 1 while Shift is. The parent
+/// answers 1 when it ran a shortcut (new tab, find, lock) for the key.
+pub const WM_EDITOR_KEY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 11;
+
+/// Sent to the parent before a paste. The parent answers 1 when the clipboard
+/// held an image and it took it, so the editor pastes no text.
+pub const WM_EDITOR_PASTE_IMAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
+
+/// Asks the parent window a yes or no question. A window with no parent answers no.
+fn ask_parent(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> bool {
+    unsafe {
+        if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CHILD.0 == 0 {
+            return false;
+        }
+        match windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
+            Ok(parent) => SendMessageW(parent, msg, Some(WPARAM(wparam)), Some(LPARAM(lparam))).0 != 0,
+            Err(_) => false,
+        }
+    }
+}
 
 /// Where dragged text was let go.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -607,6 +629,10 @@ fn copy(hwnd: HWND, cut: bool) {
 /// Ctrl+V or Shift+Insert: pastes the clipboard's plain text at the caret, with
 /// line breaks as bare newlines.
 fn paste(hwnd: HWND) {
+    // An image on the clipboard goes into the vault, and its markdown into the note.
+    if ask_parent(hwnd, WM_EDITOR_PASTE_IMAGE, 0, 0) {
+        return;
+    }
     let Some(d) = doc(hwnd) else { return };
     let Some(clip) = clip_get(hwnd) else { return };
     let lf = crate::secret::replace(&clip, "\r\n", "\n");
@@ -752,6 +778,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     sync_bar(hwnd);
                     return LRESULT(0);
                 }
+            }
+            // Ctrl+T, Ctrl+W, Ctrl+F, Ctrl+L, Esc, F3, F11 and the tab keys belong to the window.
+            if ask_parent(hwnd, WM_EDITOR_KEY, wparam.0, isize::from(down(VK_CONTROL)) | isize::from(down(VK_SHIFT)) << 1) {
+                return LRESULT(0);
             }
         }
         WM_COPY | WM_CUT => {

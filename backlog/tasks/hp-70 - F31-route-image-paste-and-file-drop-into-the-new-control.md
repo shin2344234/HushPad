@@ -4,7 +4,7 @@ title: 'F31: route image paste and file drop into the new control'
 status: To Do
 assignee: []
 created_date: '2026-12-06T14:37:19Z'
-updated_date: '2026-12-06T15:05:10Z'
+updated_date: '2026-12-06T15:20:05Z'
 labels: []
 dependencies:
   - HP-32
@@ -29,4 +29,6 @@ From HP-28. WM_PASTE and a drop target call Document::insert_image after the vau
 
 <!-- SECTION:NOTES:BEGIN -->
 HP-22 (D-018): each new-control editor window is now an OLE drop target that takes CF_UNICODETEXT only. Files dropped on the text area stop reaching the main window's WM_DROPFILES once HP-32 switches the control on, so this task should add CF_HDROP to the target in src/editor/control.rs (dt_drag_enter, dt_drop).
+
+HP-32 wired image paste (WM_EDITOR_PASTE_IMAGE, window::paste_image). Only the file drop is left: add CF_HDROP to the DropTarget in src/editor/control.rs. images::load_drop, skip_message and DROP_MAX carry allow(dead_code) until then; remove those attributes here.
 <!-- SECTION:NOTES:END -->

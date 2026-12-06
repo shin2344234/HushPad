@@ -3,7 +3,6 @@
 mod autoformat;
 mod clipboard;
 mod editor;
-mod grid;
 mod hello;
 mod images;
 mod markdown;
@@ -18,7 +17,6 @@ mod window;
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::System::LibraryLoader::LoadLibraryW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -27,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, DispatchMessageW, FindWindowW, GetMessageW, GetWindowThreadProcessId, MSG, PostMessageW,
     TranslateMessage,
 };
+#[cfg(not(debug_assertions))]
 use windows::core::w;
 
 #[cfg(debug_assertions)]
@@ -123,11 +122,6 @@ fn main() {
         #[cfg(not(debug_assertions))]
         if FindWindowW(w!("NoteMaster.Main"), None).is_ok() {
             window::fatal("Note Master, the old name of Hushpad, is still running. Exit it from its tray icon, then start Hushpad again.");
-            return;
-        }
-
-        if LoadLibraryW(w!("Msftedit.dll")).is_err() {
-            window::fatal("Could not load Msftedit.dll, the RichEdit control.");
             return;
         }
 

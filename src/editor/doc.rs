@@ -994,6 +994,23 @@ impl Document {
         self.history = History::open(sealed, open);
     }
 
+    /// Replaces the note with `text` (line breaks as LF, CRLF or CR) as a fresh load: no undo step,
+    /// no change notice, the caret and the view at the top. The old text is wiped.
+    pub fn load(&mut self, text: &str) {
+        let lf = crate::secret::replace(text, "\r\n", "\n");
+        let lf = crate::secret::replace(&lf, "\r", "\n");
+        self.history.clear();
+        self.buf.clear();
+        self.buf.insert(0, &lf);
+        self.scroll = Scroll::default();
+        let _ = self.reshape(0);
+    }
+
+    /// The bytes of one of this note's images, for export.
+    pub fn image_bytes(&self, id: &str) -> Option<Zeroizing<Vec<u8>>> {
+        self.source.as_ref()?.load(id)
+    }
+
     /// Wipes the text, the undo steps and the shaped rows' offsets, as the note closes or locks.
     pub fn wipe(&mut self) {
         self.history.clear();

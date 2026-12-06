@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-06T14:42:22Z'
-updated_date: '2026-12-06T14:56:31Z'
+updated_date: '2026-12-06T15:20:05Z'
 labels: []
 dependencies:
   - HP-32
@@ -26,3 +26,9 @@ From HP-31 (D-312). src/editor/control.rs has its own open_url and task-box clic
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+HP-32 already removed window.rs open_url, on_editor_click, wants_hand_cursor, paint_overlays and grid.rs. Check what is left, then close.
+<!-- SECTION:NOTES:END -->

@@ -27,10 +27,6 @@ impl Edit {
     fn caret_only(start: usize, end: usize) -> Self {
         Self::replace(start, start, "", (start, end))
     }
-
-    pub fn changes_text(&self) -> bool {
-        self.start != self.end || !self.insert.is_empty()
-    }
 }
 
 const CR: u16 = b'\r' as u16;
@@ -429,20 +425,6 @@ pub fn paste_link(text: &[u16], (sel_start, sel_end): (u32, u32), clip: &str) ->
     Some(Edit::replace(s, e, insert, (end, end)))
 }
 
-/// Puts `block` on a line of its own in place of the selection, and leaves
-/// the caret on the line after it. Used for pasted and dropped images.
-pub fn insert_block(text: &[u16], (sel_start, sel_end): (u32, u32), block: &str) -> Edit {
-    let (s, e) = (sel_start as usize, sel_end as usize);
-    let mut insert = String::new();
-    if s > 0 && text.get(s - 1) != Some(&CR) {
-        insert.push('\r');
-    }
-    insert.push_str(block);
-    insert.push('\r');
-    let caret = s + u16len(&insert);
-    Edit::replace(s, e, insert, (caret, caret))
-}
-
 /// Ctrl+1 to Ctrl+6 set the caret line's heading level. Ctrl+0, or the same
 /// level again, makes it a plain paragraph.
 pub fn heading(text: &[u16], (sel_start, sel_end): (u32, u32), level: usize) -> Edit {
@@ -506,21 +488,6 @@ mod tests {
         let text = text_with_caret.replacen('^', "", 1).replace('\n', "\r");
         let p = u16len(&text[..pos]) as u32;
         run(&text, on_tab(&w(&text), (p, p), shift))
-    }
-
-    fn block(text_with_caret: &str) -> String {
-        let pos = text_with_caret.find('^').unwrap();
-        let text = text_with_caret.replacen('^', "", 1).replace('\n', "\r");
-        let p = u16len(&text[..pos]) as u32;
-        run(&text, Some(insert_block(&w(&text), (p, p), "![image](nm:x)")))
-    }
-
-    #[test]
-    fn blocks_get_their_own_line() {
-        assert_eq!(block("^\n"), "![image](nm:x)\n|\n");
-        assert_eq!(block("before^\n"), "before\n![image](nm:x)\n|\n");
-        assert_eq!(block("a^b\n"), "a\n![image](nm:x)\n|b\n");
-        assert_eq!(block("one\n^two\n"), "one\n![image](nm:x)\n|two\n");
     }
 
     #[test]

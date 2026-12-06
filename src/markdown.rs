@@ -106,6 +106,8 @@ impl Drop for Doc {
     }
 }
 
+// The F31 editor keeps its own copies of the links and tasks, so only the parser's tests read these.
+#[cfg(test)]
 impl Doc {
     pub fn link_at(&self, pos: u32) -> Option<&Link> {
         self.links.iter().find(|l| l.start <= pos && pos < l.end)

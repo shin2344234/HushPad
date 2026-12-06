@@ -17,6 +17,7 @@ const CF_UNICODETEXT: u32 = 13;
 pub const CLEAR_AFTER_MS: u32 = 30_000;
 
 /// Moves `bytes` into a global memory block the clipboard can own.
+#[cfg_attr(test, allow(dead_code))] // the editor's tests use a fake clipboard
 unsafe fn global(bytes: &[u8]) -> Option<HANDLE> {
     unsafe {
         let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
@@ -33,6 +34,7 @@ unsafe fn global(bytes: &[u8]) -> Option<HANDLE> {
 
 /// Formats that ask Windows to keep this copy out of clipboard history,
 /// out of cloud clipboard, and away from clipboard monitors that honor it.
+#[cfg_attr(test, allow(dead_code))] // the editor's tests use a fake clipboard
 const PRIVATE_FORMATS: [PCWSTR; 3] = [
     w!("ExcludeClipboardContentFromMonitorProcessing"),
     w!("CanIncludeInClipboardHistory"),
@@ -76,6 +78,7 @@ pub fn read_text(owner: HWND) -> Option<Zeroizing<String>> {
 
 /// Puts `text` on the clipboard. Returns the clipboard's sequence number
 /// afterwards, to tell later whether it still holds this copy.
+#[cfg_attr(test, allow(dead_code))] // the editor's tests use a fake clipboard
 pub fn copy_private(owner: HWND, text: &str) -> Option<u32> {
     let bytes = encode(text);
     unsafe {
