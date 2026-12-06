@@ -13,7 +13,7 @@
 - `backlog/`: all tasks (Backlog.md). The only place work is tracked.
 
 ## Security review (D-014)
-- The v1 security review runs only on Seth's other Claude account, the one with CVP access, using Mythos. This account has no CVP access.
+- The v1 security review runs only on Seth's other Claude account, the one with CVP access, using Opus 5.5 (changed from Mythos on 6 December 2026). This account has no CVP access.
 - Never run that review here, and never write or edit a report in `docs/security/` as if it were that review. When a task needs it, stop and ask Seth to run it from the CVP account.
 - Turning a finished report's findings into tasks, and fixing them, is fine here.
 

@@ -72,9 +72,10 @@ D-001 to D-009 were inferred by /adopt from the code and git history on 2026-12-
 
 ## D-014: Claude security review from Seth's CVP account on the release candidate (2026-12-05)
 - **Context:** Seth wants the app reviewed for security flaws and weak or broken encryption before v1 (P0.24).
-- **Decision:** One review, run by Seth in a Claude session on his CVP account using the Mythos model, against the v1.0.0 release candidate. The report goes to `docs/security/` with the date in its name. Each finding becomes a Backlog task. v1.0.0 is tagged only when every High or Critical finding is fixed or accepted in writing in this file. [user: P0.24, P0.25, P0.26]
+- **Decision:** One review, run by Seth in a Claude session on his CVP account using the Opus 5.5 model, against the v1.0.0 release candidate. The report goes to `docs/security/` with the date in its name. Each finding becomes a Backlog task. v1.0.0 is tagged only when every High or Critical finding is fixed or accepted in writing in this file. [user: P0.24, P0.25, P0.26]
 - **Alternatives considered:** review now and again on the candidate; review now only.
 - **Consequences:** Only Seth's other Claude account has CVP access. Sessions on the account this repo is normally worked from must not run the review or write a report in `docs/security/`. They stop and ask Seth to run it from the CVP account, and `CLAUDE.md` says so. [user: P0.27] Findings arrive late, so a serious one pushes the tag back. The review is by Claude, not an independent auditor, so the README still says Hushpad has had no outside review (P0.19). The review runs on the candidate after the cleanup pass and size report (P9.14), so it reads the smaller code.
+- **Changed (Seth, 2026-12-06):** The review runs on Opus 5.5, not Mythos.
 
 ## D-015: The F31 editor draws with DirectWrite glyph runs through Direct2D (2026-12-05)
 - **Context:** D-012 replaces RichEdit but did not say how the new control draws text. The rest of Hushpad draws with GDI `DrawTextW`. Any Windows text API that takes a string can keep a copy of note text in memory Hushpad cannot wipe, which the F31 memscan criterion would catch. The Win+. emoji panel stays in v1 (P9.1).
