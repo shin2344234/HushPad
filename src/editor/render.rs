@@ -42,7 +42,7 @@ pub struct ShapedLine {
 }
 
 impl ShapedLine {
-    fn width(&self) -> f32 {
+    pub fn width(&self) -> f32 {
         self.advances.iter().sum()
     }
 

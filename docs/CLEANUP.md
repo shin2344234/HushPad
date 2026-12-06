@@ -66,3 +66,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-15 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end. No processes were started and no files were moved.
+
+## HP-16 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. The tests create message-only windows that they destroy before they end. No processes were started and no files were moved.

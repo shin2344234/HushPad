@@ -10,13 +10,17 @@
 
 use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{SetScrollInfo, ShowScrollBar};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RIGHT,
     VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HMENU, HWND_MESSAGE,
+    CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetScrollInfo, GetWindowLongPtrW, HMENU, SB_HORZ, SCROLLINFO,
+    SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SB_LEFT, SB_LINELEFT, SB_LINERIGHT, SB_PAGELEFT,
+    SB_PAGERIGHT, SB_RIGHT, SB_THUMBPOSITION, SB_THUMBTRACK, GWL_STYLE, WM_HSCROLL, WS_HSCROLL,
+    GetWindowLongW, HWND_MESSAGE,
     RegisterClassExW, SPI_GETWHEELSCROLLLINES, SendMessageW, SystemParametersInfoW, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_COMMAND, WM_IME_CHAR, WM_IME_ENDCOMPOSITION,
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_CHILD,
     WS_VISIBLE,
@@ -128,6 +132,72 @@ fn wheel_lines() -> u32 {
     lines
 }
 
+/// Turns wrapping on or off for the editor window `hwnd`. Off, the window shows
+/// a horizontal scrollbar. Does nothing for a window `create` did not make.
+pub fn set_wrap(hwnd: HWND, wrap: bool) {
+    if let Some(d) = doc(hwnd) {
+        let _ = d.set_wrap(wrap);
+        sync_bar(hwnd);
+    }
+}
+
+/// Whether the window has its horizontal scrollbar.
+fn has_bar(hwnd: HWND) -> bool {
+    unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_HSCROLL.0 != 0 }
+}
+
+/// Shows the horizontal scrollbar only while wrap is off, and sets its range,
+/// page and position from the document. A hidden bar never changes the client
+/// size, so this runs after every edit, caret move, size change and scroll.
+fn sync_bar(hwnd: HWND) {
+    let Some(d) = doc(hwnd) else { return };
+    let want = !d.wraps();
+    unsafe {
+        if want != has_bar(hwnd) {
+            let _ = ShowScrollBar(hwnd, SB_HORZ, want);
+        }
+        if want {
+            let info = SCROLLINFO {
+                cbSize: size_of::<SCROLLINFO>() as u32,
+                fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
+                nMin: 0,
+                nMax: d.content_w().ceil() as i32,
+                nPage: d.view_w().max(1.0) as u32,
+                nPos: d.left() as i32,
+                nTrackPos: 0,
+            };
+            SetScrollInfo(hwnd, SB_HORZ, &info, true);
+        }
+    }
+}
+
+/// Handles WM_HSCROLL's request code.
+fn hscroll(hwnd: HWND, code: u32) {
+    let Some(d) = doc(hwnd) else { return };
+    let line = d.renderer().line_height();
+    let page = d.view_w();
+    let left = d.left();
+    let to = match code {
+        c if c == SB_LINELEFT.0 as u32 => left - line,
+        c if c == SB_LINERIGHT.0 as u32 => left + line,
+        c if c == SB_PAGELEFT.0 as u32 => left - page,
+        c if c == SB_PAGERIGHT.0 as u32 => left + page,
+        c if c == SB_LEFT.0 as u32 => 0.0,
+        c if c == SB_RIGHT.0 as u32 => f32::MAX,
+        c if c == SB_THUMBTRACK.0 as u32 || c == SB_THUMBPOSITION.0 as u32 => {
+            // The 16-bit position in wParam is too small for a long line, so ask for the 32-bit one.
+            let mut info = SCROLLINFO { cbSize: size_of::<SCROLLINFO>() as u32, fMask: SIF_TRACKPOS, ..Default::default() };
+            unsafe {
+                let _ = GetScrollInfo(hwnd, SB_HORZ, &mut info);
+            }
+            info.nTrackPos as f32
+        }
+        _ => return,
+    };
+    d.scroll_to_x(to);
+    sync_bar(hwnd);
+}
+
 fn down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(i32::from(vk.0)) < 0 }
 }
@@ -156,6 +226,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     let _ = d.char(wparam.0 as u16);
                 }
             }
+            sync_bar(hwnd);
             return LRESULT(0);
         }
         WM_KEYDOWN => {
@@ -164,6 +235,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 let plain = !(down(VK_CONTROL) || down(VK_MENU) || down(VK_SHIFT));
                 if vk == VK_DELETE.0 && plain {
                     let _ = d.delete();
+                    sync_bar(hwnd);
                     return LRESULT(0);
                 }
                 if let Some(key) = caret_key(vk)
@@ -173,6 +245,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     let _ = unsafe { GetClientRect(hwnd, &mut rc) };
                     let rows = (rc.bottom - rc.top) as f32 / d.renderer().line_height();
                     d.key(key, rows as usize);
+                    sync_bar(hwnd);
                     return LRESULT(0);
                 }
             }
@@ -183,12 +256,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             return LRESULT(0);
         }
+        WM_HSCROLL => {
+            hscroll(hwnd, (wparam.0 & 0xFFFF) as u32);
+            return LRESULT(0);
+        }
         WM_SIZE => {
             if let Some(d) = doc(hwnd) {
                 d.set_view_height(((lparam.0 >> 16) & 0xFFFF) as f32);
                 let client_width = (lparam.0 & 0xFFFF) as i32;
                 let _ = d.resize(text_width_of(client_width, unsafe { GetDpiForWindow(hwnd) }.max(96)));
             }
+            sync_bar(hwnd);
             return LRESULT(0);
         }
         // No composition window: the start and end of a composition do nothing.
@@ -363,6 +441,44 @@ mod tests {
         // Typing brings the caret back into view.
         type_str(hwnd, "z");
         assert!((doc(hwnd).unwrap().top() + 60.0 - 31.0 * lh).abs() < 0.01);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn wrap_off_shows_a_horizontal_scrollbar_and_typing_and_the_bar_move_the_view() {
+        let hwnd = editor();
+        send(hwnd, WM_SIZE, 0, 120 | (80 << 16));
+        assert!(!has_bar(hwnd));
+        type_str(hwnd, "alpha beta gamma delta epsilon zeta eta theta");
+        assert!(doc(hwnd).unwrap().rows().len() > 1);
+        set_wrap(hwnd, false);
+        assert!(has_bar(hwnd));
+        let d = || doc(hwnd).unwrap();
+        assert_eq!(d().rows().len(), 1);
+        assert!(d().content_w() > d().view_w());
+        // The caret is at the end of the line and in view.
+        assert!(d().left() > 0.0);
+        type_str(hwnd, "!");
+        assert!((d().left() + d().view_w() - d().content_w()).abs() < 0.01);
+        // The bar's range and position follow the document.
+        let mut info = SCROLLINFO { cbSize: size_of::<SCROLLINFO>() as u32, fMask: SIF_RANGE | SIF_PAGE | SIF_POS, ..Default::default() };
+        unsafe {
+            let _ = GetScrollInfo(hwnd, SB_HORZ, &mut info);
+        }
+        assert_eq!(info.nMax, d().content_w().ceil() as i32);
+        assert_eq!(info.nPos, d().left() as i32);
+        assert!(info.nPage > 0);
+        // The bar's buttons move the view.
+        send(hwnd, WM_HSCROLL, SB_LEFT.0 as usize, 0);
+        assert_eq!(d().left(), 0.0);
+        send(hwnd, WM_HSCROLL, SB_LINERIGHT.0 as usize, 0);
+        assert!((d().left() - d().renderer().line_height()).abs() < 0.01);
+        // Wrap on removes the bar and the offset.
+        set_wrap(hwnd, true);
+        assert!(!has_bar(hwnd));
+        assert_eq!(d().left(), 0.0);
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

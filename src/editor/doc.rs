@@ -10,7 +10,7 @@
 use windows::core::Result;
 
 use super::buffer::Buffer;
-use super::caret::{Caret, CaretKey, CaretState};
+use super::caret::{Caret, CaretKey, CaretState, caret_x};
 use super::render::{Renderer, ShapedLine};
 use super::scroll::Scroll;
 
@@ -47,6 +47,8 @@ pub struct Document {
     caret: CaretState,
     scroll: Scroll,
     view_h: f32,
+    view_w: f32,
+    wrap: bool,
     renderer: Renderer,
     width: f32,
     decoder: CharDecoder,
@@ -62,6 +64,8 @@ impl Document {
             caret: CaretState::default(),
             scroll: Scroll::default(),
             view_h: 0.0,
+            view_w: width,
+            wrap: true,
             renderer,
             width,
             decoder: CharDecoder::default(),
@@ -86,6 +90,44 @@ impl Document {
         self.scroll.top
     }
 
+    /// Pixels of text left of the view's left edge. Always 0 while lines wrap.
+    pub fn left(&self) -> f32 {
+        self.scroll.left
+    }
+
+    /// The scrollable width when wrap is off: the widest row plus one pixel,
+    /// so the caret after its last glyph fits in the view.
+    pub fn content_w(&self) -> f32 {
+        self.rows.iter().map(ShapedLine::width).fold(0.0, f32::max) + 1.0
+    }
+
+    pub fn view_w(&self) -> f32 {
+        self.view_w
+    }
+
+    pub fn wraps(&self) -> bool {
+        self.wrap
+    }
+
+    /// Turns wrapping on or off and reshapes. Off, a line stays one row and the
+    /// view scrolls sideways.
+    pub fn set_wrap(&mut self, wrap: bool) -> Result<()> {
+        if wrap != self.wrap {
+            self.wrap = wrap;
+            let at = self.offset();
+            self.reshape(at)?;
+        }
+        Ok(())
+    }
+
+    /// Scrolls sideways to `left` pixels, within the text. Does nothing while lines wrap.
+    pub fn scroll_to_x(&mut self, left: f32) {
+        if !self.wrap {
+            self.scroll.left = left;
+            self.scroll.clamp_x(self.content_w(), self.view_w);
+        }
+    }
+
     fn content_h(&self) -> f32 {
         self.rows.len() as f32 * self.renderer.line_height()
     }
@@ -100,6 +142,12 @@ impl Document {
     fn reveal(&mut self) {
         let lh = self.renderer.line_height();
         self.scroll.reveal(self.caret.caret.row as f32 * lh, lh, self.content_h(), self.view_h);
+        if self.wrap {
+            self.scroll.left = 0.0;
+        } else {
+            let x = caret_x(&self.rows[self.caret.caret.row], self.caret.caret.col);
+            self.scroll.reveal_x(x, 1.0, self.content_w(), self.view_w);
+        }
     }
 
     /// Turns the wheel by `delta` (WM_MOUSEWHEEL units) at `lines` per notch.
@@ -126,11 +174,16 @@ impl Document {
     pub fn resize(&mut self, width: f32) -> Result<()> {
         let at = self.offset();
         self.width = width;
+        self.view_w = width;
         self.reshape(at)
     }
 
     fn reshape(&mut self, caret_at: usize) -> Result<()> {
-        self.rows = self.renderer.shape_wrapped(self.buf.as_str(), self.width)?;
+        self.rows = if self.wrap {
+            self.renderer.shape_wrapped(self.buf.as_str(), self.width)?
+        } else {
+            self.renderer.shape(self.buf.as_str())?
+        };
         self.caret = CaretState::at(self.locate(caret_at));
         self.reveal();
         Ok(())
@@ -365,6 +418,35 @@ mod tests {
         assert!((d.top() - lh * 8.0).abs() < 0.01);
         d.wipe();
         assert_eq!(d.top(), 0.0);
+    }
+
+    #[test]
+    fn wrap_off_keeps_one_row_per_line_and_scrolls_sideways_to_the_caret() {
+        let mut d = doc(120.0);
+        type_str(&mut d, "alpha beta gamma delta epsilon zeta eta theta");
+        assert!(d.rows().len() > 1);
+        d.set_wrap(false).unwrap();
+        assert_eq!(d.rows().len(), 1);
+        assert!(d.content_w() > 120.0);
+        // The caret is at the end, so the view moved right to show it.
+        assert!(d.left() > 0.0);
+        assert!((d.left() + d.view_w() - d.content_w()).abs() < 0.01);
+        assert_eq!(d.offset(), d.text().len());
+        // Home brings the caret and the view back to the start.
+        d.key(CaretKey::Home, 10);
+        assert_eq!(d.left(), 0.0);
+        // Typing at the end scrolls right again.
+        d.key(CaretKey::End, 10);
+        type_str(&mut d, "!");
+        assert!(d.left() > 0.0);
+        // The scrollbar sets the offset, kept inside the text.
+        d.scroll_to_x(10_000.0);
+        assert!((d.left() - (d.content_w() - d.view_w())).abs() < 0.01);
+        // Wrap on again: rows wrap, and the view is back at the left edge.
+        d.set_wrap(true).unwrap();
+        assert!(d.rows().len() > 1);
+        assert_eq!(d.left(), 0.0);
+        assert_eq!(d.offset(), d.text().len());
     }
 
     #[test]

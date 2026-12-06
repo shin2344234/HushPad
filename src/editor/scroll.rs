@@ -13,6 +13,8 @@ pub struct Scroll {
     pub top: f32,
     /// Wheel delta not yet worth a whole line, so a smooth wheel still adds up.
     rest: i32,
+    /// Pixels of text left of the view's left edge. Stays 0 while lines wrap.
+    pub left: f32,
 }
 
 impl Scroll {
@@ -40,6 +42,22 @@ impl Scroll {
         self.top -= total as f32 / NOTCH as f32 * step;
         self.rest = 0;
         self.clamp(content_h, view_h);
+    }
+
+    /// Keeps `left` inside the text after the text or the view changed width.
+    pub fn clamp_x(&mut self, content_w: f32, view_w: f32) {
+        self.left = self.left.clamp(0.0, (content_w - view_w).max(0.0));
+    }
+
+    /// Scrolls sideways the least that shows the caret at `caret_x`. The caret
+    /// is `caret_w` wide, so one past the last glyph still fits.
+    pub fn reveal_x(&mut self, caret_x: f32, caret_w: f32, content_w: f32, view_w: f32) {
+        if caret_x < self.left {
+            self.left = caret_x;
+        } else if caret_x + caret_w > self.left + view_w {
+            self.left = caret_x + caret_w - view_w;
+        }
+        self.clamp_x(content_w, view_w);
     }
 
     /// Scrolls the least that shows the caret row `caret_y .. caret_y + line_height`.
@@ -97,5 +115,21 @@ mod tests {
         assert_eq!(s.top, 120.0);
         s.reveal(40.0, 20.0, 1000.0, 200.0);
         assert_eq!(s.top, 40.0);
+    }
+
+    #[test]
+    fn a_caret_left_or_right_of_the_view_scrolls_sideways_just_enough() {
+        let mut s = Scroll::default();
+        s.reveal_x(500.0, 1.0, 1000.0, 200.0);
+        assert_eq!(s.left, 301.0);
+        s.reveal_x(350.0, 1.0, 1000.0, 200.0);
+        assert_eq!(s.left, 301.0);
+        s.reveal_x(100.0, 1.0, 1000.0, 200.0);
+        assert_eq!(s.left, 100.0);
+        // Never past the end of the text.
+        s.reveal_x(2000.0, 1.0, 1000.0, 200.0);
+        assert_eq!(s.left, 800.0);
+        s.clamp_x(100.0, 200.0);
+        assert_eq!(s.left, 0.0);
     }
 }
