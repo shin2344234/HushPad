@@ -2,10 +2,10 @@
 //! clipboard history and cloud clipboard, and clears it later if nothing
 //! else has replaced it.
 
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
-    SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::core::{PCWSTR, w};
@@ -39,12 +39,45 @@ const PRIVATE_FORMATS: [PCWSTR; 3] = [
     w!("CanUploadToCloudClipboard"),
 ];
 
+/// The staging copy: UTF-16 with a terminator, in a buffer sized up front
+/// (growing would free unwiped copies). It is overwritten when dropped.
+fn encode(text: &str) -> Zeroizing<Vec<u8>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(text.len() * 2 + 2));
+    bytes.extend(text.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes));
+    bytes
+}
+
+/// Reads the clipboard's plain text, with line breaks as the clipboard holds
+/// them. The result is overwritten when dropped.
+// Used by the new editor control, which nothing creates until HP-32.
+#[allow(dead_code)]
+pub fn read_text(owner: HWND) -> Option<Zeroizing<String>> {
+    unsafe {
+        OpenClipboard(Some(owner)).ok()?;
+        let text = (|| {
+            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let global = HGLOBAL(handle.0);
+            let ptr = GlobalLock(global) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            let _ = GlobalUnlock(global);
+            Some(Zeroizing::new(s))
+        })();
+        let _ = CloseClipboard();
+        text
+    }
+}
+
 /// Puts `text` on the clipboard. Returns the clipboard's sequence number
 /// afterwards, to tell later whether it still holds this copy.
 pub fn copy_private(owner: HWND, text: &str) -> Option<u32> {
-    // Sized up front, since growing would free unwiped copies.
-    let mut bytes = Zeroizing::new(Vec::with_capacity(text.len() * 2 + 2));
-    bytes.extend(text.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes));
+    let bytes = encode(text);
     unsafe {
         OpenClipboard(Some(owner)).ok()?;
         let _ = EmptyClipboard();
@@ -73,5 +106,18 @@ pub fn clear_if_unchanged(owner: HWND, sequence: u32) {
             let _ = EmptyClipboard();
             let _ = CloseClipboard();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_staging_copy_is_utf16_sized_up_front() {
+        let b = encode("a😀");
+        assert_eq!(b.len(), 2 + 4 + 2);
+        assert_eq!(b.capacity(), "a😀".len() * 2 + 2);
+        assert_eq!(&b[b.len() - 2..], &[0, 0]);
     }
 }

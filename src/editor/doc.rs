@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 use windows::core::Result;
+use zeroize::Zeroizing;
 
 use super::buffer::Buffer;
 use super::caret::{Caret, CaretKey, CaretState, caret_x, hit_test};
@@ -61,6 +62,8 @@ pub struct Document {
     origin: std::ops::Range<usize>,
     /// The corners of an Alt+drag rectangle, in text pixels: press, then pointer.
     rect: Option<[(f32, f32); 2]>,
+    /// The clipboard's sequence number after this note's last copy, or 0.
+    pub clip_seq: u32,
     on_change: Box<dyn FnMut()>,
 }
 
@@ -83,6 +86,7 @@ impl Document {
             unit: Unit::Char,
             origin: 0..0,
             rect: None,
+            clip_seq: 0,
             on_change,
         })
     }
@@ -299,6 +303,56 @@ impl Document {
         self.anchor = Some(0);
         self.caret = CaretState::at(self.locate(self.buf.as_str().len()));
         self.reveal();
+    }
+
+    /// The selected byte ranges: the Alt+drag rectangle's rows, or the one range
+    /// between the anchor and the caret. Empty when nothing is selected.
+    fn selected_ranges(&self) -> Vec<std::ops::Range<usize>> {
+        if self.rect.is_some() {
+            return self.rect_selection();
+        }
+        self.selection().into_iter().collect()
+    }
+
+    /// The selected text, with a rectangle's rows joined by newlines. Wiped on drop.
+    pub fn selected_text(&self) -> Zeroizing<String> {
+        let ranges = self.selected_ranges();
+        let n = ranges.iter().map(|r| r.len() + 1).sum();
+        let mut out = Zeroizing::new(String::with_capacity(n));
+        for (i, r) in ranges.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(&self.buf.as_str()[r.clone()]);
+        }
+        out
+    }
+
+    /// Deletes the selection, if any. Returns whether it deleted anything.
+    pub fn cut_selection(&mut self) -> Result<bool> {
+        let ranges = self.selected_ranges();
+        let Some(first) = ranges.first().map(|r| r.start) else { return Ok(false) };
+        for r in ranges.into_iter().rev() {
+            self.buf.delete(r);
+        }
+        self.changed(first)?;
+        Ok(true)
+    }
+
+    /// Pastes `text` at the caret, in place of a selected range.
+    pub fn paste(&mut self, text: &str) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let mut at = self.offset();
+        if self.rect.is_none()
+            && let Some(r) = self.selection()
+        {
+            at = r.start;
+            self.buf.delete(r);
+        }
+        self.buf.insert(at, text);
+        self.changed(at + text.len())
     }
 
     /// The byte offset nearest to a point, given in view pixels from the text
