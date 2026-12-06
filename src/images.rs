@@ -4,7 +4,10 @@
 //! Decoded pixels count as note content: they live in zeroizing buffers so
 //! closing a tab or locking wipes them.
 
+use std::cell::RefCell;
+
 use windows::Win32::Foundation::{HGLOBAL, HWND};
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA,
     IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
@@ -42,6 +45,15 @@ pub struct Picture {
     pix_w: u32,
     pix_h: u32,
     pixels: Zeroizing<Vec<u8>>,
+    /// The picture uploaded to the editor's render target, made on the first draw. It drops with the picture.
+    pub(crate) gpu: RefCell<Option<Gpu>>,
+}
+
+/// A picture's Direct2D bitmap and the render target it belongs to.
+pub struct Gpu {
+    /// The target's address and the target epoch (see `editor::image::target_changed`).
+    pub key: (usize, u64),
+    pub bitmap: ID2D1Bitmap,
 }
 
 impl Picture {
@@ -121,6 +133,7 @@ pub fn decode(bytes: &[u8]) -> Option<Picture> {
         pix_w,
         pix_h,
         pixels,
+        gpu: RefCell::new(None),
     })
 }
 

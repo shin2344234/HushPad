@@ -344,3 +344,5 @@ ote master\HP-81\_hp81-base`, then `git worktree prune`. Bring it back with `git
 Nothing needed cleaning. No processes, files or installs were left by this task.
 ## HP-78 (2026-12-06)
 - Nothing needed cleaning. The task ran only `cargo test` and `cargo build --release`, started no app, port or emulator, and left no scratch files.
+## HP-71 (2026-12-06)
+- Nothing needed cleaning. Only a debug and release build and unit tests ran. No process, port, emulator or archive was used.

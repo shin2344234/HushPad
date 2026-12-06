@@ -3,15 +3,17 @@
 //! line's rows. `Document` adds blank rows under the hidden line so the picture
 //! has room. While the caret is on the line the markdown shows and no picture draws.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D_RECT_F, D2D_SIZE_U};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, ID2D1RenderTarget,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, ID2D1Bitmap, ID2D1RenderTarget,
 };
+use windows::core::Interface;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT};
 
-use crate::images::Picture;
+use crate::images::{Gpu, Picture};
 use crate::markdown;
 
 /// Sizes at the body font's em, which is 11 pt at 96 dpi.
@@ -70,8 +72,20 @@ pub fn build(doc: &markdown::Doc, bytes: &[usize], pictures: &Pictures, width: f
         .collect()
 }
 
-/// Draws `pic` scaled into `w` by `h` with its top left corner at `x`, `top`.
-pub fn draw(target: &ID2D1RenderTarget, x: f32, top: f32, pic: &Picture, w: f32, h: f32) {
+thread_local! {
+    /// Counts the render targets made and dropped on this thread. A cached bitmap is
+    /// good only for the target and epoch it was made under, so a new target can
+    /// never pick up a bitmap of a dropped one that had the same address.
+    static EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Call when a render target is made or dropped. Cached bitmaps rebuild on the next draw.
+pub fn target_changed() {
+    EPOCH.with(|e| e.set(e.get() + 1));
+}
+
+/// Uploads `pic` to `target`.
+fn upload(target: &ID2D1RenderTarget, pic: &Picture) -> Option<ID2D1Bitmap> {
     let (pw, ph, pixels) = pic.bgra();
     let props = D2D1_BITMAP_PROPERTIES {
         pixelFormat: windows::Win32::Graphics::Direct2D::Common::D2D1_PIXEL_FORMAT {
@@ -81,14 +95,22 @@ pub fn draw(target: &ID2D1RenderTarget, x: f32, top: f32, pic: &Picture, w: f32,
         dpiX: 96.0,
         dpiY: 96.0,
     };
-    unsafe {
-        let Ok(bitmap) = target.CreateBitmap(D2D_SIZE_U { width: pw, height: ph }, Some(pixels.as_ptr().cast()), pw * 4, &props)
-        else {
-            return;
-        };
-        let to = D2D_RECT_F { left: x, top, right: x + w, bottom: top + h };
-        target.DrawBitmap(&bitmap, Some(&to), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+    unsafe { target.CreateBitmap(D2D_SIZE_U { width: pw, height: ph }, Some(pixels.as_ptr().cast()), pw * 4, &props).ok() }
+}
+
+/// Draws `pic` scaled into `w` by `h` with its top left corner at `x`, `top`.
+/// The bitmap is built on the first draw for a target and kept in the picture.
+pub fn draw(target: &ID2D1RenderTarget, x: f32, top: f32, pic: &Picture, w: f32, h: f32) {
+    let key = (target.as_raw() as usize, EPOCH.with(Cell::get));
+    let mut cache = pic.gpu.borrow_mut();
+    if cache.as_ref().is_none_or(|g| g.key != key) {
+        *cache = upload(target, pic).map(|bitmap| Gpu { key, bitmap });
     }
+    let Some(gpu) = cache.as_ref() else {
+        return;
+    };
+    let to = D2D_RECT_F { left: x, top, right: x + w, bottom: top + h };
+    unsafe { target.DrawBitmap(&gpu.bitmap, Some(&to), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
 }
 
 #[cfg(test)]
@@ -151,6 +173,55 @@ mod tests {
             // Inside the rectangle is the picture's color, outside is the white background.
             assert!(at(40, 25) < 250, "{}", at(40, 25));
             assert_eq!((at(5, 25), at(40, 60), at(80, 25)), (255, 255, 255));
+        }
+    }
+
+    /// The refcount of a COM object after one more AddRef, so it counts every holder plus one.
+    fn holders(bitmap: &ID2D1Bitmap) -> u32 {
+        unsafe {
+            let u: windows::core::IUnknown = bitmap.cast().unwrap();
+            let n = (Interface::vtable(&u).AddRef)(u.as_raw());
+            (Interface::vtable(&u).Release)(u.as_raw());
+            // `u` itself holds one reference.
+            n - 1
+        }
+    }
+
+    #[test]
+    fn the_bitmap_is_built_once_per_target_and_drops_with_the_picture() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let pic = crate::images::decode(&crate::images::test_png(20, 20)).unwrap();
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+            let bmp = wic.CreateBitmap(100, 80, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand).unwrap();
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            let rt = d2d.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
+            let paint = |rt: &ID2D1RenderTarget| {
+                rt.BeginDraw();
+                draw(rt, 10.0, 5.0, &pic, 60.0, 40.0);
+                rt.EndDraw(None, None).unwrap();
+                pic.gpu.borrow().as_ref().unwrap().bitmap.clone()
+            };
+            // Paints on one target share one bitmap.
+            let first = paint(&rt);
+            let second = paint(&rt);
+            assert_eq!(first.as_raw(), second.as_raw());
+            // A new target epoch, as when the window's target is recreated, builds a new bitmap.
+            target_changed();
+            let third = paint(&rt);
+            assert_ne!(first.as_raw(), third.as_raw());
+            // Dropping the picture releases its reference to the bitmap.
+            let before = holders(&third);
+            drop(pic);
+            assert_eq!(holders(&third), before - 1);
         }
     }
 }
