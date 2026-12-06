@@ -3,10 +3,10 @@ id: HP-72
 title: >-
   F31: remove window.rs open_url, on_editor_click and wants_hand_cursor once the
   new control is on
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T14:42:22Z'
-updated_date: '2026-12-06T15:20:05Z'
+updated_date: '2026-12-06T15:32:24Z'
 labels: []
 dependencies:
   - HP-32
