@@ -1501,6 +1501,58 @@ $checks["search"] = {
     Expect "search.clear" ((& $rows) -eq "Work,-Small,Big,Sealed") ("clearing the box shows every row again (rows {0})" -f (& $rows))
 }
 
+$checks["locklib"] = {
+    Start-App
+    [Hp]::SetClientSize($script:hwnd, (Scale 900), (Scale 500))
+    Start-Sleep -Milliseconds 500
+    $sample = Join-Path $env:TEMP "Hushpad-sample"
+    Focus-App
+    [Hp]::Chord(0x11, 0x4F)
+    Start-Sleep -Milliseconds 700
+    Panel-NewShelf
+    $null = Panel-Name "Work"
+    $ok = Put-Away 1 "Kept" 0
+    $rows = { Rows-Text @(Panel-Rows) }
+    $before = & $rows
+    Expect "locklib.setup" ($ok -and $before -eq "Work,Kept") ("a shelf and a note are in the library (rows {0})" -f $before)
+    if (-not $ok) { return }
+
+    # Nothing about the library is readable in the vault folder.
+    $found = @(Get-ChildItem $sample -Recurse -File | Where-Object { $b = [IO.File]::ReadAllBytes($_.FullName); $a = [Text.Encoding]::ASCII.GetString($b); $u = [Text.Encoding]::Unicode.GetString($b); $a.Contains("Kept") -or $a.Contains("Work") -or $u.Contains("Kept") -or $u.Contains("Work") })
+    Expect "locklib.on-disk" ($found.Count -eq 0) ("no file in the vault folder holds a shelf or note name ({0})" -f (($found | ForEach-Object Name) -join ","))
+
+    # A failed index write: hold the index file so the write cannot replace it.
+    $hold = [IO.File]::Open((Join-Path $sample "index.nm"), "Open", "Read", "Read")
+    try {
+        Panel-Select 0
+        Panel-Key 0x71
+        $named = Panel-Name "Renamed"
+        $text = Ask-Dialog "ok"
+        Start-Sleep -Milliseconds 500
+    } finally { $hold.Dispose() }
+    Expect "locklib.write-fails" ($named -and $text -match "The library couldn't be saved: .+\. Nothing was renamed\.") ("a rename whose index write fails says so (named {0}, text '{1}')" -f $named, $text)
+    Expect "locklib.nothing-changed" ((& $rows) -eq $before) ("the rows stay as they were (rows {0})" -f (& $rows))
+
+    # Lock with the panel open and a search typed. The search box is the edit that
+    # sits directly above the tree.
+    $tree = [IntPtr](Panel-Tree)
+    $x = ([Hp]::ClientOrigin($tree))[0]
+    $search = [IntPtr]::Zero
+    foreach ($e in @(Panel-Edits)) { if (([Hp]::ClientOrigin([IntPtr]$e))[0] -ge ($x - 4) -and (([Hp]::ClientOrigin([IntPtr]$e))[0]) -le ($x + 4) -and $search -eq [IntPtr]::Zero) { $search = [IntPtr]$e } }
+    [Hp]::SetText($search, "Kept")
+    Start-Sleep -Milliseconds 700
+    Expect "locklib.search-typed" ((& $rows) -eq "Kept" -and [Hp]::GetEditText($search) -eq "Kept") ("the search narrows the rows (rows {0})" -f (& $rows))
+    Focus-App
+    [Hp]::RealClick($search, 10, 10)   # lock from inside the search box
+    Start-Sleep -Milliseconds 300
+    [Hp]::Chord(0x11, 0x4C)
+    Start-Sleep -Milliseconds 1200
+    $left = @([Hp]::TreeRows($tree)).Count
+    Expect "locklib.rows-gone" ($left -eq 0 -and -not [Hp]::Visible($tree)) ("the panel is hidden and holds no rows after the lock ({0} rows)" -f $left)
+    $typed = [Hp]::GetEditText($search)
+    Expect "locklib.search-gone" ($typed -eq "") ("the search box holds no text after the lock (text '{0}')" -f $typed)
+}
+
 # ---- Run ----
 
 if ($NoRun) { return }

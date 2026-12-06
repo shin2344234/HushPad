@@ -251,3 +251,11 @@ Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The 
 - Debug Hushpad, started by `tools/checks.ps1 -Only search` and the regression runs of `library`, `panel`, `open`, `manage`, `move` and `close`, was stopped each time by Stop-App, by PID. No hushpad process is left.
 - The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
 - No other files, emulators or ports were used.
+
+## HP-54 (2026-12-06)
+
+- Debug Hushpad, started by `tools/checks.ps1 -Only locklib` and the regression runs of `panel`, `search`, `move`, `manage`, `open` and `library`, was stopped each time by Stop-App, by PID. No hushpad process is left.
+- A temporary trace file, hp54.log in %TEMP%, and probe scripts in %TEMP% were scratch work. The trace code is removed from the source.
+- The check holds the sample vault's index.nm open for a moment and releases it in a finally block.
+- The sample vault in %TEMP%\Hushpad-sample is recreated on every run, so it stays.
+- No other files, emulators or ports were used.

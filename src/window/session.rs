@@ -677,6 +677,7 @@ fn lock_with(forced: bool) {
     if with_app(|app| app.find_open).unwrap_or(false) {
         close_find();
     }
+    super::library_panel::close();
     let taken = with_app(|app| {
         let hello = app.vault.as_ref().is_some_and(|v| v.header.hello_challenge().is_some());
         let vault = app.vault.take();

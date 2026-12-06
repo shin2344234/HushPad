@@ -58,6 +58,29 @@ struct State {
     captured: bool,
 }
 
+impl State {
+    /// Drops every name and id the panel holds, zeroing the text first.
+    fn wipe_names(&mut self) {
+        for id in self.ids.iter_mut().chain(self.shelf_ids.iter_mut()).flatten() {
+            id.zeroize();
+        }
+        if let Some((sel, typed)) = &mut self.pending {
+            typed.zeroize();
+            match sel {
+                Sel::Shelf(id) | Sel::Note(id) => id.zeroize(),
+            }
+        }
+        self.dates.clear();
+        self.ids.clear();
+        self.shelf_ids.clear();
+        self.items.clear();
+        self.pending = None;
+        self.cut = None;
+        self.drag = None;
+        self.captured = false;
+    }
+}
+
 /// What a tree row stands for.
 #[derive(Clone, Debug, PartialEq)]
 enum Sel {
@@ -237,11 +260,7 @@ fn clear() {
             let _ = SetWindowTextW(st.search, w!(""));
             SendMessageW(st.tree, TVM_DELETEITEM, None, Some(LPARAM(TVI_ROOT.0)));
         }
-        st.dates.clear();
-        st.ids.clear();
-        st.shelf_ids.clear();
-        st.items.clear();
-        st.pending = None;
+        st.wipe_names();
     });
 }
 
@@ -1048,6 +1067,13 @@ unsafe extern "system" fn search_proc(
             }
             return LRESULT(0);
         }
+        // The window's shortcuts (Ctrl+L to lock, Ctrl+O to close the panel) work from the
+        // box too. Select all, copy, cut, paste, undo and redo stay with the box.
+        let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        let own = [b'A', b'C', b'V', b'X', b'Y', b'Z'].iter().any(|c| vk == VIRTUAL_KEY(u16::from(*c)));
+        if down(VK_CONTROL) && !own && on_editor_key(vk, true, down(VK_SHIFT)) {
+            return LRESULT(0);
+        }
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
@@ -1071,5 +1097,26 @@ mod tests {
         assert_eq!(civil_from_days(days_from_civil(2026, 12, 6)), (2026, 12, 6));
         assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
         assert_eq!(days_from_civil(2000, 3, 1) - days_from_civil(2000, 2, 28), 2);
+    }
+
+    #[test]
+    fn locking_wipes_every_name_and_pending_action() {
+        let mut st = State {
+            search: HWND::default(),
+            tree: HWND::default(),
+            empty: HWND::default(),
+            open: true,
+            dates: vec![None, Some(5)],
+            ids: vec![None, Some("note-1".into())],
+            shelf_ids: vec![Some("shelf-1".into()), None],
+            items: vec![1, 2],
+            pending: Some((Sel::Note("note-1".into()), "New name".into())),
+            cut: Some(Sel::Shelf("shelf-1".into())),
+            drag: Some(Sel::Note("note-1".into())),
+            captured: true,
+        };
+        st.wipe_names();
+        assert!(st.dates.is_empty() && st.ids.is_empty() && st.shelf_ids.is_empty() && st.items.is_empty());
+        assert!(st.pending.is_none() && st.cut.is_none() && st.drag.is_none() && !st.captured);
     }
 }

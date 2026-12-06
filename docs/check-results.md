@@ -576,3 +576,130 @@ Cancel keeps it open.', buttons &Yes,&No,Cancel)
 - 2026-12-06 11:07:48 | PASS | search.shelf | a shelf name matches and keeps what is on it (rows Work,-Small)
 - 2026-12-06 11:07:49 | PASS | search.password-text | a note with its own password does not match by its text (rows , message 'Nothing in the library matches.')
 - 2026-12-06 11:07:49 | PASS | search.clear | clearing the box shows every row again (rows Work,-Small,Big,Sealed)
+
+## Run 2026-12-06 11:10, 1baa70d
+- 2026-12-06 11:10:03 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:10:06 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:10:06 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:10:07 | FAIL | locklib.search-typed | the search narrows the rows (rows Work,Kept)
+- 2026-12-06 11:10:08 | PASS | locklib.locked | Ctrl+L locks with the panel open
+- 2026-12-06 11:10:08 | FAIL | locklib.rows-gone | the panel holds no rows after the lock (rows Work,Kept)
+- 2026-12-06 11:10:08 | PASS | locklib.search-gone | no edit box holds the search text after the lock (texts '|')
+
+## Run 2026-12-06 11:11, 1baa70d
+- 2026-12-06 11:11:40 | PASS | search.setup | three notes are put away and the search box shows (rows Work,-Small,Big,Sealed)
+- 2026-12-06 11:11:40 | PASS | search.text | text in a note on a shelf matches and keeps the shelf (rows Work,-Small)
+- 2026-12-06 11:11:41 | PASS | search.text-case | text matches in any case (rows Big)
+- 2026-12-06 11:11:42 | PASS | search.name | a note name matches (rows Sealed)
+- 2026-12-06 11:11:43 | PASS | search.shelf | a shelf name matches and keeps what is on it (rows Work,-Small)
+- 2026-12-06 11:11:43 | PASS | search.password-text | a note with its own password does not match by its text (rows , message 'Nothing in the library matches.')
+- 2026-12-06 11:11:44 | PASS | search.clear | clearing the box shows every row again (rows Work,-Small,Big,Sealed)
+
+## Run 2026-12-06 11:14, 1baa70d
+- 2026-12-06 11:14:41 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:14:44 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:14:44 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:14:44 | FAIL | locklib | script error: Argument types do not match
+
+## Run 2026-12-06 11:15, 1baa70d
+- 2026-12-06 11:15:04 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:15:07 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:15:07 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:15:07 | FAIL | locklib.search-typed | the search narrows the rows (rows Work,Kept)
+- 2026-12-06 11:15:09 | PASS | locklib.locked | Ctrl+L locks with the panel open
+- 2026-12-06 11:15:09 | FAIL | locklib.rows-gone | the panel is hidden and holds no rows after the lock (2 rows)
+- 2026-12-06 11:15:09 | PASS | locklib.search-gone | the search box holds no text after the lock (text '')
+
+## Run 2026-12-06 11:19, 1baa70d
+- 2026-12-06 11:19:35 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:19:38 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:19:38 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:19:39 | PASS | locklib.search-typed | the search narrows the rows (rows Kept)
+- 2026-12-06 11:19:40 | FAIL | locklib.rows-gone | the panel is hidden and holds no rows after the lock (1 rows)
+- 2026-12-06 11:19:40 | FAIL | locklib.search-gone | the search box holds no text after the lock (text 'Kept')
+
+## Run 2026-12-06 11:20, 1baa70d
+- 2026-12-06 11:19:56 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:19:59 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:19:59 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:20:00 | PASS | locklib.search-typed | the search narrows the rows (rows Kept)
+- 2026-12-06 11:20:02 | PASS | locklib.rows-gone | the panel is hidden and holds no rows after the lock (0 rows)
+- 2026-12-06 11:20:02 | PASS | locklib.search-gone | the search box holds no text after the lock (text '')
+
+## Run 2026-12-06 11:23, 1baa70d
+- 2026-12-06 11:20:18 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:20:18 | PASS | locklib.on-disk | no file in the vault folder holds a shelf or note name ()
+- 2026-12-06 11:20:21 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:20:21 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:20:22 | PASS | locklib.search-typed | the search narrows the rows (rows Kept)
+- 2026-12-06 11:20:24 | PASS | locklib.rows-gone | the panel is hidden and holds no rows after the lock (0 rows)
+- 2026-12-06 11:20:24 | PASS | locklib.search-gone | the search box holds no text after the lock (text '')
+- 2026-12-06 11:20:28 | PASS | panel.ctrl-o-opens | Ctrl+O narrows the editor (872 to 578) and the empty panel says how to add a note ('The library is empty. To put a note here, right-click its tab and choose Move to library.')
+- 2026-12-06 11:20:28 | PASS | panel.right-side | the panel takes the right side of the window (editor 872 to 578)
+- 2026-12-06 11:20:29 | PASS | panel.ctrl-o-closes | Ctrl+O again closes the panel and gives the editor its width back
+- 2026-12-06 11:20:29 | PASS | panel.button-opens | the open-book button opens the panel
+- 2026-12-06 11:20:30 | PASS | panel.button-closes | the same button closes it
+- 2026-12-06 11:20:38 | PASS | panel.tree | the panel shows the shelf with its two notes by name only (rows: Work,-Budget,-Plans)
+- 2026-12-06 11:20:38 | PASS | panel.empty-message-gone | the empty message is gone once the library holds notes
+- 2026-12-06 11:20:49 | PASS | panel.tooltip-date | a note's tooltip shows its put-away date (saw 'Put away on 2026-12-06', want 2026-12-06)
+- 2026-12-06 11:21:04 | PASS | search.setup | three notes are put away and the search box shows (rows Work,-Small,Big,Sealed)
+- 2026-12-06 11:21:04 | PASS | search.text | text in a note on a shelf matches and keeps the shelf (rows Work,-Small)
+- 2026-12-06 11:21:05 | PASS | search.text-case | text matches in any case (rows Big)
+- 2026-12-06 11:21:06 | PASS | search.name | a note name matches (rows Sealed)
+- 2026-12-06 11:21:07 | PASS | search.shelf | a shelf name matches and keeps what is on it (rows Work,-Small)
+- 2026-12-06 11:21:07 | PASS | search.password-text | a note with its own password does not match by its text (rows , message 'Nothing in the library matches.')
+- 2026-12-06 11:21:08 | PASS | search.clear | clearing the box shows every row again (rows Work,-Small,Big,Sealed)
+- 2026-12-06 11:21:25 | PASS | move.setup | setup (rows Work,-Deep,-Same,Plans,Same)
+- 2026-12-06 11:21:27 | PASS | move.drag-note | dragging Plans onto Work moves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 11:21:29 | PASS | move.name-asks | the same name asks (' Work already holds a note with that name. Move it and rename it?') and No leaves it (rows Work,-Deep,-Plans,-Same,Same)
+- 2026-12-06 11:21:33 | PASS | move.name-renamed | Yes moves it and its name opens for typing (rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 11:21:36 | PASS | move.loop-drag | Work onto Deep is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Work,-Deep,-Other,-Plans,-Same)
+- 2026-12-06 11:21:39 | PASS | move.cut-paste | Ctrl+X on Other, Ctrl+V on Deep moves it (rows Work,-Deep,--Other,-Plans,-Same)
+- 2026-12-06 11:21:41 | PASS | move.drag-shelf-top | Deep dropped below the rows goes to the top (rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 11:21:44 | PASS | move.loop-paste | Work pasted into its own note's shelf is refused (' A shelf can't be moved into itself or one of its own shelves.', rows Deep,-Other,Work,-Plans,-Same)
+- 2026-12-06 11:21:44 | PASS | move.files | no note file moved or lost (files 4)
+- 2026-12-06 11:21:51 | PASS | manage.new-shelf-empty | Ctrl+Shift+N in an empty library adds a shelf and opens its name (rows Work)
+- 2026-12-06 11:21:54 | PASS | manage.new-shelf-inside | Ctrl+Shift+N inside Work adds Deep under it (rows Work,-Deep)
+- 2026-12-06 11:22:01 | PASS | manage.setup | three notes are put away (rows Work,-Deep,-Extra,Plans,Secret)
+- 2026-12-06 11:22:03 | PASS | manage.rename-note | F2 on Plans renames it to Notes (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 11:22:07 | PASS | manage.rename-taken | a taken name is refused (' That name is already used on this shelf. Pick another.', rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 11:22:09 | PASS | manage.rename-empty | an empty name changes nothing (rows Work,-Deep,-Extra,Notes,Secret)
+- 2026-12-06 11:22:11 | PASS | manage.rename-shelf | F2 on a shelf renames it (rows Work,-Deeper,-Extra,Notes,Secret)
+- 2026-12-06 11:22:13 | PASS | manage.delete-note-asks | Del on a note asks (' Delete "Secret"? This can't be undone.') and No keeps it
+- 2026-12-06 11:22:14 | PASS | manage.delete-note | Yes deletes the note and its file (rows Work,-Deeper,-Extra,Notes, files 4 to 3)
+- 2026-12-06 11:22:16 | PASS | manage.delete-shelf-asks | Del on Work asks with a count (' Delete Work and its 1 note and 1 shelf? This can't be undone.') and No keeps it
+- 2026-12-06 11:22:17 | PASS | manage.delete-shelf | Yes deletes the shelf, its shelf and its note (rows Notes, files 3 to 2)
+- 2026-12-06 11:22:20 | PASS | manage.menu-new-shelf | the menu's New shelf adds a shelf (rows Menu,Notes)
+- 2026-12-06 11:22:22 | PASS | manage.menu-rename | the menu's Rename on the row under the pointer renames it (rows Menu2,Notes)
+- 2026-12-06 11:22:23 | PASS | manage.menu-delete | the menu's Delete removes the empty shelf (rows Notes)
+- 2026-12-06 11:22:23 | PASS | manage.files | the note files left match the notes kept (files 2)
+- 2026-12-06 11:22:33 | PASS | open.setup | two notes are in the library and one tab is open (rows Plans,Secret, tabs 1)
+- 2026-12-06 11:22:34 | PASS | open.arrows | Down and Up move the selection (saw Plans, Secret, Plans)
+- 2026-12-06 11:22:35 | PASS | open.enter | Enter on Plans opens it as a second tab and the library keeps one note (tabs 2, rows Secret, visible editors 1)
+- 2026-12-06 11:22:36 | PASS | open.double-click | a double-click opens the other note (tabs 3, rows )
+- 2026-12-06 11:22:36 | PASS | open.password-asked | the password note opens locked and asks for its password
+- 2026-12-06 11:22:40 | PASS | open.password-opens | its own password opens it
+- 2026-12-06 11:22:41 | PASS | open.offers-old | the dialog offers the name the note had (saw 'Plans')
+- 2026-12-06 11:22:45 | PASS | library.setup | the sample opens with 3 tabs and 3 note files (saw 3 and 3)
+- 2026-12-06 11:22:46 | PASS | library.menu-opens | the tab menu's Move to library... opens the dialog
+- 2026-12-06 11:22:46 | PASS | library.opens-empty-top | the name is empty and the top of the library is selected (name '', tree: Library*)
+- 2026-12-06 11:22:47 | PASS | library.empty-refused | OK with no name keeps the dialog open and says so ('Type a name for the note.')
+- 2026-12-06 11:22:47 | PASS | library.new-shelf | New shelf adds a row and opens its name for typing (rows 2, label editors 1)
+- 2026-12-06 11:22:48 | PASS | library.shelf-named | the new shelf is named Work and selected (tree: Library,Work*)
+- 2026-12-06 11:22:50 | PASS | library.moved-closes-tab | OK closes the dialog and the tab (tabs now 2)
+- 2026-12-06 11:22:50 | PASS | library.note-kept | the note's file is still in notes\ (3 files)
+- 2026-12-06 11:22:52 | PASS | library.last-shelf | the shelf used last (Work) is selected and listed beside the top (selected 'Work')
+- 2026-12-06 11:22:52 | PASS | library.name-taken | a name used on the shelf, in other case, keeps the dialog open with a message ('That name is already used on this shelf. Pick another name or shelf.'), tabs still 2
+- 2026-12-06 11:22:53 | PASS | library.cancel | Cancel closes the dialog and leaves the tab
+- 2026-12-06 11:22:57 | PASS | library.one-tab-left | after the second move one tab is left (tabs 1)
+- 2026-12-06 11:23:00 | PASS | library.one-tab-new-note | moving the only tab leaves one new empty note (tabs 1, text '')
+- 2026-12-06 11:23:00 | PASS | library.files-kept | all moved notes' files stay in notes\ (4 files)
+
+## Run 2026-12-06 11:23, 1baa70d
+- 2026-12-06 11:23:10 | PASS | locklib.setup | a shelf and a note are in the library (rows Work,Kept)
+- 2026-12-06 11:23:10 | PASS | locklib.on-disk | no file in the vault folder holds a shelf or note name ()
+- 2026-12-06 11:23:13 | PASS | locklib.write-fails | a rename whose index write fails says so (named True, text ' The library couldn't be saved: Access is denied. (os error 5). Nothing was renamed.')
+- 2026-12-06 11:23:13 | PASS | locklib.nothing-changed | the rows stay as they were (rows Work,Kept)
+- 2026-12-06 11:23:14 | PASS | locklib.search-typed | the search narrows the rows (rows Kept)
+- 2026-12-06 11:23:16 | PASS | locklib.rows-gone | the panel is hidden and holds no rows after the lock (0 rows)
+- 2026-12-06 11:23:16 | PASS | locklib.search-gone | the search box holds no text after the lock (text '')
