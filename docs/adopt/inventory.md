@@ -41,7 +41,7 @@ Feature IDs are new. The README has none.
 | F15 | Recovery key unlock (BIP-39, Argon2id 256 MiB, 3 passes), sets Hello up again afterwards | Built | `src/vault.rs` tests `recovery_key_opens_and_wrong_key_fails`, `set_hello_replaces_the_old_copy`, `real_kdf_params_are_valid` | |
 | F16 | Locking: Ctrl+L, inactivity timer, Windows lock or sleep; drops keys, overwrites editor text, destroys editors | Partial (tested in part) | `src/window/session.rs` `lock`, `note_input`; `src/window.rs` `WM_WTSSESSION_CHANGE`, `WM_POWERBROADCAST`; `tools/memscan.ps1` run on 2026-12-05 (see Build and run) | Timer and Windows lock/sleep are manual checks only. Missing: after a lock, memscan must find no typed note text, including RichEdit freed memory (P0.10) |
 | F17 | Note passwords: set, remove, relock from the tab menu; escrow so the recovery key opens any note | Built | `src/vault.rs` tests `protected_note_opens_with_password_or_recovery_but_not_the_vault_key`, `note_files_hold_no_plaintext_after_protecting`, `old_vaults_get_escrow_on_recovery_unlock`; `src/window/note_lock.rs` | Tab menu flow not run |
-| F18 | Wrong-key backoff (1 s doubling to 5 min, persisted) and erase after N wrong recovery keys | Partial (tested in part) | `src/vault.rs` test `wrong_note_passwords_back_off_and_persist`; `src/window/session.rs` `wrong_recovery_key` | No test covers recovery-key backoff or the erase; only the manual check does |
+| F18 | Wrong-key backoff (1 s doubling to 5 min, persisted) and erase after N wrong recovery keys | Built | `src/vault.rs` `recovery_failed`, tests `wrong_note_passwords_back_off_and_persist`, `wrong_recovery_keys_back_off_and_persist`, `right_recovery_key_resets_the_count`, `nth_wrong_recovery_key_erases_the_vault`; `src/window/session.rs` `wrong_recovery_key` | Wrong-key screen text not run |
 | F19 | Export a note to plain .md, images in a folder beside it, warning first | Partial | `src/window/export.rs` tests `stems_drop_forbidden_characters`, `images_land_beside_the_file_with_working_links`, `a_failed_note_write_leaves_no_images_or_folder`, `a_failed_image_write_keeps_what_was_already_there` | Warning dialog not run. A failed export deletes the files and folder it created and says nothing was left behind (HP-43, tested in temp folders) |
 | F20 | Settings page: lock timer, lock on Windows lock/sleep, hide from screenshots, start at sign-in, shortcut, erase after N | Partial | `src/window/settings.rs`, `src/screens.rs` `settings_layout`; `src/vault.rs` test `headers_from_before_new_settings_still_load` | No run. Missing (P9.6): a "Wrap long lines" switch, on by default, for the F31 editor |
 | F21 | Hide from screen capture (`WDA_EXCLUDEFROMCAPTURE`) | Built (unverified) | `src/window.rs` `apply_capture` | Manual check "Screen capture" |
@@ -126,6 +126,7 @@ Feature IDs are new. The README has none.
 - `src/vault.rs` (`protect_note`, `unprotect_note`, `open_note`, `close_note`, `note_key_from_*`, escrow functions)
 ### F18
 - `src/vault.rs` (`note_failure`, header counters, `wipe`)
+- `src/vault.rs` (`recovery_failed`, `reset_recovery_failures`)
 - `src/window/session.rs` (`wrong_recovery_key`)
 - `src/window/settings.rs` (erase setting)
 ### F19
