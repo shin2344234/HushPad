@@ -1216,7 +1216,7 @@ fn on_drop_files(drop: &ENDROPFILES) {
             ed.select(cp, cp);
         }
     });
-    let mut skipped = 0;
+    let (mut too_big, mut not_image) = (0, 0);
     for i in 0..count {
         let len = unsafe { DragQueryFileW(hdrop, i, None) };
         let mut buf = vec![0u16; len as usize + 1];
@@ -1224,18 +1224,13 @@ fn on_drop_files(drop: &ENDROPFILES) {
             DragQueryFileW(hdrop, i, Some(&mut buf));
         }
         let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-        let small = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= images::DROP_MAX);
-        match small.then(|| std::fs::read(&path).ok()).flatten().and_then(images::prepare) {
-            Some(bytes) => insert_image(&bytes),
-            None => skipped += 1,
+        match images::load_drop(&path) {
+            Ok(bytes) => insert_image(&bytes),
+            Err(images::Skip::TooBig) => too_big += 1,
+            Err(images::Skip::NotImage) => not_image += 1,
         }
     }
-    if skipped > 0 {
-        let text = if skipped == 1 {
-            "That file isn't an image Hushpad can show, so it was skipped.".to_string()
-        } else {
-            format!("{skipped} files aren't images Hushpad can show, so they were skipped.")
-        };
+    if let Some(text) = images::skip_message(too_big, not_image) {
         let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
         unsafe {
             MessageBoxW(Some(main_hwnd()), PCWSTR(wide.as_ptr()), w!("Hushpad"), MB_OK | MB_ICONWARNING);
