@@ -166,7 +166,8 @@ fn cell_target(line: &str, (a, b): (usize, usize)) -> (usize, usize) {
     let lead = cell.len() - cell.trim_start().len();
     let content = cell.trim();
     if content.is_empty() {
-        let at = (a + 1).min(b);
+        // One character in, so a multi-byte blank is never split.
+        let at = (a + cell.chars().next().map_or(0, char::len_utf8)).min(b);
         (at, at)
     } else {
         (a + lead, a + lead + content.len())
@@ -621,5 +622,43 @@ mod tests {
         assert_eq!(run("## Title", Some(heading(&t, (8, 8), 1))), "# Title|");
         assert_eq!(run("## Title", Some(heading(&t, (8, 8), 2))), "Title|");
         assert_eq!(run("## Title", Some(heading(&t, (8, 8), 0))), "Title|");
+    }
+
+    #[test]
+    fn tab_into_a_cell_of_one_wide_blank() {
+        for blank in ['\u{a0}', '\u{3000}', '\u{2028}'] {
+            let text = format!("|a|{blank}|");
+            let e = on_tab(&w(&text), (2, 2), false).expect("tab edit");
+            // The caret sits after the blank, still inside the second cell.
+            let caret = (3 + blank.len_utf16()) as u32;
+            assert_eq!(e.select, (caret, caret), "{blank:?}");
+        }
+    }
+
+    #[test]
+    fn random_text_never_panics() {
+        const POOL: [u16; 16] = [
+            0x7c, 0x20, 0x0d, 0x61, 0x2d, 0x3a, 0xa0, 0x3000, 0x2028, 0x5b, 0x5d, 0x28, 0x29,
+            0xd83d, 0xde00, 0xdc00,
+        ];
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..20_000 {
+            let n = (next() % 40) as usize;
+            let t: Vec<u16> = (0..n).map(|_| POOL[(next() % 16) as usize]).collect();
+            let a = (next() % (n as u64 + 1)) as u32;
+            let b = (next() % (n as u64 + 1)) as u32;
+            let sel = (a.min(b), a.max(b));
+            let _ = on_enter(&t, sel, false);
+            let _ = on_enter(&t, sel, true);
+            let _ = on_tab(&t, sel, false);
+            let _ = on_tab(&t, sel, true);
+            let _ = paste_link(&t, sel, "https://a.io");
+        }
     }
 }
