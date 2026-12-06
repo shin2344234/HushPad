@@ -141,3 +141,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 ## HP-24 (2026-12-06)
 
 Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran, in this worktree. The new tests touch no file outside a temp vault folder that the test helper removes. No processes were started and no files were moved.
+
+## HP-30 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran, in this worktree. No processes were started and no files were moved.

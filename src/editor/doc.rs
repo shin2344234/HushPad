@@ -665,6 +665,55 @@ impl Document {
         Ok(true)
     }
 
+    /// The note as find and Search all read it: UTF-16 with one CR for each line break, the same
+    /// units `search::find_all` and `search::snippet` take. The copy wipes on drop.
+    pub fn search_units(&self) -> Zeroizing<Vec<u16>> {
+        Zeroizing::new(rule_units(self.buf.as_str()).0)
+    }
+
+    /// The selection as `(start, end)` in UTF-16 units of `search_units`, the caret twice when
+    /// nothing is selected.
+    pub fn selection_units(&self) -> (u32, u32) {
+        let (units, at) = rule_units(self.buf.as_str());
+        let units = Zeroizing::new(units);
+        let unit_of = |byte: usize| at.partition_point(|b| *b < byte).min(units.len()) as u32;
+        let (a, b) = self.selection().map_or((self.offset(), self.offset()), |r| (r.start, r.end));
+        (unit_of(a), unit_of(b))
+    }
+
+    /// Selects a range given in UTF-16 units of `search_units` and scrolls to show it.
+    /// The caret ends at `end`, so Shift+arrows grow the match from there.
+    pub fn select_and_reveal(&mut self, start: u32, end: u32) {
+        let (units, at) = rule_units(self.buf.as_str());
+        let _wipe = Zeroizing::new(units);
+        let byte = |u: u32| at[(u as usize).min(at.len() - 1)];
+        let (from, to) = (byte(start), byte(end));
+        self.rect = None;
+        self.caret = CaretState::at(self.locate(to));
+        self.anchor = (from != to).then_some(from);
+        self.reveal();
+    }
+
+    /// Finds `needle`, ignoring case, after `from` (or before it when `forward` is false), in
+    /// units of `search_units`. It wraps around the end of the note. Returns the match range.
+    pub fn find(&self, needle: &[u16], from: u32, forward: bool) -> Option<(u32, u32)> {
+        let units = self.search_units();
+        let all = crate::search::find_all(&units, needle, usize::MAX);
+        if forward {
+            all.iter().find(|m| m.0 >= from).or(all.first()).copied()
+        } else {
+            all.iter().rev().find(|m| m.1 <= from).or(all.last()).copied()
+        }
+    }
+
+    /// Counts the matches of `needle` and says which one starts at `at`, 1-based, 0 for none.
+    /// The count stops at 10000.
+    pub fn count_matches(&self, needle: &[u16], at: u32) -> (usize, usize) {
+        let units = self.search_units();
+        let all = crate::search::find_all(&units, needle, 10_000);
+        (all.len(), all.iter().position(|m| m.0 == at).map_or(0, |i| i + 1))
+    }
+
     /// Counts a left press toward a double or triple click. `time` is in ms.
     pub fn count_click(&mut self, time: u32, x: i32, y: i32, max_ms: u32, max_dist: i32) -> u32 {
         self.clicks.register(time, x, y, max_ms, max_dist)
@@ -1036,6 +1085,72 @@ mod tests {
         for u in s.encode_utf16() {
             d.char(u).unwrap();
         }
+    }
+
+    fn find_text(d: &Document, needle: &str, from: u32, forward: bool) -> Option<(u32, u32)> {
+        let n: Vec<u16> = needle.encode_utf16().collect();
+        d.find(&n, from, forward)
+    }
+
+    #[test]
+    fn find_steps_forward_and_back_and_wraps() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "Cat sat\nthe CAT\ncat");
+        // 0..3, 12..15, 16..19 in units, with a CR for each line break.
+        assert_eq!(find_text(&d, "cat", 0, true), Some((0, 3)));
+        assert_eq!(find_text(&d, "cat", 3, true), Some((12, 15)));
+        assert_eq!(find_text(&d, "cat", 15, true), Some((16, 19)));
+        // F3 on the last match goes to the first.
+        assert_eq!(find_text(&d, "cat", 19, true), Some((0, 3)));
+        // Shift+F3 goes back, and from the first match wraps to the last.
+        assert_eq!(find_text(&d, "cat", 16, false), Some((12, 15)));
+        assert_eq!(find_text(&d, "cat", 0, false), Some((16, 19)));
+        assert_eq!(find_text(&d, "dog", 0, true), None);
+        assert_eq!(find_text(&d, "dog", 0, false), None);
+    }
+
+    #[test]
+    fn count_matches_says_which_one_is_selected() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "a b a b a");
+        let n: Vec<u16> = "a".encode_utf16().collect();
+        assert_eq!(d.count_matches(&n, 4), (3, 2));
+        assert_eq!(d.count_matches(&n, 8), (3, 3));
+        assert_eq!(d.count_matches(&n, 0), (3, 1));
+        assert_eq!(d.count_matches(&n, 1), (3, 0));
+        let none: Vec<u16> = "z".encode_utf16().collect();
+        assert_eq!(d.count_matches(&none, 0), (0, 0));
+    }
+
+    #[test]
+    fn select_and_reveal_works_in_utf16_units_past_emoji() {
+        let mut d = doc(400.0);
+        type_str(&mut d, "😀 one\ntwo");
+        // The emoji is two units and four bytes; "one" is units 3..6, bytes 5..8; "two" is units 7..10.
+        d.select_and_reveal(3, 6);
+        assert_eq!(d.selection(), Some(5..8));
+        assert_eq!(d.selection_units(), (3, 6));
+        assert_eq!(d.offset(), 8);
+        d.select_and_reveal(7, 10);
+        assert_eq!(d.selection(), Some(9..12));
+        // A collapsed range puts the caret there and selects nothing.
+        d.select_and_reveal(3, 3);
+        assert_eq!(d.selection(), None);
+        assert_eq!(d.selection_units(), (3, 3));
+    }
+
+    #[test]
+    fn find_scrolls_to_a_match_below_the_view() {
+        let mut d = doc(400.0);
+        d.set_view_height(100.0);
+        let lines: Vec<String> = (0..60).map(|i| format!("line {i}")).collect();
+        type_str(&mut d, &lines.join("\n"));
+        d.select_and_reveal(0, 0);
+        let top = d.top();
+        let n: Vec<u16> = "line 55".encode_utf16().collect();
+        let (a, b) = d.find(&n, 0, true).unwrap();
+        d.select_and_reveal(a, b);
+        assert!(d.top() > top, "the view scrolled down to the match");
     }
 
     #[test]
