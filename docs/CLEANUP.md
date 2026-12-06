@@ -157,3 +157,7 @@ Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo 
 
 - `src/grid.rs`, the GDI table overlay of the RichEdit editor. Dead after the switch. Moved to `C:\working\_archive\note master\HP-32\grid.rs`. Bring it back with `Move-Item 'C:\working\_archive\note master\HP-32\grid.rs' 'C:\working\note master\src\grid.rs'` and `mod grid;` in `src/main.rs`.
 - A debug run of `hushpad.exe --sample` was started to check that `Msftedit.dll` is not loaded and that the window paints. It was stopped by its PID. No other process started.
+
+## HP-46 (2026-12-06)
+
+Nothing needed cleaning. Only `cargo test` and `cargo build --release` ran. The tests use temp folders that each test removes. No processes were started and no files were moved.
