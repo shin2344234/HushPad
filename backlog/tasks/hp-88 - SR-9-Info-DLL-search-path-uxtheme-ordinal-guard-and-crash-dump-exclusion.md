@@ -1,9 +1,10 @@
 ---
 id: HP-88
 title: 'SR-9 (Info): DLL search path, uxtheme ordinal guard and crash dump exclusion'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:29:20Z'
+updated_date: '2026-12-06T20:02:23Z'
 labels:
   - security
   - sr-info
@@ -35,3 +36,9 @@ The review (SR-9 items 2, 3 and 5) listed hardening gaps. uxtheme.dll and window
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Files: src/main.rs, src/window/library_panel.rs, README.md. 1) SetDefaultDllDirectories(SYSTEM32) first in main. 2) Guard uxtheme ordinals 135/136 by build >= 18362 via RtlGetVersion, unit test. 3) README note: crash dumps may hold note text (control.rs is held by HP-83).
+<!-- SECTION:PLAN:END -->
