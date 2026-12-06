@@ -48,6 +48,13 @@ pub struct Picture {
     pixels: Zeroizing<Vec<u8>>,
 }
 
+impl Picture {
+    /// The decoded pixels as premultiplied 32-bit BGRA, top-down: width, height, bytes.
+    pub fn bgra(&self) -> (u32, u32, &[u8]) {
+        (self.pix_w, self.pix_h, &self.pixels)
+    }
+}
+
 fn factory() -> Option<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() }
 }
@@ -306,6 +313,20 @@ pub fn sample_png() -> Vec<u8> {
         }
     }
     bmp_from_dib(&dib).and_then(|bmp| to_png(&bmp, 4096)).unwrap_or_default()
+}
+
+/// A `w` by 1 gray PNG, for tests of how a picture is sized and shown.
+#[cfg(test)]
+pub fn test_png(w: i32, h: i32) -> Vec<u8> {
+    let mut dib = Vec::new();
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&w.to_le_bytes());
+    dib.extend_from_slice(&h.to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&[0; 24]);
+    dib.extend(std::iter::repeat_n(0x80u8, (w * h * 4) as usize));
+    bmp_from_dib(&dib).and_then(|bmp| to_png(&bmp, 8192)).unwrap_or_default()
 }
 
 /// Draws `pic` scaled into `r`.

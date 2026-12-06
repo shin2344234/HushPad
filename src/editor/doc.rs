@@ -12,11 +12,14 @@ use zeroize::Zeroizing;
 
 use super::buffer::Buffer;
 use super::caret::{Caret, CaretKey, CaretState, caret_x, hit_test};
+use super::image::{self, Pictures, Shown};
 use super::inline;
 use super::render::{HIDE, MARKER, Renderer, ShapedLine};
 use super::scroll::Scroll;
 use super::table::{self, Table};
 use super::undo::{Edit, History, Kind};
+use crate::images::{self, Picture};
+use crate::vault::ImageSource;
 
 /// Joins the UTF-16 units of WM_CHAR into characters. A character outside the
 /// basic plane, such as an emoji from the Win+. panel, arrives as two units.
@@ -54,6 +57,12 @@ pub struct Document {
     reveal: std::ops::Range<usize>,
     /// The tables of the last parse. A table draws as a grid, its source hidden, unless the caret is in it.
     tables: Vec<Table>,
+    /// The images alone on their line that have a picture. Each draws as a picture, its source hidden, unless the caret is on its line.
+    images: Vec<Shown>,
+    /// Reads this note's encrypted images. None while the note is locked.
+    source: Option<ImageSource>,
+    /// Decoded pictures by id, at most 2560 pixels on the longest side.
+    pictures: Pictures,
     caret: CaretState,
     scroll: Scroll,
     view_h: f32,
@@ -89,6 +98,9 @@ impl Document {
             looks: Vec::new(),
             reveal: 0..1,
             tables: Vec::new(),
+            images: Vec::new(),
+            source: None,
+            pictures: Pictures::new(),
             caret: CaretState::default(),
             scroll: Scroll::default(),
             view_h: 0.0,
@@ -135,6 +147,33 @@ impl Document {
         (0..tops.len())
             .map(|k| (tops[k] as f32 * lh, tops.get(k + 1).copied().unwrap_or(after) as f32 * lh))
             .collect()
+    }
+
+    /// The note's images that have a picture. Draw the ones whose `grid` is set with `image::draw`.
+    pub fn picture_count(&self) -> usize {
+        self.pictures.len()
+    }
+
+    pub fn images(&self) -> &[Shown] {
+        &self.images
+    }
+
+    /// The decoded picture for image `i`.
+    pub fn picture(&self, i: usize) -> Option<&Picture> {
+        self.pictures.get(&self.images[i].id)?.as_ref()
+    }
+
+    /// Where image `i` draws: its top in pixels of text above the view's top edge.
+    pub fn image_top(&self, i: usize) -> f32 {
+        self.locate(self.images[i].start).row as f32 * self.renderer.line_height()
+    }
+
+    /// Sets where this note's images are read from, and draws the ones it finds.
+    pub fn set_images(&mut self, source: Option<ImageSource>) -> Result<()> {
+        self.source = source;
+        self.pictures.clear();
+        let at = self.offset();
+        self.reshape(at)
     }
 
     /// Pixels of text above the top of the view.
@@ -208,7 +247,7 @@ impl Document {
     /// The caret, the selection and the offsets stay on the same text.
     fn show_syntax(&mut self) {
         let at = self.offset();
-        let moved = self.sync_tables(at);
+        let moved = self.sync_tables(at) | self.sync_images(at);
         let line = line_span(self.buf.as_str(), at);
         if line == self.reveal && !moved {
             return;
@@ -234,6 +273,36 @@ impl Document {
             }
         }
         changed
+    }
+
+    /// Hides each image line's source while its picture draws, and shows it while the caret is on the line.
+    /// Returns true when an image changed between the two.
+    fn sync_images(&mut self, at: usize) -> bool {
+        let mut changed = false;
+        for i in &mut self.images {
+            let grid = !(i.start <= at && at <= i.end);
+            changed |= grid != i.grid;
+            i.grid = grid;
+            for l in &mut self.looks[i.start.min(i.end)..i.end] {
+                *l = if grid { *l | HIDE } else { *l & !HIDE };
+            }
+        }
+        changed
+    }
+
+    /// Decodes the pictures the note refers to that are not decoded yet, and forgets the rest so their pixels get wiped.
+    fn load_pictures(source: &Option<ImageSource>, pictures: &mut Pictures, parsed: &crate::markdown::Doc) {
+        let Some(source) = source else {
+            pictures.clear();
+            return;
+        };
+        for image in &parsed.images {
+            if !pictures.contains_key(&image.id) {
+                let picture = source.load(&image.id).and_then(|bytes| images::decode(&bytes));
+                pictures.insert(image.id.clone(), picture);
+            }
+        }
+        pictures.retain(|id, _| parsed.images.iter().any(|i| &i.id == id));
     }
 
     /// Turns the wheel by `delta` (WM_MOUSEWHEEL units) at `lines` per notch.
@@ -270,11 +339,21 @@ impl Document {
     /// Shapes the rows from the text, the style flags and the revealed line.
     fn shape_rows(&self) -> Result<Vec<ShapedLine>> {
         let text = self.buf.as_str();
-        if self.wrap {
+        let mut rows = if self.wrap {
             self.renderer.shape_wrapped_styled(text, &self.looks, &self.reveal, self.width)
         } else {
             self.renderer.shape_styled(text, &self.looks, &self.reveal)
+        }?;
+        // A drawn picture is taller than its hidden line, so blank rows under the line make room.
+        // A blank row's offset is its line's end, so a caret that lands in one is on the image line.
+        for img in self.images.iter().filter(|i| i.grid).rev() {
+            let first = rows.partition_point(|r| r.first() <= img.start as u32).saturating_sub(1);
+            let last = rows.partition_point(|r| r.first() <= img.end as u32).saturating_sub(1);
+            let spare = img.rows.saturating_sub(last - first + 1);
+            let at = last + 1;
+            rows.splice(at..at, (0..spare).map(|_| ShapedLine { end: img.end as u32, ..ShapedLine::default() }));
         }
+        Ok(rows)
     }
 
     fn reshape(&mut self, caret_at: usize) -> Result<()> {
@@ -283,9 +362,14 @@ impl Document {
         let source = crate::secret::replace(text, "\r\n", " \n");
         let parsed = crate::markdown::parse(&source);
         self.looks = inline::looks(text, &parsed);
-        self.tables = table::build(&self.renderer, &parsed, &inline::byte_map(text))?;
+        let bytes = inline::byte_map(text);
+        self.tables = table::build(&self.renderer, &parsed, &bytes)?;
+        Self::load_pictures(&self.source, &mut self.pictures, &parsed);
+        let (em, lh) = (self.renderer.em(), self.renderer.line_height());
+        self.images = image::build(&parsed, &bytes, &self.pictures, self.width, em, lh);
         self.reveal = line_span(text, caret_at);
         self.sync_tables(caret_at);
+        self.sync_images(caret_at);
         self.rows = self.shape_rows()?;
         self.caret = CaretState::at(self.locate(caret_at));
         self.anchor = None;
@@ -449,6 +533,14 @@ impl Document {
         edits.push(Edit::insert(at, text));
         self.history.record(Kind::Other, edits, before, at + text.len());
         self.changed(at + text.len())
+    }
+
+    /// Puts `![image](nm:id)` on a line of its own at the caret, in place of a selected range.
+    /// The caret ends on the line after it.
+    pub fn insert_image(&mut self, id: &str) -> Result<()> {
+        let at = self.selection().map_or(self.offset(), |r| r.start);
+        let lead = if at > 0 && !self.buf.as_str()[..at].ends_with('\n') { "\n" } else { "" };
+        self.paste(&format!("{lead}![image](nm:{id})\n"))
     }
 
     /// The byte offset nearest to a point, given in view pixels from the text
@@ -657,6 +749,9 @@ impl Document {
         self.rows = vec![ShapedLine::default()];
         self.looks = Vec::new();
         self.tables = Vec::new();
+        self.images = Vec::new();
+        self.source = None;
+        self.pictures.clear();
         self.reveal = 0..1;
         self.caret = CaretState::default();
         self.scroll = Scroll::default();
@@ -1237,6 +1332,109 @@ mod tests {
         assert!(d.tables()[0].grid && hidden(&d, 3));
         d.wipe();
         assert!(d.tables().is_empty());
+    }
+
+    /// A vault in a temporary folder holding one image of `w` by `h`, and a source that reads it.
+    fn vault_with_image(w: i32, h: i32) -> (std::path::PathBuf, String, ImageSource) {
+        use crate::vault::{KdfParams, Vault};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let note = "a".repeat(32);
+        let dir = std::env::temp_dir().join(format!("hp28-{}-{w}x{h}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut vault = Vault::create(&dir, &[1u8; 32], KdfParams { m_kib: 64, t: 1, p: 1 }).unwrap();
+        let id = vault.save_image(&note, &crate::images::test_png(w, h)).unwrap();
+        let source = vault.image_source(&note).unwrap();
+        (dir, id, source)
+    }
+
+    #[test]
+    fn an_image_line_draws_as_a_picture_until_the_caret_is_on_it() {
+        let (dir, id, source) = vault_with_image(100, 60);
+        let mut d = doc(600.0);
+        d.set_images(Some(source)).unwrap();
+        type_str(&mut d, &format!("top\r![image](nm:{id})\rend"));
+        let lh = d.renderer().line_height();
+        // The caret is on the last line: the picture draws over its hidden line, which keeps its glyphs.
+        assert_eq!(d.images().len(), 1);
+        let img = &d.images()[0];
+        assert!(img.grid);
+        assert_eq!((img.w, img.h), (100.0, 60.0));
+        assert!(d.picture(0).is_some());
+        assert!(d.rows()[1].look.iter().all(|l| l & HIDE != 0));
+        assert_eq!(d.rows()[1].glyphs.len(), format!("![image](nm:{id})").len());
+        // Blank rows under the line make room for the picture and its gap, and the text below follows them.
+        let room = img.rows;
+        assert!(room >= 3 && room as f32 * lh >= 60.0);
+        assert_eq!(d.rows().len(), 1 + room + 1);
+        assert_eq!(d.image_top(0), lh);
+        let end = d.rows().last().unwrap();
+        assert_eq!(&d.text()[end.first() as usize..], "end");
+        // Moving the caret onto the line shows its markdown and drops the picture's room.
+        d.key(CaretKey::Up, 3);
+        assert!(!d.images()[0].grid);
+        assert_eq!(d.rows().len(), 3);
+        assert!(d.rows()[1].look.iter().all(|l| l & HIDE == 0));
+        // Moving off draws it again.
+        d.key(CaretKey::Down, 3);
+        assert!(d.images()[0].grid && d.rows().len() > 3);
+        // Walking down into the picture's blank rows puts the caret on the image line.
+        d.key(CaretKey::Up, 3);
+        d.key(CaretKey::Up, 3);
+        d.key(CaretKey::Down, 3);
+        assert!(!d.images()[0].grid);
+        d.wipe();
+        assert!(d.images().is_empty() && d.picture_count() == 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_missing_or_locked_picture_leaves_the_line_as_text() {
+        let (dir, id, source) = vault_with_image(10, 10);
+        let mut d = doc(600.0);
+        type_str(&mut d, &format!("![image](nm:{id})\rx"));
+        assert!(d.images().is_empty(), "no source while locked");
+        assert!(d.rows()[0].look.iter().all(|l| l & HIDE == 0));
+        d.set_images(Some(source)).unwrap();
+        assert_eq!(d.images().len(), 1);
+        // An image that is not in the vault is not drawn either.
+        type_str(&mut d, &format!("\r![image](nm:{})\rz", "b".repeat(32)));
+        assert_eq!(d.images().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_pasted_image_goes_on_a_line_of_its_own_and_shows() {
+        let (dir, id, source) = vault_with_image(50, 40);
+        let mut d = doc(600.0);
+        d.set_images(Some(source)).unwrap();
+        type_str(&mut d, "before");
+        d.insert_image(&id).unwrap();
+        assert_eq!(d.text(), format!("before\n![image](nm:{id})\n"));
+        assert_eq!(d.images().len(), 1);
+        assert!(d.images()[0].grid, "the caret is on the line below");
+        // On an empty line it needs no extra break.
+        d.insert_image(&id).unwrap();
+        assert_eq!(d.text(), format!("before\n![image](nm:{id})\n![image](nm:{id})\n"));
+        assert_eq!(d.images().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_big_image_is_decoded_at_2560_pixels_at_most_and_shown_to_fit() {
+        let (dir, id, source) = vault_with_image(5000, 1);
+        let mut d = doc(600.0);
+        d.set_images(Some(source)).unwrap();
+        type_str(&mut d, &format!("![image](nm:{id})\rx"));
+        let (pw, ph, pixels) = d.picture(0).unwrap().bgra();
+        assert_eq!((pw, ph, pixels.len()), (2560, 1, 2560 * 4));
+        // Shown no wider than the view less its side room.
+        assert!(d.images()[0].w <= 600.0);
+        // A narrower view shrinks it again.
+        d.resize(300.0).unwrap();
+        assert!(d.images()[0].w <= 300.0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
