@@ -38,6 +38,7 @@ public static class Hp {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, string l);
     [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -205,10 +206,24 @@ function Start-App([int]$tab = 0, [string]$vault = "") {
     Focus-App
 }
 function Stop-App {
-    if ($script:proc -and -not $script:proc.HasExited) { Stop-Process -Id $script:proc.Id -Force }
+    if ($script:proc -and -not $script:proc.HasExited) {
+        Stop-Process -Id $script:proc.Id -Force
+        # Stop-Process returns before the process is gone, and the next Start-App would see it.
+        if (-not $script:proc.WaitForExit(10000)) { throw "Hushpad (PID $($script:proc.Id)) did not exit within 10 s" }
+    }
     $script:proc = $null
 }
-function Focus-App { [void][Hp]::SetForegroundWindow($script:hwnd); Start-Sleep -Milliseconds 300 }
+# Windows refuses SetForegroundWindow while another app holds the foreground, and the
+# keys and clicks that follow then go elsewhere. An Alt tap lifts that lock, so retry with one.
+function Focus-App {
+    for ($i = 0; $i -lt 5; $i++) {
+        [void][Hp]::SetForegroundWindow($script:hwnd)
+        Start-Sleep -Milliseconds 300
+        if ([Hp]::GetForegroundWindow() -eq $script:hwnd) { return }
+        [Hp]::Key(0x12)
+    }
+    throw "Hushpad could not take the foreground. Leave the keyboard, mouse and other windows alone during the run."
+}
 
 # Client coordinates in the settings and tab layout were read off a window at 96 dpi;
 # scale them to this window's dpi.
