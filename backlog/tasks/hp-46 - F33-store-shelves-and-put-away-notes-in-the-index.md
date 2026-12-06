@@ -51,5 +51,5 @@ Files: src/vault.rs
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Index now holds shelves, library records and last_shelf; add_shelf, move_to_library and move_from_library each do one index write and restore memory on failure. Tests: nesting, move in/out/reload, locks and images, failed write, no plaintext. cargo test 197 pass, release build no new warnings. See D-200.
+Index now holds shelves, library records and last_shelf; add_shelf, move_to_library and move_from_library each do one index write and restore memory on failure. Tests: nesting, move in/out/reload, locks and images, failed write, no plaintext. cargo test 197 pass, release build no new warnings. See D-201.
 <!-- SECTION:FINAL_SUMMARY:END -->
