@@ -1,9 +1,10 @@
 ---
 id: HP-81
 title: 'SR-2 (Medium): wipe the recovery phrase and passwords from EDIT controls'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-06T19:28:53Z'
+updated_date: '2026-12-06T20:12:39Z'
 labels:
   - security
   - sr-medium
