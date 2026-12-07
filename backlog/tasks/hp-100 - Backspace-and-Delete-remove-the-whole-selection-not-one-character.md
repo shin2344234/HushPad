@@ -1,9 +1,10 @@
 ---
 id: HP-100
 title: Backspace and Delete remove the whole selection, not one character
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-07T00:25:32Z'
+updated_date: '2026-12-07T00:26:14Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -32,3 +33,9 @@ Seth found on 7 December 2026: Ctrl+A then Backspace or Delete removes one chara
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Document::insert, backspace and delete call cut_selection first (shared removal, one undo step). insert replaces a selection as one step with the typed text. 2. Ctrl+Backspace/Ctrl+Delete do not exist (WM_CHAR 0x7F is ignored, Ctrl+Delete is not handled), so nothing to change there. 3. Unit tests in doc.rs and control.rs.
+<!-- SECTION:PLAN:END -->
