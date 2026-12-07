@@ -371,7 +371,15 @@ impl Document {
 
     /// Turns the wheel by `delta` (WM_MOUSEWHEEL units) at `lines` per notch.
     pub fn wheel(&mut self, delta: i32, lines: u32) {
-        self.scroll.wheel(delta, lines, self.renderer.line_height(), self.content_h(), self.view_h);
+        self.scroll.wheel(delta, lines, &self.tops, self.view_h);
+    }
+
+    /// How many rows fit in the view when counted down from the caret row, at
+    /// least one. Rows differ in height, so this is not the view over the line height.
+    pub fn page_rows(&self) -> usize {
+        let from = self.tops[self.caret.caret.row];
+        let fit = self.tops.partition_point(|t| *t <= from + self.view_h);
+        fit.saturating_sub(self.caret.caret.row + 1).max(1)
     }
 
     /// The caret as a byte offset into the text.

@@ -840,20 +840,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     && !down(VK_CONTROL)
                     && !down(VK_MENU)
                 {
-                    let mut rc = Default::default();
-                    let _ = unsafe { GetClientRect(hwnd, &mut rc) };
-                    let rows = (rc.bottom - rc.top) as f32 / d.renderer().line_height();
-                    d.select_key(key, rows as usize);
+                    let rows = d.page_rows();
+                    d.select_key(key, rows);
                     sync_bar(hwnd);
                     return LRESULT(0);
                 }
                 if let Some(key) = caret_key(vk)
                     && plain
                 {
-                    let mut rc = Default::default();
-                    let _ = unsafe { GetClientRect(hwnd, &mut rc) };
-                    let rows = (rc.bottom - rc.top) as f32 / d.renderer().line_height();
-                    d.key(key, rows as usize);
+                    let rows = d.page_rows();
+                    d.key(key, rows);
                     sync_bar(hwnd);
                     return LRESULT(0);
                 }
@@ -1545,7 +1541,10 @@ some text");
         // One notch up (positive delta) scrolls the Windows lines-per-notch setting.
         send(hwnd, WM_MOUSEWHEEL, (120usize << 16) & 0xFFFF_0000, 0);
         let moved = before - doc(hwnd).unwrap().top();
-        assert!((moved - wheel_lines() as f32 * lh).abs() < 0.01 || doc(hwnd).unwrap().top() == 0.0);
+        // The view was cut off mid-row, so the notch lands on a row top within the setting.
+        let top = doc(hwnd).unwrap().top();
+        assert!((top / lh - (top / lh).round()).abs() < 0.01 || top == 0.0);
+        assert!(moved > (wheel_lines() as f32 - 1.0) * lh - 0.01 && moved <= wheel_lines() as f32 * lh + 0.01);
         assert_eq!(wheel_delta((0xFF88usize) << 16), -120);
         // Typing brings the caret back into view.
         type_str(hwnd, "z");
