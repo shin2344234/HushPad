@@ -2,6 +2,7 @@
 name = "hushpad"
 version = "1.0.1"
 edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 argon2 = "0.6"

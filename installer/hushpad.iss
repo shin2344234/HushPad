@@ -43,6 +43,7 @@ Name: "startup"; Description: "Start Hushpad when I sign in"
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE.md"; DestDir: "{app}\licenses"; DestName: "hushpad.txt"
 Source: "..\assets\fluent-emoji\LICENSE"; DestDir: "{app}\licenses"; DestName: "fluent-emoji.txt"
 
 [Icons]

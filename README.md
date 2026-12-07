@@ -1,10 +1,14 @@
 # Hushpad
 
-If Hushpad is useful to you, you can buy me a coffee at [buymeacoffee.com/sethwalker234](https://buymeacoffee.com/sethwalker234).
-
 Hushpad is a small, locked-down notes app for Windows 11. I wrote it to keep notes on my work PC that nobody but me can read. Every note is encrypted on disk, and only my Windows Hello sign-in or my 24-word recovery key can open them. IT, a backup, or anyone who copies the folder gets only encrypted files.
 
 That protection covers notes at rest. While Hushpad is unlocked, software with admin rights on the PC can read the screen and memory like it can for any app. Hushpad locks itself when idle to keep that window short. The [security section](#security) lists exactly what it does and doesn't defend against.
+
+[![Download Hushpad for Windows 11](https://img.shields.io/badge/Download-Hushpad%20for%20Windows%2011-2563eb?style=for-the-badge&logo=windows)](https://github.com/shin2344234/HushPad/releases/latest)
+
+On the download page, click `hushpad-setup-<version>.exe` under Assets and run it. No admin rights or GitHub account needed.
+
+![A note in Hushpad with headings, tasks, a table, links, a quote and a code block](docs/screenshots/note.png)
 
 What stands out:
 
@@ -20,9 +24,15 @@ What stands out:
 - Markdown editor. Headings, lists, tasks, tables, links and pasted images render as you type, in tabs, with search across all notes.
 - One shortcut. Ctrl+Alt+D shows and hides it from anywhere.
 
+| A note with its own password | Search across all notes |
+|---|---|
+| ![The password panel of a locked note](docs/screenshots/locked-note.png) | ![Search results for "budget" across all notes](docs/screenshots/search.png) |
+
+The screenshots come from a debug build's throwaway `--sample` vault filled with made-up notes.
+
 ## Install
 
-Run `hushpad-setup-<version>.exe`. It installs into `%LOCALAPPDATA%\Programs\Hushpad` for your account only and needs no admin rights. By default it starts hidden in the tray when you sign in.
+Download `hushpad-setup-<version>.exe` from the [latest release](https://github.com/shin2344234/HushPad/releases/latest) and run it. It installs into `%LOCALAPPDATA%\Programs\Hushpad` for your account only and needs no admin rights. By default it starts hidden in the tray when you sign in.
 
 To uninstall, go to Settings > Apps. The uninstaller asks whether to delete your notes, and the default is No.
 
@@ -140,3 +150,11 @@ Start Hushpad from Explorer or a normal terminal. Some packaged apps redirect `%
 ## Icon
 
 The icon is the Locked with pen emoji from Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji), under the MIT license in [assets/fluent-emoji/LICENSE](assets/fluent-emoji/LICENSE). Rebuild `assets/hushpad.ico` with `python tools/make-icon.py`.
+
+## License
+
+Hushpad's source is public under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You can read, build, change and share it for any noncommercial purpose, including personal use and use by charities, schools and government bodies. Selling it, or using it in a business, needs a separate commercial license from me. Contact me through [my GitHub profile](https://github.com/shin2344234) to arrange one. The icon has its own MIT license, described above.
+
+## Support
+
+If Hushpad is useful to you, you can buy me a coffee at [buymeacoffee.com/sethwalker234](https://buymeacoffee.com/sethwalker234).
