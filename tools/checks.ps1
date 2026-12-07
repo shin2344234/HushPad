@@ -718,7 +718,7 @@ $checks["passwords"] = {
     Start-Sleep -Seconds 2
     [Hp]::SetText($edits[0], "sample")
     Submit-Edit $edits[0]
-    Start-Sleep -Seconds 3
+    Start-Sleep -Seconds 6
     Expect "passwords.opens" ((Is-Unlocked) -and (Note-Text).Contains("Groceries")) "the right password opens the note"
     # Lock this note from the tab menu: Export, Move to library, Lock this note, Remove password, Delete.
     Tab-Menu 1 3
@@ -760,7 +760,7 @@ $checks["passwords"] = {
         if ($edits.Count) {
             [Hp]::SetText($edits[0], "correct horse")
             Submit-Edit $edits[0]
-            Start-Sleep -Seconds 4
+            Start-Sleep -Seconds 8
         }
         Expect "passwords.set-opens" ((Is-Unlocked) -and (Note-Text).Contains("Plain first line")) "the password just set opens the note"
     }

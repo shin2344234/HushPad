@@ -1989,3 +1989,69 @@ Seth ran the human list in docs/manual-checks.md on the release build and on the
 - 2026-12-06 17:13:57 | PASS | human.installer-3 | installer-3 passed by hand
 - 2026-12-06 17:13:57 | PASS | human.installer-4 | installer-4 passed by hand
 - 2026-12-06 17:13:57 | PASS | human.installer-5 | the Yes uninstall removed the vault folder. The first restore brought back an October vault because the backup copy nested inside an old Desktop\Hushpad-backup folder. That was a mistake in the given command, not the app. With today's vault restored, Hushpad opened with Hello
+
+## Run 2026-12-06 18:32, d779b1a
+- 2026-12-06 18:31:39 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 18:31:41 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 18:31:48 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 18:31:51 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 18:31:57 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 18:31:59 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 18:32:03 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 18:32:19 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 18:32:26 | FAIL | passwords.set-opens | the password just set opens the note
+
+## Run 2026-12-06 18:33, d779b1a
+- 2026-12-06 18:32:35 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 18:32:37 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 18:32:44 | FAIL | passwords.opens | the right password opens the note
+- 2026-12-06 18:32:47 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 18:32:53 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 18:32:55 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 18:32:59 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 18:33:16 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 18:33:26 | PASS | passwords.set-opens | the password just set opens the note
+
+## Run 2026-12-06 18:34, d779b1a
+- 2026-12-06 18:33:36 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 18:33:38 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 18:33:45 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 18:33:48 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 18:33:54 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 18:33:56 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 18:34:00 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 18:34:16 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 18:34:27 | PASS | passwords.set-opens | the password just set opens the note
+
+## Run 2026-12-06 18:35, d779b1a
+- 2026-12-06 18:34:30 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 18:34:32 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 18:34:40 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 18:34:42 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 18:34:49 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 18:34:50 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 18:34:54 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 18:35:11 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 18:35:21 | PASS | passwords.set-opens | the password just set opens the note
+
+## Run 2026-12-06 18:36, d779b1a
+- 2026-12-06 18:35:28 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 18:35:30 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 18:35:40 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 18:35:42 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 18:35:49 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 18:35:50 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 18:35:54 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 18:36:11 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 18:36:21 | PASS | passwords.set-opens | the password just set opens the note
+
+## Run 2026-12-06 18:37, d779b1a
+- 2026-12-06 18:36:25 | PASS | passwords.locked-panel | a password note shows its password field and no text until unlocked
+- 2026-12-06 18:36:27 | PASS | passwords.wrong-stays-locked | a wrong password leaves the note locked
+- 2026-12-06 18:36:37 | PASS | passwords.opens | the right password opens the note
+- 2026-12-06 18:36:40 | PASS | passwords.relock | Lock this note shows the password field again with no text
+- 2026-12-06 18:36:46 | PASS | passwords.recovery-key | the 24 word recovery key opens the note
+- 2026-12-06 18:36:48 | PASS | passwords.remove-warns | Remove password asks first
+- 2026-12-06 18:36:52 | PASS | passwords.removed | after Remove password the tab menu offers Set a password again (two password fields showed)
+- 2026-12-06 18:37:08 | PASS | passwords.set | a password set from the tab menu locks the note when asked
+- 2026-12-06 18:37:19 | PASS | passwords.set-opens | the password just set opens the note
