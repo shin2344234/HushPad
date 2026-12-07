@@ -478,6 +478,13 @@ impl Document {
     }
 
     pub fn insert(&mut self, text: &str) -> Result<()> {
+        // Typing over a selection removes it and types in one undo step.
+        if let Some((mut edits, first, before)) = self.remove_selection() {
+            self.buf.insert(first, text);
+            edits.push(Edit::insert(first, text));
+            self.history.record(Kind::Other, edits, before, first + text.len());
+            return self.changed(first + text.len());
+        }
         let at = self.offset();
         self.buf.insert(at, text);
         self.history.record(Kind::Type, vec![Edit::insert(at, text)], at, at + text.len());
@@ -485,6 +492,9 @@ impl Document {
     }
 
     pub fn backspace(&mut self) -> Result<()> {
+        if self.cut_selection()? {
+            return Ok(());
+        }
         let at = self.offset();
         let before = &self.buf.as_str()[..at];
         let n = if before.ends_with("\r\n") { 2 } else { before.chars().next_back().map_or(0, char::len_utf8) };
@@ -498,6 +508,9 @@ impl Document {
     }
 
     pub fn delete(&mut self) -> Result<()> {
+        if self.cut_selection()? {
+            return Ok(());
+        }
         let at = self.offset();
         let after = &self.buf.as_str()[at..];
         let n = if after.starts_with("\r\n") { 2 } else { after.chars().next().map_or(0, char::len_utf8) };
@@ -584,17 +597,25 @@ impl Document {
 
     /// Deletes the selection, if any. Returns whether it deleted anything.
     pub fn cut_selection(&mut self) -> Result<bool> {
+        let Some((edits, first, before)) = self.remove_selection() else { return Ok(false) };
+        self.history.record(Kind::Other, edits, before, first);
+        self.changed(first)?;
+        Ok(true)
+    }
+
+    /// Takes the selected text out of the buffer. Returns the removal edits, where the
+    /// caret should land, and where it was, or None when nothing is selected. The caller
+    /// records the history entry and reshapes.
+    fn remove_selection(&mut self) -> Option<(Vec<Edit>, usize, usize)> {
         let ranges = self.selected_ranges();
-        let Some(first) = ranges.first().map(|r| r.start) else { return Ok(false) };
+        let first = ranges.first().map(|r| r.start)?;
         let before = self.offset();
         let mut edits = Vec::new();
         for r in ranges.into_iter().rev() {
             edits.push(Edit::remove(r.start, &self.buf.as_str()[r.clone()]));
             self.buf.delete(r);
         }
-        self.history.record(Kind::Other, edits, before, first);
-        self.changed(first)?;
-        Ok(true)
+        Some((edits, first, before))
     }
 
     /// Pastes `text` at the caret, in place of a selected range.
@@ -1641,6 +1662,63 @@ delta");
         while d.undo().unwrap() {}
         assert_eq!(d.text(), "");
         assert!(!d.undo().unwrap());
+    }
+
+    #[test]
+    fn backspace_delete_and_typing_replace_a_selection_in_one_undo_step() {
+        let mut d = doc(300.0);
+        type_str(&mut d, "abcdef");
+        for key in 0..3 {
+            d.select_all();
+            match key {
+                0 => d.backspace().unwrap(),
+                1 => d.delete().unwrap(),
+                _ => d.insert("x").unwrap(),
+            }
+            assert_eq!(d.text(), if key == 2 { "x" } else { "" });
+            assert_eq!(d.selection(), None);
+            assert_eq!(d.offset(), usize::from(key == 2));
+            d.undo().unwrap();
+            assert_eq!(d.text(), "abcdef");
+        }
+        // A partial selection leaves the caret at its start.
+        d.set_selection_for_test(4, 1);
+        d.backspace().unwrap();
+        assert_eq!((d.text(), d.offset()), ("aef", 1));
+        d.undo().unwrap();
+        assert_eq!(d.text(), "abcdef");
+        // Without a selection each key still removes one character.
+        d.key(CaretKey::End, 5);
+        d.backspace().unwrap();
+        assert_eq!(d.text(), "abcde");
+        d.key(CaretKey::Home, 5);
+        d.delete().unwrap();
+        assert_eq!(d.text(), "bcde");
+    }
+
+    #[test]
+    fn backspace_delete_and_typing_replace_an_alt_drag_rectangle() {
+        let mut d = doc(600.0);
+        type_str(&mut d, "abcdef\nxy\nabcdef");
+        d.set_view_height(200.0);
+        let lh = d.renderer().line_height();
+        let x = |col: usize, row: usize| caret_x(&d.rows()[row], col) + 1.0;
+        let (x1, x4) = (x(1, 0), x(4, 0));
+        for key in 0..2 {
+            d.rect_down(x1, 2.0);
+            d.mouse_drag(x4, 2.0 * lh + 2.0);
+            assert_eq!(d.rect_selection(), vec![1..4, 8..9, 11..14]);
+            if key == 0 {
+                d.backspace().unwrap();
+                assert_eq!(d.text(), "aef\nx\naef");
+            } else {
+                d.insert("z").unwrap();
+                assert_eq!(d.text(), "azef\nx\naef");
+            }
+            assert!(d.rect_selection().is_empty());
+            d.undo().unwrap();
+            assert_eq!(d.text(), "abcdef\nxy\nabcdef");
+        }
     }
 
     #[test]

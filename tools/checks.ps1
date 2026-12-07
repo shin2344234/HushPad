@@ -707,7 +707,7 @@ function Note-Text { Copy-Note }
 
 $checks["passwords"] = {
     # The sample's second note has the password "sample" and starts locked. Opening
-    # on that tab shows its panel; clicking the tab from another one doesn't yet.
+    # on that tab shows its panel (tabpanel covers clicking the tab from another one).
     Start-App 1
     $edits = @(Panel-Edits)
     Expect "passwords.locked-panel" ($edits.Count -ge 1 -and -not (Is-Unlocked)) "a password note shows its password field and no text until unlocked"
@@ -764,6 +764,20 @@ $checks["passwords"] = {
         }
         Expect "passwords.set-opens" ((Is-Unlocked) -and (Note-Text).Contains("Plain first line")) "the password just set opens the note"
     }
+    Stop-App
+}
+
+# HP-62: opening on a plain note and clicking the password note's tab shows its panel, and going back
+# to the plain note brings the editor back and hides the fields.
+$checks["tabpanel"] = {
+    Start-App 0
+    Expect "tabpanel.starts-open" ((Is-Unlocked) -and @(Panel-Edits).Count -eq 0) "the plain note opens with its editor and no password field"
+    Tab-Click 1
+    Start-Sleep -Milliseconds 700
+    Expect "tabpanel.panel-on-click" (-not (Is-Unlocked) -and @(Panel-Edits).Count -ge 1) "clicking the password note's tab shows its password field and no editor"
+    Tab-Click 0
+    Start-Sleep -Milliseconds 700
+    Expect "tabpanel.editor-back" ((Is-Unlocked) -and @(Panel-Edits).Count -eq 0) "clicking back to the plain note shows its editor and hides the field"
     Stop-App
 }
 

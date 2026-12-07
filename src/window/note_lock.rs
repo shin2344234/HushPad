@@ -117,7 +117,12 @@ fn panel_layout(hwnd: HWND, panel: &Panel) -> screens::Layout {
 /// Moves the password fields into the panel, or hides them.
 pub(super) fn place_fields(hwnd: HWND) {
     let panel = with_app(|app| current(app).map(|(_, p)| p)).flatten();
-    let rects = panel.map(|p| panel_layout(hwnd, &p).fields).unwrap_or_default();
+    place_fields_for(hwnd, panel.as_ref());
+}
+
+/// `place_fields` for a caller that already holds the app and the panel.
+pub(super) fn place_fields_for(hwnd: HWND, panel: Option<&Panel>) {
+    let rects = panel.map(|p| panel_layout(hwnd, p).fields).unwrap_or_default();
     let dpi = dpi_of(hwnd);
     let inset = scale(10, dpi);
     let line = scale(FIELD_PT * 96 / 72 + 6, dpi);
@@ -177,6 +182,11 @@ pub(super) fn on_click(hwnd: HWND, x: i32, y: i32) -> bool {
 /// Where focus goes while a panel shows: the first field.
 pub(super) fn focus_target() -> Option<HWND> {
     is_showing().then(|| fields()[0])
+}
+
+/// The first field, for a caller that already holds the app and knows a panel shows.
+pub(super) fn focus_target_for_panel() -> Option<HWND> {
+    Some(fields()[0])
 }
 
 // ---- Actions ----
