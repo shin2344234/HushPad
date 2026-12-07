@@ -8,7 +8,7 @@ use windows::core::Result;
 use zeroize::Zeroizing;
 
 use super::buffer::Buffer;
-use super::caret::{Caret, CaretKey, CaretState, caret_pos, caret_x, hit_test, row_at};
+use super::caret::{Caret, CaretKey, CaretState, caret_pos, caret_x, col_for_offset, glyph_spans, hit_test, row_at};
 use super::image::{self, Pictures, Shown};
 use super::inline;
 use super::render::{HIDE, MARKER, Renderer, ShapedLine};
@@ -225,6 +225,17 @@ impl Document {
                 if range.start >= owned.max(first + 1) || range.end <= first {
                     continue;
                 }
+                if !row.rtl.is_empty() {
+                    // Glyphs run out of text order here, so one selection can be several spans.
+                    let top = self.tops[i];
+                    let bottom = self.tops[i + 1];
+                    out.extend(glyph_spans(row, range.start, range.end).into_iter().map(|(l, r)| (l, top, r, bottom)));
+                    if broken && range.start <= end && range.end > end {
+                        let w = row.width();
+                        out.push((w, top, w + self.renderer.em() * 0.3, bottom));
+                    }
+                    continue;
+                }
                 let col = |at: usize| row.starts.partition_point(|s| (*s as usize) < at);
                 let from = if range.start <= first { 0.0 } else { caret_x(row, col(range.start)) };
                 let to = if range.end >= owned {
@@ -396,7 +407,7 @@ impl Document {
     fn locate(&self, at: usize) -> Caret {
         let at = at as u32;
         let row = self.rows.partition_point(|r| r.first() <= at).saturating_sub(1);
-        let col = self.rows[row].starts.partition_point(|s| *s < at);
+        let col = col_for_offset(&self.rows[row], at);
         Caret { row, col }
     }
 
@@ -1479,6 +1490,41 @@ mod tests {
         let rects = d.selection_rects();
         assert_eq!((rects[0].1, rects[0].3), (lh, 4.0 * lh));
         assert_eq!(d.content_h(), 5.0 * lh);
+    }
+
+    #[test]
+    fn the_caret_and_selection_follow_text_order_through_a_hebrew_word() {
+        let mut d = doc(600.0);
+        // a0 b1 space2, letters at 3 5 7, space 9, c10 d11.
+        type_str(&mut d, "ab \u{5E9}\u{5DC}\u{5D5} cd");
+        d.key(CaretKey::DocStart, 10);
+        let mut seen = vec![d.offset()];
+        for _ in 0..9 {
+            d.key(CaretKey::Right, 10);
+            seen.push(d.offset());
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 5, 7, 9, 10, 11, 12]);
+        // The caret before the first Hebrew letter sits at its right edge, past the other two.
+        d.key(CaretKey::DocStart, 10);
+        for _ in 0..3 {
+            d.key(CaretKey::Right, 10);
+        }
+        let row = &d.rows()[0];
+        let word: f32 = row.advances[3..6].iter().sum();
+        let before_word = row.advances[..3].iter().sum::<f32>();
+        assert!((d.caret_point().0 - (before_word + word)).abs() < 0.01);
+        // Selecting the first two letters in text order covers one box of exactly their width.
+        d.select_key(CaretKey::Right, 10);
+        d.select_key(CaretKey::Right, 10);
+        assert_eq!(d.selection(), Some(3..7));
+        let rects = d.selection_rects();
+        assert_eq!(rects.len(), 1);
+        let (l, _, r, _) = rects[0];
+        let w: f32 = d.rows()[0].advances[4..6].iter().sum();
+        assert!((r - l - w).abs() < 0.01 && (r - (before_word + word)).abs() < 0.01);
+        // A click on the left half of the leftmost drawn letter puts the caret after it.
+        d.mouse_down(before_word + 1.0, 1.0, false, 1);
+        assert_eq!(d.offset(), 9);
     }
 
     #[test]
