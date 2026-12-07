@@ -61,6 +61,9 @@ pub struct ShapedLine {
     pub wrapped: bool,
     /// Byte offset in the note of the text each glyph starts at. Offsets, not text.
     pub starts: Vec<u32>,
+    /// Per glyph: the UTF-16 code unit offset in the note of the text it starts at.
+    /// Same length as `starts`; an astral character counts 2 here and 4 bytes there.
+    pub units: Vec<u32>,
     /// Byte offset one past the row's last character, or the line's start when the row is empty.
     pub end: u32,
 }
@@ -79,6 +82,7 @@ impl ShapedLine {
             blank: self.blank[a..b].to_vec(),
             wrapped: false,
             starts: self.starts[a..b].to_vec(),
+            units: self.units[a..b].to_vec(),
             end: if b < self.starts.len() { self.starts[b] } else { self.end },
         }
     }
@@ -202,10 +206,12 @@ impl Renderer {
     /// still count bytes of `text`, so the caret maps as before.
     pub fn shape_styled(&self, text: &str, looks: &[u8], reveal: &Range<usize>) -> Result<Vec<ShapedLine>> {
         let mut base = 0;
+        let mut base16 = 0;
         text.split('\n')
             .map(|l| {
-                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base, looks, reveal);
+                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base, base16, looks, reveal);
                 base += l.len() + 1;
+                base16 += l.encode_utf16().count() as u32 + 1;
                 line
             })
             .collect()
@@ -229,7 +235,7 @@ impl Renderer {
     }
 
     /// Shapes one line as a run per stretch of equal look, skipping hidden syntax.
-    fn shape_line(&self, line: &str, base: usize, looks: &[u8], reveal: &Range<usize>) -> Result<ShapedLine> {
+    fn shape_line(&self, line: &str, base: usize, base16: u32, looks: &[u8], reveal: &Range<usize>) -> Result<ShapedLine> {
         let shown = reveal.contains(&base);
         let mut out = ShapedLine { end: (base + line.len()) as u32, ..ShapedLine::default() };
         // The current run's start in the line and its look, None while syntax is hidden.
@@ -249,7 +255,8 @@ impl Renderer {
             let same = matches!(run, Some((_, l)) if l == want) && !end;
             if !same {
                 if let Some((from, Some(look))) = run {
-                    self.shape_run(&line[from..at], base + from, look, &mut out)?;
+                    let from16 = base16 + line[..from].encode_utf16().count() as u32;
+                    self.shape_run(&line[from..at], base + from, from16, look, &mut out)?;
                 }
                 run = Some((at, want));
             }
@@ -258,7 +265,7 @@ impl Renderer {
     }
 
     /// Shapes `line`, which starts `base` bytes into the note, and appends its glyphs to `out`.
-    fn shape_run(&self, line: &str, base: usize, look: u8, out: &mut ShapedLine) -> Result<()> {
+    fn shape_run(&self, line: &str, base: usize, base16: u32, look: u8, out: &mut ShapedLine) -> Result<()> {
         let face = &self.faces[face_index(look)];
         let utf16: Zeroizing<Vec<u16>> = Zeroizing::new(line.encode_utf16().collect());
         let len = utf16.len();
@@ -347,26 +354,33 @@ impl Renderer {
                     unit_byte.push((base + at) as u32);
                 }
             }
-            let mut starts = vec![u32::MAX; n];
-            for (i, b) in unit_byte.iter().enumerate() {
-                let g = usize::from(cluster[i]).min(n - 1);
-                if starts[g] == u32::MAX {
-                    starts[g] = *b;
+            let first = |of: &[u32], from: u32| {
+                let mut out = vec![u32::MAX; n];
+                for (i, v) in of.iter().enumerate() {
+                    let g = usize::from(cluster[i]).min(n - 1);
+                    if out[g] == u32::MAX {
+                        out[g] = *v;
+                    }
                 }
-            }
-            let mut prev = base as u32;
-            for s in &mut starts {
-                if *s == u32::MAX {
-                    *s = prev;
+                let mut prev = from;
+                for s in &mut out {
+                    if *s == u32::MAX {
+                        *s = prev;
+                    }
+                    prev = *s;
                 }
-                prev = *s;
-            }
+                out
+            };
+            let starts = first(&unit_byte, base as u32);
+            let unit_ids: Vec<u32> = (0..len as u32).map(|i| base16 + i).collect();
+            let units = first(&unit_ids, base16);
             out.look.extend(std::iter::repeat_n(look & !MARKER, n));
             out.glyphs.extend(glyphs);
             out.advances.extend(advances);
             out.offsets.extend(offsets);
             out.blank.extend(blank);
             out.starts.extend(starts);
+            out.units.extend(units);
             return Ok(());
         }
     }
@@ -501,6 +515,33 @@ mod tests {
         assert_eq!(counts, [5, 0, 5, 0]);
         assert!(lines[0].advances.iter().all(|a| *a > 0.0));
         assert!(r.line_height() > 20.0);
+    }
+
+    #[test]
+    fn units_map_each_glyph_to_its_utf16_offset() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let text = "caf\u{e9} \u{1F600} ok\r\nna\u{ef}ve \u{1F600}\u{1F600} end";
+        // Expected UTF-16 offset of the character that starts at each byte offset.
+        let expect = |byte: u32| text[..byte as usize].encode_utf16().count() as u32;
+        let full = r.shape(text).unwrap();
+        let wide = full.iter().map(ShapedLine::width).fold(0.0, f32::max);
+        for rows in [full, r.shape_wrapped(text, wide * 0.4).unwrap()] {
+            let mut astral_seen = false;
+            for row in &rows {
+                assert_eq!(row.units.len(), row.starts.len());
+                for (s, u) in row.starts.iter().zip(&row.units) {
+                    assert_eq!(*u, expect(*s));
+                    astral_seen |= u != s;
+                }
+            }
+            assert!(astral_seen);
+        }
+        // The second line starts after the first line and its CR LF: 12 units, 15 bytes.
+        let second = &r.shape(text).unwrap()[1];
+        assert_eq!((second.units[0], second.starts[0]), (12, 15));
     }
 
     #[test]
