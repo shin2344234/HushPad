@@ -1,0 +1,34 @@
+---
+id: HP-100
+title: Backspace and Delete remove the whole selection, not one character
+status: To Do
+assignee: []
+created_date: '2026-12-07T00:25:32Z'
+labels: []
+milestone: m-0
+dependencies: []
+priority: high
+ordinal: 100000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Seth found on 7 December 2026: Ctrl+A then Backspace or Delete removes one character instead of the selected text. Document::backspace and Document::delete in src/editor/doc.rs ignore the anchor and always remove one character next to the caret; the WM_KEYDOWN handler in src/editor/control.rs calls them directly. cut_selection already removes a selection as one undo step. The bug is in v1.0.0 too. Check typing a character over a selection (WM_CHAR, Document::insert) and Ctrl+Backspace/Ctrl+Delete the same way.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 With text selected (Ctrl+A, Shift+arrows, mouse drag or an Alt+drag rectangle), Backspace and Delete remove exactly the selection and leave the caret at its start
+- [ ] #2 Typing a character with text selected replaces the selection
+- [ ] #3 One Ctrl+Z brings the removed selection back, and Backspace/Delete with no selection still remove one character
+- [ ] #4 Unit tests in src/editor/doc.rs (and the control tests that send WM_KEYDOWN) cover each case
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Acceptance criteria all verified, not assumed
+- [ ] #2 Builds and runs without new warnings
+- [ ] #3 Tests added or updated for changed behavior
+- [ ] #4 No work outside the task's scope
+<!-- DOD:END -->
