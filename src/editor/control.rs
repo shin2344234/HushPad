@@ -1074,6 +1074,36 @@ mod tests {
     }
 
     #[test]
+    fn select_all_then_backspace_delete_or_typing_replaces_the_selection() {
+        let hwnd = editor();
+        for step in 0..3 {
+            type_str(hwnd, "hello");
+            doc(hwnd).unwrap().select_all();
+            match step {
+                0 => {
+                    send(hwnd, WM_CHAR, 0x08, 0);
+                    assert_eq!(text(hwnd), "");
+                }
+                1 => {
+                    send(hwnd, WM_KEYDOWN, usize::from(VK_DELETE.0), 0);
+                    assert_eq!(text(hwnd), "");
+                }
+                _ => {
+                    type_str(hwnd, "x");
+                    assert_eq!(text(hwnd), "x");
+                }
+            }
+            doc(hwnd).unwrap().undo().unwrap();
+            assert_eq!(text(hwnd), "hello");
+            doc(hwnd).unwrap().select_all();
+            send(hwnd, WM_CHAR, 0x08, 0);
+        }
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
     fn wm_char_types_and_backspace_delete_enter_edit() {
         let hwnd = editor();
         type_str(hwnd, "helo");
