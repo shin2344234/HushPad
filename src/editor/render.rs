@@ -5,6 +5,7 @@
 //! glyph indices and metrics and no text, so the renderer never receives the
 //! note string.
 
+use std::cell::RefCell;
 use std::mem::{ManuallyDrop, size_of};
 use std::ops::Range;
 
@@ -14,11 +15,14 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES,
+    DWRITE_LINE_BREAKPOINT, DWRITE_MEASURING_MODE_NATURAL, DWRITE_READING_DIRECTION,
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES,
     DWRITE_SHAPING_TEXT_PROPERTIES, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
-    IDWriteFontFace, IDWriteTextAnalyzer,
+    IDWriteFontFace, IDWriteNumberSubstitution, IDWriteTextAnalysisSink, IDWriteTextAnalysisSink_Impl,
+    IDWriteTextAnalysisSource, IDWriteTextAnalysisSource_Impl, IDWriteTextAnalyzer,
 };
-use windows::core::{BOOL, Error, HRESULT, PCWSTR, Result, w};
+use windows::core::{BOOL, Error, HRESULT, PCWSTR, Ref, Result, w};
+use windows_core::{ComObject, implement};
 use zeroize::Zeroizing;
 
 /// ERROR_INSUFFICIENT_BUFFER as an HRESULT: GetGlyphs wants a larger glyph array.
@@ -45,6 +49,91 @@ fn face_index(look: u8) -> usize {
     } else {
         usize::from(look & BOLD != 0) | usize::from(look & ITALIC != 0) << 1
     }
+}
+
+/// The text AnalyzeScript reads. It borrows the caller's UTF-16 buffer and keeps no copy,
+/// so the buffer's zeroing after the call is the only cleanup the note text needs.
+#[implement(IDWriteTextAnalysisSource)]
+struct ScriptSource {
+    text: *const u16,
+    len: u32,
+}
+
+impl IDWriteTextAnalysisSource_Impl for ScriptSource_Impl {
+    fn GetTextAtPosition(&self, at: u32, text: *mut *mut u16, len: *mut u32) -> Result<()> {
+        let (ptr, n) = if at < self.len { (unsafe { self.text.add(at as usize) }, self.len - at) } else { (std::ptr::null(), 0) };
+        unsafe {
+            *text = ptr.cast_mut();
+            *len = n;
+        }
+        Ok(())
+    }
+
+    fn GetTextBeforePosition(&self, at: u32, text: *mut *mut u16, len: *mut u32) -> Result<()> {
+        let (ptr, n) = if at > 0 && at <= self.len { (self.text, at) } else { (std::ptr::null(), 0) };
+        unsafe {
+            *text = ptr.cast_mut();
+            *len = n;
+        }
+        Ok(())
+    }
+
+    fn GetParagraphReadingDirection(&self) -> DWRITE_READING_DIRECTION {
+        DWRITE_READING_DIRECTION_LEFT_TO_RIGHT
+    }
+
+    fn GetLocaleName(&self, at: u32, len: *mut u32, name: *mut *mut u16) -> Result<()> {
+        unsafe {
+            *len = self.len.saturating_sub(at);
+            *name = w!("en-US").as_ptr().cast_mut();
+        }
+        Ok(())
+    }
+
+    fn GetNumberSubstitution(
+        &self,
+        at: u32,
+        len: *mut u32,
+        _substitution: windows_core::OutRef<IDWriteNumberSubstitution>,
+    ) -> Result<()> {
+        // The out parameter stays null: no number substitution.
+        unsafe { *len = self.len.saturating_sub(at) };
+        Ok(())
+    }
+}
+
+/// Collects the script runs AnalyzeScript reports: positions and script ids, never text.
+#[implement(IDWriteTextAnalysisSink)]
+#[derive(Default)]
+struct ScriptSink {
+    runs: RefCell<Vec<(u32, u32, DWRITE_SCRIPT_ANALYSIS)>>,
+}
+
+impl IDWriteTextAnalysisSink_Impl for ScriptSink_Impl {
+    fn SetScriptAnalysis(&self, at: u32, len: u32, analysis: *const DWRITE_SCRIPT_ANALYSIS) -> Result<()> {
+        if !analysis.is_null() {
+            self.runs.borrow_mut().push((at, len, unsafe { *analysis }));
+        }
+        Ok(())
+    }
+
+    fn SetLineBreakpoints(&self, _at: u32, _len: u32, _points: *const DWRITE_LINE_BREAKPOINT) -> Result<()> {
+        Ok(())
+    }
+
+    fn SetBidiLevel(&self, _at: u32, _len: u32, _explicit: u8, _resolved: u8) -> Result<()> {
+        Ok(())
+    }
+
+    fn SetNumberSubstitution(&self, _at: u32, _len: u32, _substitution: Ref<IDWriteNumberSubstitution>) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// True when `units` holds a Hebrew, Arabic, Syriac, Thaana or presentation-form letter,
+/// so the run shapes right to left. A script run holds one script, so any such unit decides it.
+fn is_rtl(units: &[u16]) -> bool {
+    units.iter().any(|u| matches!(u, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
 }
 
 /// One line of a note after shaping. Glyph data only, no text.
@@ -325,9 +414,61 @@ impl Renderer {
         if len == 0 {
             return Ok(());
         }
-        // The default script analysis suits Latin text. AnalyzeScript needs a COM
-        // callback object, which needs a new crate (P9.14); see D-301.
-        let analysis = DWRITE_SCRIPT_ANALYSIS::default();
+        // Byte offset of every UTF-16 unit.
+        let mut unit_byte = Vec::with_capacity(len);
+        for (at, c) in line.char_indices() {
+            for _ in 0..c.len_utf16() {
+                unit_byte.push((base + at) as u32);
+            }
+        }
+        // One analysis per script run (D-405). The source borrows `utf16`; the sink keeps ids only.
+        let source = ComObject::new(ScriptSource { text: utf16.as_ptr(), len: len as u32 });
+        let sink = ComObject::new(ScriptSink::default());
+        let source_if: IDWriteTextAnalysisSource = source.to_interface();
+        let sink_if: IDWriteTextAnalysisSink = sink.to_interface();
+        unsafe { self.analyzer.AnalyzeScript(&source_if, 0, len as u32, &sink_if)? };
+        let mut found = std::mem::take(&mut *sink.runs.borrow_mut());
+        found.sort_by_key(|r| r.0);
+        // Walk the runs in order. Anything a run does not cover shapes with the default analysis.
+        let mut at = 0usize;
+        let mut pieces: Vec<(usize, usize, DWRITE_SCRIPT_ANALYSIS)> = Vec::new();
+        for (from, n, analysis) in found {
+            let (from, to) = (from as usize, (from as usize + n as usize).min(len));
+            if from > at {
+                pieces.push((at, from, DWRITE_SCRIPT_ANALYSIS::default()));
+            }
+            if to > from.max(at) {
+                pieces.push((from.max(at), to, analysis));
+                at = to;
+            }
+        }
+        if at < len {
+            pieces.push((at, len, DWRITE_SCRIPT_ANALYSIS::default()));
+        }
+        for (a, b, analysis) in pieces {
+            self.shape_piece(&utf16[a..b], &unit_byte[a..b], base16 + a as u32, &analysis, face, em, look, out)?;
+        }
+        Ok(())
+    }
+
+    /// Shapes one script run of `utf16`, whose units sit at the note byte offsets `unit_byte`
+    /// and start `base16` UTF-16 units into the note, and appends its glyphs to `out`.
+    #[allow(clippy::too_many_arguments)]
+    fn shape_piece(
+        &self,
+        utf16: &[u16],
+        unit_byte: &[u32],
+        base16: u32,
+        analysis: &DWRITE_SCRIPT_ANALYSIS,
+        face: &IDWriteFontFace,
+        em: f32,
+        look: u8,
+        out: &mut ShapedLine,
+    ) -> Result<()> {
+        let len = utf16.len();
+        let rtl = is_rtl(utf16);
+        let analysis: *const DWRITE_SCRIPT_ANALYSIS = analysis;
+        let analysis = unsafe { &*analysis };
         let mut cluster = vec![0u16; len];
         let mut tprops = vec![DWRITE_SHAPING_TEXT_PROPERTIES::default(); len];
         let mut max = len * 3 / 2 + 16;
@@ -341,8 +482,8 @@ impl Renderer {
                     len as u32,
                     face,
                     false,
-                    false,
-                    &analysis,
+                    rtl,
+                    analysis,
                     w!("en-US"),
                     None,
                     None,
@@ -380,8 +521,8 @@ impl Renderer {
                     face,
                     em,
                     false,
-                    false,
-                    &analysis,
+                    rtl,
+                    analysis,
                     w!("en-US"),
                     None,
                     None,
@@ -400,13 +541,7 @@ impl Renderer {
                     }
                 }
             }
-            // Byte offset of every UTF-16 unit, then of every glyph's first unit.
-            let mut unit_byte = Vec::with_capacity(len);
-            for (at, c) in line.char_indices() {
-                for _ in 0..c.len_utf16() {
-                    unit_byte.push((base + at) as u32);
-                }
-            }
+            // Byte offset of every glyph's first unit.
             let first = |of: &[u32], from: u32| {
                 let mut out = vec![u32::MAX; n];
                 for (i, v) in of.iter().enumerate() {
@@ -424,9 +559,21 @@ impl Renderer {
                 }
                 out
             };
-            let starts = first(&unit_byte, base as u32);
+            let starts = first(unit_byte, unit_byte[0]);
             let unit_ids: Vec<u32> = (0..len as u32).map(|i| base16 + i).collect();
             let units = first(&unit_ids, base16);
+            // DirectWrite returns glyphs in logical order. A right-to-left run draws left to
+            // right here, so put it in visual order: the last letter first.
+            let (mut glyphs, mut advances, mut offsets, mut blank, mut starts, mut units) =
+                (glyphs, advances, offsets, blank, starts, units);
+            if rtl {
+                glyphs.reverse();
+                advances.reverse();
+                offsets.reverse();
+                blank.reverse();
+                starts.reverse();
+                units.reverse();
+            }
             out.look.extend(std::iter::repeat_n(look & !MARKER, n));
             out.glyphs.extend(glyphs);
             out.advances.extend(advances);
@@ -682,6 +829,35 @@ b", 100.0).unwrap().len(), 3);
         // A heading wraps into rows that keep its size.
         let rows = lines[0].wrap(lines[0].width() / 2.0);
         assert!(rows.len() > 1 && rows.iter().all(|r| r.scale == heading_scale(1)));
+    }
+
+    #[test]
+    fn mixed_scripts_shape_per_script_run() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let one = |t: &str| r.shape(t).unwrap().remove(0);
+        // Hebrew shapes right to left: glyphs come in visual order, so offsets fall.
+        let he = one("\u{5E9}\u{5DC}\u{5D5}\u{5DD}");
+        assert_eq!(he.glyphs.len(), 4);
+        assert!(he.starts.windows(2).all(|p| p[0] > p[1]), "{:?}", he.starts);
+        // Latin keeps its logical order.
+        let la = one("abc");
+        assert!(la.starts.windows(2).all(|p| p[0] < p[1]));
+        // Arabic letters take joined forms only under the Arabic script analysis.
+        let iso = one("\u{628}").glyphs[0];
+        let joined = one("\u{628}\u{628}").glyphs;
+        assert!(joined[0] != iso && joined[1] != iso, "{joined:?} {iso}");
+        // A mixed line keeps every character and the leading Latin run stays in order.
+        let mixed = one("ab \u{5E9}\u{5DC}\u{5D5}\u{5DD} cd");
+        assert_eq!(mixed.glyphs.len(), 10);
+        assert_eq!(&mixed.starts[..3], &[0, 1, 2]);
+        assert_eq!(mixed.look.len(), mixed.glyphs.len());
+        assert_eq!(mixed.advances.len(), mixed.glyphs.len());
+        assert!(mixed.advances.iter().all(|a| *a > 0.0));
+        // Latin-only text still gives one glyph per letter.
+        assert_eq!(one("hello world").glyphs.len(), 11);
     }
 
     #[test]
