@@ -1,9 +1,10 @@
 ---
 id: HP-98
 title: 'F31: variable row heights in the editor'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-07T00:05:19Z'
+updated_date: '2026-12-07T00:05:57Z'
 labels: []
 milestone: m-0
 dependencies: []
