@@ -1,9 +1,10 @@
 ---
 id: HP-99
 title: 'F31: scroll steps follow row heights'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-07T00:10:40Z'
+updated_date: '2026-12-07T00:15:31Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -31,3 +32,9 @@ From HP-98 (Seth approved [LATER] work on 6 December 2026). HP-98 gave rows thei
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Add Document::step_down/up (row-aligned wheel/line steps) and page_rows via tops; Scroll::wheel takes a row step fn; control.rs Page keys use visible rows from tops.
+<!-- SECTION:PLAN:END -->
