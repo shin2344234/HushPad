@@ -1,9 +1,10 @@
 ---
 id: HP-101
 title: 'F31: AnalyzeBidi so mixed-direction lines order their runs visually'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-07T00:38:17Z'
+updated_date: '2026-12-07T00:39:32Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -31,3 +32,15 @@ From HP-64 (Seth approved [LATER] work on 6 December 2026). HP-64 shapes each sc
 - [ ] #3 Tests added or updated for changed behavior
 - [ ] #4 No work outside the task's scope
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Add AnalyzeBidi per line (only when the line holds bidi-relevant units), split script pieces at bidi level changes, shape odd levels right to left, record each piece's glyph range and level, then reorder pieces by UAX 9 rule L2 before the line is returned. Tests: visual_order permutation, Hebrew-number-Hebrew line, LTR line unchanged.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Files: src/editor/render.rs
+<!-- SECTION:NOTES:END -->
