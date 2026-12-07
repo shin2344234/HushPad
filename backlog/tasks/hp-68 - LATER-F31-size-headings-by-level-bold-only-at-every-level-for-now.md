@@ -4,9 +4,11 @@ title: '[LATER] F31: size headings by level, bold only at every level for now'
 status: To Do
 assignee: []
 created_date: '2026-12-06T14:28:05Z'
+updated_date: '2026-12-07T00:05:22Z'
 labels:
   - later
-dependencies: []
+dependencies:
+  - HP-98
 ordinal: 68000
 ---
 
