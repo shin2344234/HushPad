@@ -340,3 +340,6 @@ ote master\HP-81\_hp81-base`, then `git worktree prune`. Bring it back with `git
 - The installer run's restore step put the wrong backup back: `Desktop\Hushpad-backup` already held an older vault from 16 October, so `Copy-Item` nested the new backup inside it and the restore brought back the October vault, whose Hello copy no longer matched. The mixed folder was moved, not deleted: `Move-Item "$env:APPDATA\Hushpad" "C:\working\_archive\note master\HP-61\Hushpad-vault-mixed-restore-2026-12-06"`. Today's vault was copied back from `Desktop\Hushpad-backup\Hushpad`. The Desktop backup folder was left as it was.
 ## HP-77 (2026-12-06)
 Nothing needed cleaning. No processes, files or installs were left by this task.
+
+## HP-65 (2026-12-06)
+Nothing needed cleaning. No processes, files or installs were left by this task.
