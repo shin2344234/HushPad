@@ -107,6 +107,8 @@ impl IDWriteTextAnalysisSource_Impl for ScriptSource_Impl {
 #[derive(Default)]
 struct ScriptSink {
     runs: RefCell<Vec<(u32, u32, DWRITE_SCRIPT_ANALYSIS)>>,
+    /// AnalyzeBidi's resolved embedding levels: position, length, level.
+    levels: RefCell<Vec<(u32, u32, u8)>>,
 }
 
 impl IDWriteTextAnalysisSink_Impl for ScriptSink_Impl {
@@ -121,7 +123,8 @@ impl IDWriteTextAnalysisSink_Impl for ScriptSink_Impl {
         Ok(())
     }
 
-    fn SetBidiLevel(&self, _at: u32, _len: u32, _explicit: u8, _resolved: u8) -> Result<()> {
+    fn SetBidiLevel(&self, at: u32, len: u32, _explicit: u8, resolved: u8) -> Result<()> {
+        self.levels.borrow_mut().push((at, len, resolved));
         Ok(())
     }
 
@@ -130,10 +133,39 @@ impl IDWriteTextAnalysisSink_Impl for ScriptSink_Impl {
     }
 }
 
-/// True when `units` holds a Hebrew, Arabic, Syriac, Thaana or presentation-form letter,
-/// so the run shapes right to left. A script run holds one script, so any such unit decides it.
-fn is_rtl(units: &[u16]) -> bool {
-    units.iter().any(|u| matches!(u, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
+/// True when `units` holds anything that can resolve to a level above 0 in a left-to-right
+/// paragraph: an RTL letter or a bidi control. Lines without one skip AnalyzeBidi.
+fn needs_bidi(units: &[u16]) -> bool {
+    units.iter().any(|u| {
+        matches!(u, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069)
+    })
+}
+
+/// Rule L2 of the Unicode bidi algorithm on whole pieces: from the highest level down to the
+/// lowest odd one, reverse every run of pieces at that level or above. Returns the piece
+/// indices in drawing order. Pieces at an odd level already hold their glyphs reversed.
+fn visual_order(levels: &[u8]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..levels.len()).collect();
+    let high = levels.iter().copied().max().unwrap_or(0);
+    let low_odd = levels.iter().copied().filter(|l| l % 2 == 1).min().unwrap_or(high + 1);
+    let mut level = high;
+    while level >= low_odd && level > 0 {
+        let mut i = 0;
+        while i < order.len() {
+            if levels[order[i]] >= level {
+                let mut j = i;
+                while j < order.len() && levels[order[j]] >= level {
+                    j += 1;
+                }
+                order[i..j].reverse();
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        level -= 1;
+    }
+    order
 }
 
 /// One line of a note after shaping. Glyph data only, no text.
@@ -200,6 +232,29 @@ impl ShapedLine {
             height: self.height,
             scale: self.scale,
         }
+    }
+
+    /// Moves the glyph ranges in `pieces` (start, end, bidi level), which tile the line in
+    /// logical order, into drawing order.
+    fn reorder(&mut self, pieces: &[(usize, usize, u8)]) {
+        let order = visual_order(&pieces.iter().map(|p| p.2).collect::<Vec<_>>());
+        if order.iter().enumerate().all(|(i, o)| i == *o) {
+            return;
+        }
+        let old = std::mem::take(self);
+        fn pick<T: Clone>(v: &[T], pieces: &[(usize, usize, u8)], order: &[usize]) -> Vec<T> {
+            order.iter().flat_map(|o| v[pieces[*o].0..pieces[*o].1].iter().cloned()).collect()
+        }
+        *self = ShapedLine {
+            look: pick(&old.look, pieces, &order),
+            glyphs: pick(&old.glyphs, pieces, &order),
+            advances: pick(&old.advances, pieces, &order),
+            offsets: pick(&old.offsets, pieces, &order),
+            blank: pick(&old.blank, pieces, &order),
+            starts: pick(&old.starts, pieces, &order),
+            units: pick(&old.units, pieces, &order),
+            ..old
+        };
     }
 
     /// The byte offset where the row's text begins.
@@ -381,6 +436,8 @@ impl Renderer {
         }
         // The current run's start in the line and its look, None while syntax is hidden.
         let mut run: Option<(usize, Option<u8>)> = None;
+        let levels = self.bidi_levels(line)?;
+        let mut pieces = Vec::new();
         for at in line.char_indices().map(|(at, _)| at).chain(std::iter::once(line.len())) {
             let want = if at == line.len() {
                 None
@@ -397,16 +454,57 @@ impl Renderer {
             if !same {
                 if let Some((from, Some(look))) = run {
                     let from16 = base16 + line[..from].encode_utf16().count() as u32;
-                    self.shape_run(&line[from..at], base + from, from16, look, scale, &mut out)?;
+                    let lead = (from16 - base16) as usize;
+                    self.shape_run(&line[from..at], base + from, from16, look, scale, &levels, lead, &mut pieces, &mut out)?;
                 }
                 run = Some((at, want));
             }
         }
+        if pieces.iter().any(|p| p.2 > 0) {
+            out.reorder(&pieces);
+        }
         Ok(out)
     }
 
-    /// Shapes `line`, which starts `base` bytes into the note, and appends its glyphs to `out`.
-    fn shape_run(&self, line: &str, base: usize, base16: u32, look: u8, scale: f32, out: &mut ShapedLine) -> Result<()> {
+    /// The resolved bidi level of every UTF-16 unit of `line`, for a left-to-right paragraph.
+    /// Empty when the line holds nothing that can leave level 0. The sink keeps levels only.
+    fn bidi_levels(&self, line: &str) -> Result<Vec<u8>> {
+        let utf16: Zeroizing<Vec<u16>> = Zeroizing::new(line.encode_utf16().collect());
+        if !needs_bidi(&utf16) {
+            return Ok(Vec::new());
+        }
+        let len = utf16.len();
+        let source = ComObject::new(ScriptSource { text: utf16.as_ptr(), len: len as u32 });
+        let sink = ComObject::new(ScriptSink::default());
+        let source_if: IDWriteTextAnalysisSource = source.to_interface();
+        let sink_if: IDWriteTextAnalysisSink = sink.to_interface();
+        unsafe { self.analyzer.AnalyzeBidi(&source_if, 0, len as u32, &sink_if)? };
+        let mut levels = vec![0u8; len];
+        for (at, n, level) in sink.levels.borrow().iter() {
+            let to = (*at as usize + *n as usize).min(len);
+            if (*at as usize) < to {
+                levels[*at as usize..to].fill(*level);
+            }
+        }
+        Ok(levels)
+    }
+
+    /// Shapes `line`, which starts `base` bytes into the note and `lead` UTF-16 units into its
+    /// line, and appends its glyphs to `out`. `levels` are the line's bidi levels (empty for
+    /// all 0). Each shaped piece adds its glyph range and level to `pieces`.
+    #[allow(clippy::too_many_arguments)]
+    fn shape_run(
+        &self,
+        line: &str,
+        base: usize,
+        base16: u32,
+        look: u8,
+        scale: f32,
+        levels: &[u8],
+        lead: usize,
+        pieces: &mut Vec<(usize, usize, u8)>,
+        out: &mut ShapedLine,
+    ) -> Result<()> {
         let em = self.em * scale;
         let face = &self.faces[face_index(look)];
         let utf16: Zeroizing<Vec<u16>> = Zeroizing::new(line.encode_utf16().collect());
@@ -431,22 +529,35 @@ impl Renderer {
         found.sort_by_key(|r| r.0);
         // Walk the runs in order. Anything a run does not cover shapes with the default analysis.
         let mut at = 0usize;
-        let mut pieces: Vec<(usize, usize, DWRITE_SCRIPT_ANALYSIS)> = Vec::new();
+        let mut scripts: Vec<(usize, usize, DWRITE_SCRIPT_ANALYSIS)> = Vec::new();
         for (from, n, analysis) in found {
             let (from, to) = (from as usize, (from as usize + n as usize).min(len));
             if from > at {
-                pieces.push((at, from, DWRITE_SCRIPT_ANALYSIS::default()));
+                scripts.push((at, from, DWRITE_SCRIPT_ANALYSIS::default()));
             }
             if to > from.max(at) {
-                pieces.push((from.max(at), to, analysis));
+                scripts.push((from.max(at), to, analysis));
                 at = to;
             }
         }
         if at < len {
-            pieces.push((at, len, DWRITE_SCRIPT_ANALYSIS::default()));
+            scripts.push((at, len, DWRITE_SCRIPT_ANALYSIS::default()));
         }
-        for (a, b, analysis) in pieces {
-            self.shape_piece(&utf16[a..b], &unit_byte[a..b], base16 + a as u32, &analysis, face, em, look, out)?;
+        // Split each script run where the bidi level changes, so a piece has one direction.
+        let level_at = |i: usize| levels.get(lead + i).copied().unwrap_or(0);
+        for (a, b, analysis) in scripts {
+            let mut from = a;
+            while from < b {
+                let level = level_at(from);
+                let mut to = from + 1;
+                while to < b && level_at(to) == level {
+                    to += 1;
+                }
+                let first = out.glyphs.len();
+                self.shape_piece(&utf16[from..to], &unit_byte[from..to], base16 + from as u32, &analysis, face, em, look, level % 2 == 1, out)?;
+                pieces.push((first, out.glyphs.len(), level));
+                from = to;
+            }
         }
         Ok(())
     }
@@ -463,10 +574,10 @@ impl Renderer {
         face: &IDWriteFontFace,
         em: f32,
         look: u8,
+        rtl: bool,
         out: &mut ShapedLine,
     ) -> Result<()> {
         let len = utf16.len();
-        let rtl = is_rtl(utf16);
         let analysis: *const DWRITE_SCRIPT_ANALYSIS = analysis;
         let analysis = unsafe { &*analysis };
         let mut cluster = vec![0u16; len];
@@ -829,6 +940,34 @@ b", 100.0).unwrap().len(), 3);
         // A heading wraps into rows that keep its size.
         let rows = lines[0].wrap(lines[0].width() / 2.0);
         assert!(rows.len() > 1 && rows.iter().all(|r| r.scale == heading_scale(1)));
+    }
+
+    #[test]
+    fn visual_order_reverses_runs_by_level() {
+        assert_eq!(visual_order(&[0, 1, 0]), [0, 1, 2]);
+        assert_eq!(visual_order(&[1, 2, 1]), [2, 1, 0]);
+        assert_eq!(visual_order(&[0, 1, 2, 1, 0]), [0, 3, 2, 1, 4]);
+        assert_eq!(visual_order(&[1, 1, 0, 1]), [1, 0, 2, 3]);
+        assert_eq!(visual_order(&[0, 0]), [0, 1]);
+    }
+
+    #[test]
+    fn mixed_direction_lines_draw_their_runs_in_visual_order() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let one = |t: &str| r.shape(t).unwrap().remove(0);
+        // English, Hebrew, English: the Hebrew word reads right to left between the Latin words.
+        // Byte offsets: a0 b1 space2, four 2-byte letters at 3, 5, 7, 9, space 11, c12 d13.
+        let l = one("ab \u{5E9}\u{5DC}\u{5D5}\u{5DD} cd");
+        assert_eq!(l.starts, [0, 1, 2, 9, 7, 5, 3, 11, 12, 13]);
+        // Hebrew, a number, Hebrew: the number stays left to right and the last Hebrew word draws first.
+        let h = one("\u{5E9}\u{5DC} 12 \u{5E2}\u{5D5}");
+        assert_eq!(h.starts, [10, 8, 7, 5, 6, 4, 2, 0]);
+        // A pure left-to-right line keeps logical order.
+        let la = one("abc def");
+        assert_eq!(la.starts, [0, 1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

@@ -370,3 +370,5 @@ Nothing needed cleaning. The task ran only `cargo build`, `cargo build --release
 
 ## HP-76 (2026-12-06)
 - tools/checks.ps1 started debug Hushpad instances and stopped each by its PID. None is running. Results lines went to docs/check-results.md. Nothing else to clean.
+## HP-101 (2026-12-07)
+- Nothing needed cleaning. Only `cargo build`, `cargo build --release` and `cargo test` ran. No app, process, port or scratch file was used.
