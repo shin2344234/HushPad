@@ -1,9 +1,10 @@
 ---
 id: HP-102
 title: 'F31: caret, selection and clicks inside right-to-left runs'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-07T00:38:20Z'
+updated_date: '2026-12-07T00:47:04Z'
 labels: []
 milestone: m-0
 dependencies:
