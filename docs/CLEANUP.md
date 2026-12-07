@@ -318,6 +318,7 @@ Nothing set up for testing. Only Cargo.lock and docs changed; no processes start
 
 ## HP-83 (2026-12-06)
 - Started one debug `hushpad.exe --sample` (PID 36256, plus an earlier one, PID 85636, that found no window) to post forged messages, and stopped both by PID. A throwaway script lives in the session scratchpad only. No port, emulator or archive was used.
+- For the live drop check, started one more debug `hushpad.exe --sample` from this checkout (PID 5660) and stopped it by PID. Test PNGs and a text file are in the session scratchpad only.
 ## HP-89 (2026-12-06)
 - Nothing needed cleaning. Only a release build and unit tests ran. No process, port, emulator or archive was used.
 
