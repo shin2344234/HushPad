@@ -971,6 +971,7 @@ fn activate(app: &mut App, index: usize) {
         return;
     }
     let index = index.min(app.tabs.len() - 1);
+    let previous = app.active;
     if index != app.active {
         app.order_dirty = true;
         schedule_save();
@@ -986,8 +987,27 @@ fn activate(app: &mut App, index: usize) {
         if ed.dirty {
             ed.format();
         }
-        let _ = ShowWindow(ed.hwnd, SW_SHOW);
-        let _ = SetFocus(Some(ed.hwnd));
+    }
+    // A password note shows its panel, not its editor (HP-62). The fields move
+    // here because `with_app` can't be entered again from inside this call.
+    let panel = note_lock::current(app).map(|(_, p)| p);
+    if index != previous {
+        note_lock::clear_fields();
+    }
+    unsafe {
+        let ed = &app.tabs[index];
+        if panel.is_none() {
+            let _ = ShowWindow(ed.hwnd, SW_SHOW);
+            let _ = SetFocus(Some(ed.hwnd));
+        } else {
+            let _ = ShowWindow(ed.hwnd, SW_HIDE);
+        }
+    }
+    note_lock::place_fields_for(main_hwnd(), panel.as_ref());
+    if panel.is_some() {
+        unsafe {
+            let _ = SetFocus(note_lock::focus_target_for_panel());
+        }
     }
     app.find_status.clear();
     invalidate();
