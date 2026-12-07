@@ -2,7 +2,23 @@
 
 If Hushpad is useful to you, you can buy me a coffee at [buymeacoffee.com/sethwalker234](https://buymeacoffee.com/sethwalker234).
 
-Hushpad is a notes app for Windows 11. Notes are markdown in tabs, and they stay encrypted on disk until Windows Hello or a 24-word recovery key unlocks them. Ctrl+Alt+D shows and hides it. It's one 1.2 MB executable and uses about 2.6 MB of memory in the tray.
+Hushpad is a small, locked-down notes app for Windows 11. I wrote it to keep notes on my work PC that nobody but me can read. Every note is encrypted on disk, and only my Windows Hello sign-in or my 24-word recovery key can open them. IT, a backup, or anyone who copies the folder gets only encrypted files.
+
+That protection covers notes at rest. While Hushpad is unlocked, software with admin rights on the PC can read the screen and memory like it can for any app. Hushpad locks itself when idle to keep that window short. The [security section](#security) lists exactly what it does and doesn't defend against.
+
+What stands out:
+
+- Small. One 1.2 MB executable with no runtime or webview. It uses about 2.6 MB of private memory while locked in the tray.
+- No network. Hushpad has no networking code. It never syncs, phones home or sends telemetry.
+- Strong encryption. XChaCha20-Poly1305 with a random 256-bit key. The recovery key and note passwords go through Argon2id at 256 MiB.
+- Windows Hello unlock. The key comes from a signature made by your PC's TPM, so a copied vault won't open on another machine without the recovery key.
+- Per-note passwords. Lock a single note behind its own password on top of the vault.
+- Tamper and rollback warnings. Hushpad refuses to open edited vault settings and warns when a file or the whole folder is swapped for an older copy.
+- Locks fast and wipes memory. It locks on an idle timer, when Windows locks, and on sleep. Locking wipes the keys and the note text from memory.
+- Hidden from screen capture. Snipping Tool, screen recorders, Teams and Discord sharing see a blank window.
+- Safer clipboard. Copied text stays out of clipboard history and cloud clipboard, and Hushpad clears it after 30 seconds.
+- Markdown editor. Headings, lists, tasks, tables, links and pasted images render as you type, in tabs, with search across all notes.
+- One shortcut. Ctrl+Alt+D shows and hides it from anywhere.
 
 ## Install
 
