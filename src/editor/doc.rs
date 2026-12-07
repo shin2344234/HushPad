@@ -8,7 +8,7 @@ use windows::core::Result;
 use zeroize::Zeroizing;
 
 use super::buffer::Buffer;
-use super::caret::{Caret, CaretKey, CaretState, caret_pos, caret_x, hit_test};
+use super::caret::{Caret, CaretKey, CaretState, caret_pos, caret_x, hit_test, row_at};
 use super::image::{self, Pictures, Shown};
 use super::inline;
 use super::render::{HIDE, MARKER, Renderer, ShapedLine};
@@ -48,6 +48,8 @@ impl CharDecoder {
 pub struct Document {
     buf: Buffer,
     rows: Vec<ShapedLine>,
+    /// The top of each row and the bottom of the last, in pixels of text. One longer than `rows`.
+    tops: Vec<f32>,
     /// Inline style flags for each byte of the text, from the last parse.
     looks: Vec<u8>,
     /// The caret's line, as byte offsets. Markdown syntax shows dimmed there and hides elsewhere.
@@ -96,9 +98,11 @@ pub struct Document {
 impl Document {
     pub fn new(renderer: Renderer, width: f32, on_change: Box<dyn FnMut()>) -> Result<Self> {
         let rows = renderer.shape_wrapped("", width)?;
+        let tops = renderer.row_tops(&rows);
         Ok(Document {
             buf: Buffer::new(),
             rows,
+            tops,
             looks: Vec::new(),
             reveal: 0..1,
             tables: Vec::new(),
@@ -137,6 +141,16 @@ impl Document {
         &self.rows
     }
 
+    /// The top of each row and the bottom of the last, in pixels of text.
+    pub fn tops(&self) -> &[f32] {
+        &self.tops
+    }
+
+    fn set_rows(&mut self, rows: Vec<ShapedLine>) {
+        self.tops = self.renderer.row_tops(&rows);
+        self.rows = rows;
+    }
+
     pub fn renderer(&self) -> &Renderer {
         &self.renderer
     }
@@ -148,12 +162,11 @@ impl Document {
 
     /// The top and bottom of each source row of table `i`, in pixels of text above the view's top edge.
     pub fn table_rows(&self, i: usize) -> Vec<(f32, f32)> {
-        let lh = self.renderer.line_height();
         let t = &self.tables[i];
-        let tops: Vec<usize> = t.rows.iter().map(|r| self.locate(r.start).row).collect();
+        let firsts: Vec<usize> = t.rows.iter().map(|r| self.locate(r.start).row).collect();
         let after = self.locate(t.end).row + 1;
-        (0..tops.len())
-            .map(|k| (tops[k] as f32 * lh, tops.get(k + 1).copied().unwrap_or(after) as f32 * lh))
+        (0..firsts.len())
+            .map(|k| (self.tops[firsts[k]], self.tops[firsts.get(k + 1).copied().unwrap_or(after)]))
             .collect()
     }
 
@@ -174,7 +187,7 @@ impl Document {
 
     /// Where image `i` draws: its top in pixels of text above the view's top edge.
     pub fn image_top(&self, i: usize) -> f32 {
-        self.locate(self.images[i].start).row as f32 * self.renderer.line_height()
+        self.tops[self.locate(self.images[i].start).row]
     }
 
     /// Sets where this note's images are read from, and draws the ones it finds.
@@ -187,13 +200,18 @@ impl Document {
 
     /// The caret's top-left corner in pixels of text, from the text's top-left corner.
     pub fn caret_point(&self) -> (f32, f32) {
-        caret_pos(&self.rows, self.caret.caret, self.renderer.line_height())
+        caret_pos(&self.rows, &self.tops, self.caret.caret)
+    }
+
+    /// The height of the caret's row.
+    pub fn caret_height(&self) -> f32 {
+        let row = self.caret.caret.row;
+        self.tops[row + 1] - self.tops[row]
     }
 
     /// The selection as rectangles (left, top, right, bottom) in pixels of text, one per row it touches.
     /// A selection that runs past a row's end covers a space's width beyond it, so a line break shows.
     pub fn selection_rects(&self) -> Vec<(f32, f32, f32, f32)> {
-        let lh = self.renderer.line_height();
         let mut out = Vec::new();
         for range in self.selected_ranges() {
             for (i, row) in self.rows.iter().enumerate() {
@@ -212,7 +230,7 @@ impl Document {
                     caret_x(row, col(range.end))
                 };
                 if to > from {
-                    out.push((from, i as f32 * lh, to, (i + 1) as f32 * lh));
+                    out.push((from, self.tops[i], to, self.tops[i + 1]));
                 }
             }
         }
@@ -263,7 +281,7 @@ impl Document {
     }
 
     fn content_h(&self) -> f32 {
-        self.rows.len() as f32 * self.renderer.line_height()
+        self.tops.last().copied().unwrap_or(0.0)
     }
 
     /// Sets the view's height and keeps the caret in view.
@@ -275,8 +293,8 @@ impl Document {
     /// Scrolls the least that shows the caret.
     fn reveal(&mut self) {
         self.show_syntax();
-        let lh = self.renderer.line_height();
-        self.scroll.reveal(self.caret.caret.row as f32 * lh, lh, self.content_h(), self.view_h);
+        let row = self.caret.caret.row;
+        self.scroll.reveal(self.tops[row], self.tops[row + 1] - self.tops[row], self.content_h(), self.view_h);
         if self.wrap {
             self.scroll.left = 0.0;
         } else {
@@ -298,7 +316,7 @@ impl Document {
         self.reveal = line;
         let restyle = moved || self.looks.iter().any(|l| l & MARKER != 0);
         if restyle && let Ok(rows) = self.shape_rows() {
-            self.rows = rows;
+            self.set_rows(rows);
             self.caret = CaretState::at(self.locate(at));
         }
     }
@@ -415,7 +433,8 @@ impl Document {
         self.reveal = line_span(text, caret_at);
         self.sync_tables(caret_at);
         self.sync_images(caret_at);
-        self.rows = self.shape_rows()?;
+        let rows = self.shape_rows()?;
+        self.set_rows(rows);
         self.caret = CaretState::at(self.locate(caret_at));
         self.anchor = None;
         self.rect = None;
@@ -605,7 +624,7 @@ impl Document {
                 return at;
             }
         }
-        let c = hit_test(&self.rows, self.renderer.line_height(), x + self.scroll.left, y + self.scroll.top);
+        let c = hit_test(&self.rows, &self.tops, x + self.scroll.left, y + self.scroll.top);
         self.offset_of(c)
     }
 
@@ -616,7 +635,7 @@ impl Document {
         if x < 0.0 || y < 0.0 {
             return None;
         }
-        let row = self.rows.get((y / self.renderer.line_height()) as usize)?;
+        let row = self.rows.get(row_at(&self.tops, y))?;
         let mut left = 0.0;
         for (i, adv) in row.advances.iter().enumerate() {
             left += adv;
@@ -809,15 +828,13 @@ impl Document {
     /// rectangle with no width, give no range.
     pub fn rect_selection(&self) -> Vec<std::ops::Range<usize>> {
         let Some([a, b]) = self.rect else { return Vec::new() };
-        let lh = self.renderer.line_height();
-        let row_of = |y: f32| if y <= 0.0 { 0 } else { ((y / lh) as usize).min(self.rows.len() - 1) };
-        let (r0, r1) = (row_of(a.1.min(b.1)), row_of(a.1.max(b.1)));
+        let (r0, r1) = (row_at(&self.tops, a.1.min(b.1)), row_at(&self.tops, a.1.max(b.1)));
         let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
         (r0..=r1)
             .filter_map(|row| {
-                let y = row as f32 * lh;
-                let from = self.offset_of(hit_test(&self.rows, lh, x0, y));
-                let to = self.offset_of(hit_test(&self.rows, lh, x1, y));
+                let y = self.tops[row];
+                let from = self.offset_of(hit_test(&self.rows, &self.tops, x0, y));
+                let to = self.offset_of(hit_test(&self.rows, &self.tops, x1, y));
                 (from < to).then_some(from..to)
             })
             .collect()
@@ -1020,7 +1037,7 @@ impl Document {
     pub fn wipe(&mut self) {
         self.history.clear();
         self.buf.clear();
-        self.rows = vec![ShapedLine::default()];
+        self.set_rows(vec![ShapedLine::default()]);
         self.looks = Vec::new();
         self.tables = Vec::new();
         self.images = Vec::new();
@@ -1398,6 +1415,36 @@ mod tests {
         assert!((d.top() - lh * 8.0).abs() < 0.01);
         d.wipe();
         assert_eq!(d.top(), 0.0);
+    }
+
+    #[test]
+    fn a_taller_row_moves_the_rows_under_it() {
+        let mut d = doc(300.0);
+        d.load("one\ntwo\nthree");
+        let lh = d.renderer().line_height();
+        // Every row the same height: the tops are multiples of it.
+        assert_eq!(d.tops(), &[0.0, lh, 2.0 * lh, 3.0 * lh][..]);
+        d.set_view_height(lh * 100.0);
+        let mut rows = std::mem::take(&mut d.rows);
+        rows[1].height = lh * 3.0;
+        d.set_rows(rows);
+        assert_eq!(d.tops(), &[0.0, lh, 4.0 * lh, 5.0 * lh][..]);
+        // A click two lines into the tall row is on it, and one below it is on the last row.
+        d.mouse_down(1.0, 3.0 * lh, false, 1);
+        assert_eq!(d.caret.caret.row, 1);
+        d.mouse_down(1.0, 4.5 * lh, false, 1);
+        assert_eq!(d.caret.caret.row, 2);
+        // The caret draws at the top of its row, with that row's height.
+        assert_eq!(d.caret_point().1, 4.0 * lh);
+        d.mouse_down(1.0, 2.0 * lh, false, 1);
+        assert_eq!(d.caret_point().1, lh);
+        assert_eq!(d.caret_height(), 3.0 * lh);
+        // The selection of the tall row covers its whole height, and the content is taller.
+        d.key(CaretKey::End, 10);
+        d.select_key(CaretKey::Home, 10);
+        let rects = d.selection_rects();
+        assert_eq!((rects[0].1, rects[0].3), (lh, 4.0 * lh));
+        assert_eq!(d.content_h(), 5.0 * lh);
     }
 
     #[test]
