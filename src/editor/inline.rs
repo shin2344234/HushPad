@@ -18,6 +18,19 @@ pub fn byte_map(text: &str) -> Vec<usize> {
     at
 }
 
+/// The byte range and level (1 to 6) of each heading, so the renderer can size its lines.
+pub fn heads(text: &str, doc: &markdown::Doc) -> Vec<(usize, usize, u8)> {
+    let at = byte_map(text);
+    let last = at.len() - 1;
+    doc.spans
+        .iter()
+        .filter_map(|s| match s.style {
+            Style::Heading(level) => Some((at[(s.start as usize).min(last)], at[(s.end as usize).min(last)], level)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// One flag byte per byte of `text`: BOLD, ITALIC, STRIKE, CODE and LINK where
 /// those spans cover it, and MARKER on the `**`, `` ` ``, `[`, `](url)` and
 /// similar syntax around them.
@@ -98,6 +111,15 @@ mod tests {
         let t = "***both***";
         assert_eq!(of(t, "both"), [BOLD | ITALIC; 4]);
         assert_eq!(flags("plain"), [0; 5]);
+    }
+
+    #[test]
+    fn heads_give_each_heading_its_level_in_bytes() {
+        let t = "é\n## Title\nbody\n# Big";
+        let h = heads(t, &markdown::parse(t));
+        assert_eq!(h.iter().map(|x| x.2).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(&t[h[0].0..h[0].1], "## Title");
+        assert_eq!(&t[h[1].0..h[1].1], "# Big");
     }
 
     #[test]

@@ -68,12 +68,29 @@ pub struct ShapedLine {
     pub end: u32,
     /// The row's height in pixels. 0 means the body line height.
     pub height: f32,
+    /// The font size of the row's text as a multiple of the body size. 0 means 1.
+    pub scale: f32,
+}
+
+/// How much larger than the body text a heading of `level` draws. Levels 5 and 6 stay body size, bold.
+pub fn heading_scale(level: u8) -> f32 {
+    match level {
+        1 => 1.6,
+        2 => 1.4,
+        3 => 1.25,
+        4 => 1.1,
+        _ => 1.0,
+    }
 }
 
 impl ShapedLine {
     /// The row's height, `body` where it has none of its own.
     pub fn height_or(&self, body: f32) -> f32 {
         if self.height > 0.0 { self.height } else { body }
+    }
+
+    pub fn scale_or_one(&self) -> f32 {
+        if self.scale > 0.0 { self.scale } else { 1.0 }
     }
 
     pub fn width(&self) -> f32 {
@@ -92,6 +109,7 @@ impl ShapedLine {
             units: self.units[a..b].to_vec(),
             end: if b < self.starts.len() { self.starts[b] } else { self.end },
             height: self.height,
+            scale: self.scale,
         }
     }
 
@@ -213,11 +231,24 @@ impl Renderer {
     /// starts inside `reveal`, where it stays and draws dimmed. Glyph offsets
     /// still count bytes of `text`, so the caret maps as before.
     pub fn shape_styled(&self, text: &str, looks: &[u8], reveal: &Range<usize>) -> Result<Vec<ShapedLine>> {
+        self.shape_headed(text, looks, reveal, &[])
+    }
+
+    /// `shape_styled` where a line that starts inside a `heads` range (bytes of `text` and a
+    /// level, see `inline::heads`) draws at the heading's size and takes a taller row.
+    pub fn shape_headed(
+        &self,
+        text: &str,
+        looks: &[u8],
+        reveal: &Range<usize>,
+        heads: &[(usize, usize, u8)],
+    ) -> Result<Vec<ShapedLine>> {
         let mut base = 0;
         let mut base16 = 0;
         text.split('\n')
             .map(|l| {
-                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base, base16, looks, reveal);
+                let level = heads.iter().find(|h| h.0 <= base && base < h.1).map_or(0, |h| h.2);
+                let line = self.shape_line(l.strip_suffix('\r').unwrap_or(l), base, base16, looks, reveal, heading_scale(level));
                 base += l.len() + 1;
                 base16 += l.encode_utf16().count() as u32 + 1;
                 line
@@ -237,15 +268,28 @@ impl Renderer {
         text: &str,
         looks: &[u8],
         reveal: &Range<usize>,
+        heads: &[(usize, usize, u8)],
         width: f32,
     ) -> Result<Vec<ShapedLine>> {
-        Ok(self.shape_styled(text, looks, reveal)?.iter().flat_map(|l| l.wrap(width)).collect())
+        Ok(self.shape_headed(text, looks, reveal, heads)?.iter().flat_map(|l| l.wrap(width)).collect())
     }
 
     /// Shapes one line as a run per stretch of equal look, skipping hidden syntax.
-    fn shape_line(&self, line: &str, base: usize, base16: u32, looks: &[u8], reveal: &Range<usize>) -> Result<ShapedLine> {
+    fn shape_line(
+        &self,
+        line: &str,
+        base: usize,
+        base16: u32,
+        looks: &[u8],
+        reveal: &Range<usize>,
+        scale: f32,
+    ) -> Result<ShapedLine> {
         let shown = reveal.contains(&base);
         let mut out = ShapedLine { end: (base + line.len()) as u32, ..ShapedLine::default() };
+        if scale != 1.0 {
+            out.scale = scale;
+            out.height = self.line_height * scale;
+        }
         // The current run's start in the line and its look, None while syntax is hidden.
         let mut run: Option<(usize, Option<u8>)> = None;
         for at in line.char_indices().map(|(at, _)| at).chain(std::iter::once(line.len())) {
@@ -264,7 +308,7 @@ impl Renderer {
             if !same {
                 if let Some((from, Some(look))) = run {
                     let from16 = base16 + line[..from].encode_utf16().count() as u32;
-                    self.shape_run(&line[from..at], base + from, from16, look, &mut out)?;
+                    self.shape_run(&line[from..at], base + from, from16, look, scale, &mut out)?;
                 }
                 run = Some((at, want));
             }
@@ -273,7 +317,8 @@ impl Renderer {
     }
 
     /// Shapes `line`, which starts `base` bytes into the note, and appends its glyphs to `out`.
-    fn shape_run(&self, line: &str, base: usize, base16: u32, look: u8, out: &mut ShapedLine) -> Result<()> {
+    fn shape_run(&self, line: &str, base: usize, base16: u32, look: u8, scale: f32, out: &mut ShapedLine) -> Result<()> {
+        let em = self.em * scale;
         let face = &self.faces[face_index(look)];
         let utf16: Zeroizing<Vec<u16>> = Zeroizing::new(line.encode_utf16().collect());
         let len = utf16.len();
@@ -333,7 +378,7 @@ impl Renderer {
                     gprops.as_ptr(),
                     count,
                     face,
-                    self.em,
+                    em,
                     false,
                     false,
                     &analysis,
@@ -412,7 +457,8 @@ impl Renderer {
     pub fn draw(&self, target: &ID2D1RenderTarget, x: f32, y: f32, lines: &[ShapedLine], brushes: &Brushes) {
         let mut top = y;
         for line in lines {
-            let baseline = top + self.ascent;
+            let scale = line.scale_or_one();
+            let baseline = top + self.ascent * scale;
             top += line.height_or(self.line_height);
             let mut px = x;
             let mut a = 0;
@@ -424,7 +470,7 @@ impl Renderer {
                 }
                 let run = DWRITE_GLYPH_RUN {
                     fontFace: ManuallyDrop::new(Some(self.faces[face_index(key)].clone())),
-                    fontEmSize: self.em,
+                    fontEmSize: self.em * scale,
                     glyphCount: (b - a) as u32,
                     glyphIndices: line.glyphs[a..b].as_ptr(),
                     glyphAdvances: line.advances[a..b].as_ptr(),
@@ -447,7 +493,7 @@ impl Renderer {
                 }
                 unsafe {
                     target.DrawGlyphRun(vector2(px, baseline), &run, brush, DWRITE_MEASURING_MODE_NATURAL);
-                    for (on, at) in [(key & STRIKE != 0, baseline - self.ascent * 0.3), (key & LINK != 0, baseline + 2.0)] {
+                    for (on, at) in [(key & STRIKE != 0, baseline - self.ascent * scale * 0.3), (key & LINK != 0, baseline + 2.0)] {
                         if on {
                             target.DrawLine(vector2(px, at), vector2(px + w, at), brush, 1.0, None);
                         }
@@ -620,6 +666,22 @@ b", 100.0).unwrap().len(), 3);
         assert_eq!(shown[0].look, [DIM, 0]);
         let hidden = r.shape_styled(text, &marks, &(5..6)).unwrap();
         assert_eq!((hidden[0].glyphs.len(), hidden[0].starts[0]), (1, 1));
+    }
+
+    #[test]
+    fn a_heading_line_shapes_wider_and_taller_than_body_text() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let r = Renderer::new(w!("Segoe UI"), 20.0).unwrap();
+        let text = "ab\nab";
+        let lines = r.shape_headed(text, &[], &(0..0), &[(0, 2, 1)]).unwrap();
+        assert_eq!(lines[0].height, r.line_height() * heading_scale(1));
+        assert!(lines[0].width() > lines[1].width() * 1.4, "the heading's glyphs are larger");
+        assert_eq!(lines[1].height, 0.0, "a body line keeps no height of its own");
+        // A heading wraps into rows that keep its size.
+        let rows = lines[0].wrap(lines[0].width() / 2.0);
+        assert!(rows.len() > 1 && rows.iter().all(|r| r.scale == heading_scale(1)));
     }
 
     #[test]

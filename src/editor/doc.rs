@@ -52,6 +52,8 @@ pub struct Document {
     tops: Vec<f32>,
     /// Inline style flags for each byte of the text, from the last parse.
     looks: Vec<u8>,
+    /// The byte range and level of each heading, from the last parse.
+    heads: Vec<(usize, usize, u8)>,
     /// The caret's line, as byte offsets. Markdown syntax shows dimmed there and hides elsewhere.
     reveal: std::ops::Range<usize>,
     /// The tables of the last parse. A table draws as a grid, its source hidden, unless the caret is in it.
@@ -104,6 +106,7 @@ impl Document {
             rows,
             tops,
             looks: Vec::new(),
+            heads: Vec::new(),
             reveal: 0..1,
             tables: Vec::new(),
             images: Vec::new(),
@@ -401,9 +404,9 @@ impl Document {
     fn shape_rows(&self) -> Result<Vec<ShapedLine>> {
         let text = self.buf.as_str();
         let mut rows = if self.wrap {
-            self.renderer.shape_wrapped_styled(text, &self.looks, &self.reveal, self.width)
+            self.renderer.shape_wrapped_styled(text, &self.looks, &self.reveal, &self.heads, self.width)
         } else {
-            self.renderer.shape_styled(text, &self.looks, &self.reveal)
+            self.renderer.shape_headed(text, &self.looks, &self.reveal, &self.heads)
         }?;
         // A drawn picture is taller than its hidden line, so blank rows under the line make room.
         // A blank row's offset is its line's end, so a caret that lands in one is on the image line.
@@ -423,6 +426,7 @@ impl Document {
         let source = crate::secret::replace(text, "\r\n", " \n");
         let parsed = crate::markdown::parse(&source);
         self.looks = inline::looks(text, &parsed);
+        self.heads = inline::heads(text, &parsed);
         self.tasks = parsed.tasks.clone();
         self.links = parsed.links.iter().map(|l| (l.start as usize, l.end as usize, Zeroizing::new(l.url.clone()))).collect();
         let bytes = inline::byte_map(text);
@@ -1039,6 +1043,7 @@ impl Document {
         self.buf.clear();
         self.set_rows(vec![ShapedLine::default()]);
         self.looks = Vec::new();
+        self.heads = Vec::new();
         self.tables = Vec::new();
         self.images = Vec::new();
         self.tasks = Vec::new();
@@ -1758,6 +1763,26 @@ delta");
         assert_eq!(row.glyphs.len(), "# Head".len());
         assert_eq!(row.look[0], BOLD | DIM);
         assert_eq!(row.look[2], BOLD);
+    }
+
+    #[test]
+    fn headings_take_taller_rows_by_level() {
+        use super::super::render::heading_scale;
+        let mut d = doc(600.0);
+        type_str(&mut d, "# One\r## Two\r###### Six\rbody");
+        let lh = d.renderer.line_height();
+        let tops = d.tops().to_vec();
+        let h = |i: usize| tops[i + 1] - tops[i];
+        assert!((h(0) - lh * heading_scale(1)).abs() < 0.01);
+        assert!((h(1) - lh * heading_scale(2)).abs() < 0.01);
+        assert!(h(0) > h(1) && h(1) > h(2), "a lower level draws taller");
+        assert!((h(2) - lh).abs() < 0.01, "level 6 keeps the body height");
+        assert!((h(3) - lh).abs() < 0.01);
+        // The caret line shows its raw markdown at the same size.
+        for _ in 0..3 {
+            d.key(CaretKey::Up, 3);
+        }
+        assert!((d.tops()[1] - d.tops()[0] - lh * heading_scale(1)).abs() < 0.01);
     }
 
     #[test]
