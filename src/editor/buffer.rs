@@ -1,9 +1,11 @@
 //! The text store for the new editor. Note text lives in one zero-filled
 //! allocation, and any allocation that stops being used is overwritten
-//! before it is released, so growing or shrinking leaves no stale copy.
+//! before it is released, so growing or shrinking leaves no stale copy. Each
+//! allocation is also excluded from Windows Error Reporting dumps while it lives.
 
 use std::ops::Range;
 
+use windows::Win32::System::ErrorReporting::{WerRegisterExcludedMemoryBlock, WerUnregisterExcludedMemoryBlock};
 use zeroize::Zeroize;
 
 const MIN_CAPACITY: usize = 64;
@@ -16,7 +18,9 @@ pub struct Buffer {
 
 impl Buffer {
     pub fn new() -> Self {
-        Buffer { bytes: vec![0; MIN_CAPACITY], len: 0 }
+        let bytes = vec![0; MIN_CAPACITY];
+        exclude(&bytes);
+        Buffer { bytes, len: 0 }
     }
 
     pub fn from_str(text: &str) -> Self {
@@ -89,6 +93,7 @@ impl Buffer {
     fn move_to(&mut self, capacity: usize) {
         let mut new = vec![0; capacity];
         new[..self.len].copy_from_slice(&self.bytes[..self.len]);
+        exclude(&new);
         retire(std::mem::replace(&mut self.bytes, new));
     }
 }
@@ -105,8 +110,26 @@ impl Drop for Buffer {
     }
 }
 
+/// Keep an allocation out of Windows Error Reporting dumps. A failed call is
+/// ignored: the text stays in a dump, as it did before this call existed.
+fn exclude(bytes: &[u8]) {
+    #[cfg(test)]
+    tests::EXCLUDED.with(|e| e.borrow_mut().push(bytes.as_ptr() as usize));
+    // SAFETY: the pointer and length describe a live allocation.
+    let _ = unsafe { WerRegisterExcludedMemoryBlock(bytes.as_ptr().cast(), bytes.len() as u32) };
+}
+
+/// Take an allocation back out of the excluded set before it is released.
+fn include(bytes: &[u8]) {
+    #[cfg(test)]
+    tests::EXCLUDED.with(|e| e.borrow_mut().retain(|&p| p != bytes.as_ptr() as usize));
+    // SAFETY: `exclude` registered this address.
+    let _ = unsafe { WerUnregisterExcludedMemoryBlock(bytes.as_ptr().cast()) };
+}
+
 /// Overwrite an allocation, then release it.
 fn retire(mut bytes: Vec<u8>) {
+    include(&bytes);
     bytes.zeroize();
     #[cfg(test)]
     tests::RETIRED.with(|r| {
@@ -125,6 +148,48 @@ pub(crate) mod tests {
     thread_local! {
         /// One entry per released allocation: whether it was all zero.
         pub(crate) static RETIRED: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+    }
+
+    thread_local! {
+        /// Start address of every allocation registered and not yet unregistered.
+        pub(crate) static EXCLUDED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn excluded() -> Vec<usize> {
+        EXCLUDED.with(|e| e.borrow().clone())
+    }
+
+    #[test]
+    fn live_allocation_is_excluded_and_released_on_drop() {
+        let before = excluded().len();
+        let b = Buffer::from_str("secret");
+        assert_eq!(excluded().len(), before + 1);
+        assert!(excluded().contains(&(b.bytes.as_ptr() as usize)));
+        drop(b);
+        assert_eq!(excluded().len(), before);
+    }
+
+    #[test]
+    fn grow_and_shrink_swap_the_excluded_block() {
+        let before = excluded().len();
+        let mut b = Buffer::from_str("secret");
+        b.insert(0, &"x".repeat(500));
+        assert_eq!(excluded().len(), before + 1);
+        assert!(excluded().contains(&(b.bytes.as_ptr() as usize)));
+        b.delete(10..500);
+        assert_eq!(excluded().len(), before + 1);
+        assert!(excluded().contains(&(b.bytes.as_ptr() as usize)));
+        drop(b);
+        assert_eq!(excluded().len(), before);
+    }
+
+    #[test]
+    fn windows_accepts_the_registration() {
+        let bytes = vec![0u8; MIN_CAPACITY];
+        unsafe {
+            WerRegisterExcludedMemoryBlock(bytes.as_ptr().cast(), bytes.len() as u32).unwrap();
+            WerUnregisterExcludedMemoryBlock(bytes.as_ptr().cast()).unwrap();
+        }
     }
 
     fn retired() -> Vec<bool> {

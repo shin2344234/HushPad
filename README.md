@@ -101,7 +101,7 @@ Two scripts in `tools` drive a debug build with the sample vault. `memscan.ps1` 
 
 If Hushpad ever panics, it writes the message and source location to `hushpad-crash.txt` in the temp folder.
 
-Windows Error Reporting can save a full memory dump of a crashed program. It does so only when a `LocalDumps` registry key is set, and the dump goes to `%LOCALAPPDATA%\CrashDumps`. Hushpad does not exclude its editor from those dumps, so a dump can hold the text of any note that was open. Delete dumps you do not need, and do not share one.
+Windows Error Reporting can save a full memory dump of a crashed program. It does so only when a `LocalDumps` registry key is set, and the dump goes to `%LOCALAPPDATA%\CrashDumps`. Hushpad excludes the memory that holds the editor's note text from those dumps. Other copies of text, such as the clipboard, DirectWrite's layout data and a password field's scrambled text, are not excluded, so a dump can still hold some note text. Delete dumps you do not need, and do not share one.
 
 Start Hushpad from a normal terminal or Explorer. Programs launched from inside an MSIX-packaged app, such as some editor and assistant terminals, can see a redirected copy of `%APPDATA%` and end up with a second, separate vault.
 

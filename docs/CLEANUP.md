@@ -360,3 +360,5 @@ Nothing needed cleaning. No processes, files or installs were left by this task.
 - Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran. No app, process, port or scratch file was used.
 ## HP-64 (2026-12-07)
 - Nothing needed cleaning. Only `cargo build`, `cargo test` and `cargo build --release` ran. No app, process, port or scratch file was used. The patch scripts are in the session scratchpad outside the repo.
+## HP-94 (2026-12-07)
+Nothing needed cleaning. The task ran only `cargo build`, `cargo build --release` and `cargo test`, started no app, port or emulator, and left no scratch files.
