@@ -66,9 +66,16 @@ pub struct ShapedLine {
     pub units: Vec<u32>,
     /// Byte offset one past the row's last character, or the line's start when the row is empty.
     pub end: u32,
+    /// The row's height in pixels. 0 means the body line height.
+    pub height: f32,
 }
 
 impl ShapedLine {
+    /// The row's height, `body` where it has none of its own.
+    pub fn height_or(&self, body: f32) -> f32 {
+        if self.height > 0.0 { self.height } else { body }
+    }
+
     pub fn width(&self) -> f32 {
         self.advances.iter().sum()
     }
@@ -84,6 +91,7 @@ impl ShapedLine {
             starts: self.starts[a..b].to_vec(),
             units: self.units[a..b].to_vec(),
             end: if b < self.starts.len() { self.starts[b] } else { self.end },
+            height: self.height,
         }
     }
 
@@ -385,13 +393,27 @@ impl Renderer {
         }
     }
 
+    /// The top of each row and the bottom of the last, so `n` rows give `n + 1` values.
+    pub fn row_tops(&self, rows: &[ShapedLine]) -> Vec<f32> {
+        let mut tops = Vec::with_capacity(rows.len() + 1);
+        let mut at = 0.0;
+        tops.push(at);
+        for row in rows {
+            at += row.height_or(self.line_height);
+            tops.push(at);
+        }
+        tops
+    }
+
     /// Draws the lines top to bottom with the top-left corner at (`x`, `y`).
     /// The only note-derived input is glyph data. Each stretch of glyphs with
     /// one look draws with its face and color. Struck text gets a line through
     /// it and links an underline.
     pub fn draw(&self, target: &ID2D1RenderTarget, x: f32, y: f32, lines: &[ShapedLine], brushes: &Brushes) {
-        for (i, line) in lines.iter().enumerate() {
-            let baseline = y + self.ascent + i as f32 * self.line_height;
+        let mut top = y;
+        for line in lines {
+            let baseline = top + self.ascent;
+            top += line.height_or(self.line_height);
             let mut px = x;
             let mut a = 0;
             while a < line.glyphs.len() {

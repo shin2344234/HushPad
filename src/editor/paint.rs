@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{Interface, Result};
 
+use super::caret::row_at;
 use super::doc::Document;
 use super::{image, table};
 use crate::theme;
@@ -86,7 +87,6 @@ pub fn draw_with(target: &ID2D1RenderTarget, doc: &Document, pad: f32, height: f
     let line = solid(target, pal.line)?;
     let selection = solid(target, pal.selection)?;
     let r = doc.renderer();
-    let lh = r.line_height();
     let (top, left) = (doc.top(), doc.left());
     let x = pad - left;
     unsafe {
@@ -104,9 +104,10 @@ pub fn draw_with(target: &ID2D1RenderTarget, doc: &Document, pad: f32, height: f
         }
         // Only the rows in view are drawn.
         let rows = doc.rows();
-        let first = ((top / lh).floor().max(0.0) as usize).min(rows.len());
-        let last = (((top + height) / lh).ceil() as usize + 1).min(rows.len());
-        let at_y = first as f32 * lh - top;
+        let tops = doc.tops();
+        let first = row_at(tops, top).min(rows.len());
+        let last = (row_at(tops, top + height) + 2).min(rows.len());
+        let at_y = tops[first] - top;
         r.draw(target, x, at_y, &rows[first..last], &super::render::Brushes { text: &text, dim: &dim, link: &link });
         if let Some(sel_text) = pal.selected_text {
             let on = solid(target, sel_text)?;
@@ -129,7 +130,7 @@ pub fn draw_with(target: &ID2D1RenderTarget, doc: &Document, pad: f32, height: f
         }
         if caret {
             let (cx, cy) = doc.caret_point();
-            target.FillRectangle(&rect(x + cx, cy - top, x + cx + 2.0, cy - top + lh), &text);
+            target.FillRectangle(&rect(x + cx, cy - top, x + cx + 2.0, cy - top + doc.caret_height()), &text);
         }
         target.EndDraw(None, None)
     }

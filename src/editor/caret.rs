@@ -39,9 +39,18 @@ pub fn caret_x(row: &ShapedLine, col: usize) -> f32 {
     row.advances[..col.min(row.advances.len())].iter().sum()
 }
 
-/// Top-left corner of the caret, given the row height.
-pub fn caret_pos(rows: &[ShapedLine], caret: Caret, line_height: f32) -> (f32, f32) {
-    (caret_x(&rows[caret.row], caret.col), caret.row as f32 * line_height)
+/// Top-left corner of the caret. `tops` is the top of each row plus the last row's bottom.
+pub fn caret_pos(rows: &[ShapedLine], tops: &[f32], caret: Caret) -> (f32, f32) {
+    (caret_x(&rows[caret.row], caret.col), tops[caret.row])
+}
+
+/// The row that covers height `y`. A point above the first row gives 0 and one below the last gives the last row.
+pub fn row_at(tops: &[f32], y: f32) -> usize {
+    let n = tops.len().saturating_sub(1);
+    if y <= 0.0 || n == 0 {
+        return 0;
+    }
+    tops[..n].partition_point(|t| *t <= y).saturating_sub(1)
 }
 
 /// The column on `row` whose edge is nearest to `x`.
@@ -59,11 +68,11 @@ fn col_at(row: &ShapedLine, x: f32) -> usize {
 /// Maps a click at (`x`, `y`) in the text area, measured from its top-left
 /// corner, to a caret. A point above or below the text lands on the first or
 /// last row, and a point left or right of a row lands at its start or end.
-pub fn hit_test(rows: &[ShapedLine], line_height: f32, x: f32, y: f32) -> Caret {
+pub fn hit_test(rows: &[ShapedLine], tops: &[f32], x: f32, y: f32) -> Caret {
     if rows.is_empty() {
         return Caret::default();
     }
-    let row = if y <= 0.0 { 0 } else { ((y / line_height) as usize).min(rows.len() - 1) };
+    let row = row_at(tops, y);
     Caret { row, col: col_at(&rows[row], x) }
 }
 
@@ -165,10 +174,16 @@ mod tests {
 
     const LH: f32 = 20.0;
 
+    /// The tops of rows that are all `LH` high.
+    fn uniform(rows: &[ShapedLine]) -> Vec<f32> {
+        (0..=rows.len()).map(|i| i as f32 * LH).collect()
+    }
+
     #[test]
     fn click_goes_to_the_nearest_glyph_edge() {
         let rows = [row(5, false), row(0, false), row(3, false)];
-        let hit = |x, y| hit_test(&rows, LH, x, y);
+        let tops = uniform(&rows);
+        let hit = |x, y| hit_test(&rows, &tops, x, y);
         assert_eq!(hit(0.0, 5.0), Caret { row: 0, col: 0 });
         assert_eq!(hit(4.0, 5.0), Caret { row: 0, col: 0 });
         assert_eq!(hit(6.0, 5.0), Caret { row: 0, col: 1 });
@@ -184,13 +199,14 @@ mod tests {
         for col in 0..=5 {
             assert_eq!(hit(caret_x(&rows[0], col), 0.0).col, col);
         }
-        assert_eq!(caret_pos(&rows, Caret { row: 2, col: 2 }, LH), (20.0, 40.0));
+        assert_eq!(caret_pos(&rows, &tops, Caret { row: 2, col: 2 }), (20.0, 40.0));
     }
 
     #[test]
     fn a_wrapped_row_has_no_caret_after_its_last_glyph() {
         let rows = [row(4, true), row(2, false)];
-        assert_eq!(hit_test(&rows, LH, 500.0, 5.0), Caret { row: 0, col: 3 });
+        let tops = uniform(&rows);
+        assert_eq!(hit_test(&rows, &tops, 500.0, 5.0), Caret { row: 0, col: 3 });
         let mut s = CaretState::at(Caret { row: 0, col: 3 });
         s.press(&rows, CaretKey::End, 5);
         assert_eq!(s.caret.col, 3);
@@ -261,6 +277,23 @@ mod tests {
     }
 
     #[test]
+    fn a_taller_row_moves_the_rows_below_it() {
+        // Rows 20, 20, 50, 20 high: tops 0, 20, 40, 90 and the bottom 110.
+        let rows: Vec<ShapedLine> = (0..4).map(|_| row(4, false)).collect();
+        let tops = [0.0, 20.0, 40.0, 90.0, 110.0];
+        assert_eq!(row_at(&tops, -5.0), 0);
+        assert_eq!(row_at(&tops, 19.9), 0);
+        assert_eq!(row_at(&tops, 20.0), 1);
+        assert_eq!(row_at(&tops, 89.0), 2);
+        assert_eq!(row_at(&tops, 90.0), 3);
+        assert_eq!(row_at(&tops, 500.0), 3);
+        // A click under the tall row's first 20 pixels is still on it, and one below it is on the next row.
+        assert_eq!(hit_test(&rows, &tops, 5.0, 75.0).row, 2);
+        assert_eq!(hit_test(&rows, &tops, 5.0, 95.0).row, 3);
+        assert_eq!(caret_pos(&rows, &tops, Caret { row: 3, col: 2 }), (20.0, 90.0));
+    }
+
+    #[test]
     fn page_keys_move_a_page_and_stop_at_the_first_and_last_row() {
         let rows: Vec<ShapedLine> = (0..10).map(|_| row(4, false)).collect();
         let mut s = CaretState::at(Caret { row: 1, col: 3 });
@@ -290,7 +323,8 @@ mod tests {
         for (i, l) in rows.iter().enumerate() {
             let c = max_col(l);
             let x = caret_x(l, c) + 1.0;
-            let (cx, cy) = caret_pos(&rows, hit_test(&rows, r.line_height(), x, i as f32 * r.line_height() + 1.0), r.line_height());
+            let tops = r.row_tops(&rows);
+            let (cx, cy) = caret_pos(&rows, &tops, hit_test(&rows, &tops, x, i as f32 * r.line_height() + 1.0));
             assert_eq!((cx, cy), (caret_x(l, c), i as f32 * r.line_height()));
         }
         // Walking right from the start visits every glyph boundary once.
