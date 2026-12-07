@@ -360,3 +360,6 @@ Nothing needed cleaning. No processes, files or installs were left by this task.
 - Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran. No app, process, port or scratch file was used.
 ## HP-62 (2026-12-06)
 - The tabpanel and passwords checks started debug Hushpad instances; each was stopped by its PID when the check ended, and none is running. Check results went to a scratch file in %TEMP% (hp62-results.md), nothing in the repo. Nothing else to clean.
+
+## HP-100 (2026-12-06)
+- Nothing needed cleaning. Only `cargo build --release` and `cargo test` ran. No app, process, port or scratch file was used. The patch script sat in the session scratchpad outside the repo.
