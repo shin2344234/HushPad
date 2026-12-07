@@ -408,7 +408,7 @@ impl Document {
         self.tasks = parsed.tasks.clone();
         self.links = parsed.links.iter().map(|l| (l.start as usize, l.end as usize, Zeroizing::new(l.url.clone()))).collect();
         let bytes = inline::byte_map(text);
-        self.tables = table::build(&self.renderer, &parsed, &bytes)?;
+        self.tables = table::build(&self.renderer, &parsed, text, &bytes)?;
         Self::load_pictures(&self.source, &mut self.pictures, &parsed);
         let (em, lh) = (self.renderer.em(), self.renderer.line_height());
         self.images = image::build(&parsed, &bytes, &self.pictures, self.width, em, lh);
@@ -598,6 +598,13 @@ impl Document {
     /// The byte offset nearest to a point, given in view pixels from the text
     /// area's top-left corner.
     fn hit(&self, x: f32, y: f32) -> usize {
+        // Over a drawn grid, the cell's own text answers, since the hidden source sits elsewhere.
+        let (px, py) = (x + self.scroll.left, y + self.scroll.top);
+        for (i, t) in self.tables.iter().enumerate().filter(|(_, t)| t.grid) {
+            if let Some(at) = table::hit(t, self.buf.as_str(), 0.0, &self.table_rows(i), px, py) {
+                return at;
+            }
+        }
         let c = hit_test(&self.rows, self.renderer.line_height(), x + self.scroll.left, y + self.scroll.top);
         self.offset_of(c)
     }
@@ -1704,6 +1711,26 @@ delta");
         assert_eq!(row.glyphs.len(), "# Head".len());
         assert_eq!(row.look[0], BOLD | DIM);
         assert_eq!(row.look[2], BOLD);
+    }
+
+    #[test]
+    fn a_click_on_a_drawn_cell_puts_the_caret_in_that_cells_text() {
+        // The click shows the table's source, so each click gets its own note.
+        let click = |right: bool| {
+            let mut d = doc(600.0);
+            type_str(&mut d, "top\r\r| a | bb |\r|---|---|\r| 1 | 22 |\r\rend");
+            assert!(d.tables()[0].grid);
+            let lh = d.renderer().line_height();
+            let x = if right { d.tables()[0].width() } else { d.tables()[0].widths[0] } - 2.0;
+            d.mouse_down(x - d.left(), 4.5 * lh - d.top(), false, 1);
+            (d.offset(), d.text().to_string())
+        };
+        // Past the text of the last row's first cell: the end of "1".
+        let (at, text) = click(false);
+        assert_eq!(at, text.find("| 1").unwrap() + 3);
+        // Far right of the second column: the end of "22".
+        let (at, text) = click(true);
+        assert_eq!(at, text.find("22").unwrap() + 2);
     }
 
     #[test]

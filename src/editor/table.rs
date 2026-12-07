@@ -20,6 +20,8 @@ pub struct Row {
     /// The `|---|---|` line under the header, drawn as a rule.
     pub delimiter: bool,
     pub cells: Vec<ShapedLine>,
+    /// Byte range of each cell's source text, without its padding. `cells[c]` shows `src[c]`.
+    pub src: Vec<(usize, usize)>,
 }
 
 pub struct Table {
@@ -50,9 +52,9 @@ pub struct GridBrushes<'a> {
 }
 
 /// Shapes the cells of every table in `doc`. `bytes` maps a UTF-16 offset of the
-/// parse to a byte offset of `text` (see `inline::byte_map`). Every table starts
+/// parse to a byte offset of `text`, the note (see `inline::byte_map`). Every table starts
 /// with `grid` set.
-pub fn build(renderer: &Renderer, doc: &markdown::Doc, bytes: &[usize]) -> Result<Vec<Table>> {
+pub fn build(renderer: &Renderer, doc: &markdown::Doc, text: &str, bytes: &[usize]) -> Result<Vec<Table>> {
     let at = |u: u32| bytes[(u as usize).min(bytes.len() - 1)];
     let mut out = Vec::with_capacity(doc.tables.len());
     for t in &doc.tables {
@@ -61,20 +63,106 @@ pub fn build(renderer: &Renderer, doc: &markdown::Doc, bytes: &[usize]) -> Resul
         let mut rows = Vec::with_capacity(t.rows.len());
         for (i, r) in t.rows.iter().enumerate() {
             let mut cells = Vec::new();
+            let mut src = Vec::new();
             if !r.delimiter {
-                for (c, (_, text)) in r.cells.iter().enumerate().take(ncols) {
+                let line_end = at(r.end);
+                for (c, (pos, shown)) in r.cells.iter().enumerate().take(ncols) {
                     // The header is bold.
-                    let looks = if i == 0 { vec![BOLD; text.len()] } else { Vec::new() };
-                    let cell = renderer.shape_styled(text, &looks, &(0..0))?.into_iter().next().unwrap_or_default();
+                    let looks = if i == 0 { vec![BOLD; shown.len()] } else { Vec::new() };
+                    let cell = renderer.shape_styled(shown, &looks, &(0..0))?.into_iter().next().unwrap_or_default();
                     widths[c] = widths[c].max(cell.width() + PAD * 2.0);
                     cells.push(cell);
+                    let from = at(*pos).min(line_end);
+                    src.push((from, from + cell_len(&text[from..line_end])));
                 }
             }
-            rows.push(Row { start: at(r.start), delimiter: r.delimiter, cells });
+            rows.push(Row { start: at(r.start), delimiter: r.delimiter, cells, src });
         }
         out.push(Table { start: at(t.start), end: at(t.end), rows, aligns: t.aligns.clone(), widths, grid: true });
     }
     Ok(out)
+}
+
+/// Length of the cell that starts `raw`: up to the next unescaped pipe or the end, without trailing blanks.
+fn cell_len(raw: &str) -> usize {
+    let mut end = raw.len();
+    let mut skip = false;
+    for (i, c) in raw.char_indices() {
+        if skip {
+            skip = false;
+        } else if c == '\\' {
+            skip = true;
+        } else if c == '|' {
+            end = i;
+            break;
+        }
+    }
+    raw[..end].trim_end().len()
+}
+
+/// Left edge of a cell's text, in a column that spans `l` to `r`.
+fn text_left(align: Option<&Align>, l: f32, r: f32, w: f32) -> f32 {
+    match align {
+        Some(Align::Center) => l + (r - l - w) / 2.0,
+        Some(Align::Right) => r - PAD - w,
+        _ => l + PAD,
+    }
+}
+
+/// The byte of `raw` that shows at byte `shown` of the cell's display text, which has no escapes
+/// and no emphasis marks. A mark just before that character stays before the caret.
+fn source_at(raw: &str, shown: usize) -> usize {
+    let mut seen = 0;
+    for (i, c) in raw.char_indices() {
+        if matches!(c, '*' | '_' | '~' | '`') || (c == '\\' && raw[i + 1..].starts_with('|')) {
+            continue;
+        }
+        if seen >= shown {
+            return i;
+        }
+        seen += c.len_utf8();
+    }
+    raw.len()
+}
+
+/// The byte offset of the note under a point of a drawn grid whose left edge is at `x0`, or None
+/// outside it. `rows` and the point share pixels, as in `draw`. The caret goes to the character
+/// nearest the point in that cell's source text, and to its end past the text or in the padding.
+/// A row with no cell in that column answers with the end of its last cell.
+pub fn hit(table: &Table, text: &str, x0: f32, rows: &[(f32, f32)], x: f32, y: f32) -> Option<usize> {
+    let rows = layout(table, rows);
+    let (first, last) = (rows.first()?, rows.last()?);
+    if x < x0 || x >= x0 + table.width() || y < first.0 || y >= last.1 {
+        return None;
+    }
+    let k = rows.iter().position(|&(t, b)| t <= y && y < b)?;
+    let row = &table.rows[k];
+    let mut l = x0;
+    let mut col = table.widths.len() - 1;
+    for (c, w) in table.widths.iter().enumerate() {
+        if x < l + w {
+            col = c;
+            break;
+        }
+        l += w;
+    }
+    let Some((cell, &(from, to))) = row.cells.get(col).zip(row.src.get(col)) else {
+        return Some(row.src.last().map_or(row.start, |s| s.1));
+    };
+    let r = l + table.widths[col];
+    let left = text_left(table.aligns.get(col), l, r, cell.width());
+    // The nearest glyph edge, as the caret picks in running text.
+    let mut edge = left;
+    let mut at = cell.advances.len();
+    for (i, adv) in cell.advances.iter().enumerate() {
+        if x < edge + adv / 2.0 {
+            at = i;
+            break;
+        }
+        edge += adv;
+    }
+    let shown = cell.starts.get(at).map_or(cell.end as usize, |s| *s as usize);
+    Some(from + source_at(&text[from..to], shown))
 }
 
 fn rect(l: f32, t: f32, r: f32, b: f32) -> D2D_RECT_F {
@@ -129,11 +217,7 @@ pub fn draw(target: &ID2D1RenderTarget, renderer: &Renderer, x: f32, table: &Tab
             for (c, cell) in row.cells.iter().enumerate() {
                 let (l, r) = (edges[c], edges[c + 1]);
                 let w = cell.width();
-                let cx = match table.aligns.get(c) {
-                    Some(Align::Center) => l + (r - l - w) / 2.0,
-                    Some(Align::Right) => r - PAD - w,
-                    _ => l + PAD,
-                };
+                let cx = text_left(table.aligns.get(c), l, r, w);
                 let cy = t + (bt - t - lh) / 2.0;
                 renderer.draw(target, cx, cy, std::slice::from_ref(cell), &Brushes { text: b.text, dim: b.text, link: b.text });
             }
@@ -178,7 +262,7 @@ mod tests {
 
     fn tables(r: &Renderer, text: &str) -> Vec<Table> {
         let doc = markdown::parse(text);
-        build(r, &doc, &inline::byte_map(text)).unwrap()
+        build(r, &doc, text, &inline::byte_map(text)).unwrap()
     }
 
     #[test]
@@ -246,6 +330,91 @@ mod tests {
         let head = &tables(&r, "| a |\n|---|")[0];
         let g = layout(head, &[(0.0, lh), (lh, 2.0 * lh)]);
         assert_eq!(g, [(0.0, 2.0 * lh), (2.0 * lh, 2.0 * lh)]);
+    }
+
+    fn grid(r: &Renderer, text: &str) -> (Table, Vec<(f32, f32)>) {
+        let lh = r.line_height();
+        let t = tables(r, text).remove(0);
+        let rows = (0..t.rows.len()).map(|k| (k as f32 * lh, (k + 1) as f32 * lh)).collect();
+        (t, rows)
+    }
+
+    #[test]
+    fn cells_remember_their_source_ranges() {
+        let r = renderer();
+        let t = &tables(&r, "| a | **b** |\n|---|---|\n| x\\|y | |")[0];
+        let at = |row: usize, c: usize| &SRC2[t.rows[row].src[c].0..t.rows[row].src[c].1];
+        const SRC2: &str = "| a | **b** |\n|---|---|\n| x\\|y | |";
+        assert_eq!(at(0, 0), "a");
+        assert_eq!(at(0, 1), "**b**");
+        assert_eq!(at(2, 0), "x\\|y");
+    }
+
+    #[test]
+    fn click_in_a_cell_lands_in_that_cells_source() {
+        let r = renderer();
+        let lh = r.line_height();
+        let (t, rows) = grid(&r, SRC);
+        let mid = |k: usize| rows[k].0 + lh / 2.0;
+        // Left padding of the first cell: before its text. Far past the text: after it.
+        assert_eq!(hit(&t, SRC, 0.0, &rows, 1.0, mid(0)), Some(2));
+        assert_eq!(hit(&t, SRC, 0.0, &rows, t.widths[0] - 1.0, mid(0)), Some(3));
+        // Second column, second row: cell "22", text right aligned.
+        let x1 = t.widths[0] + t.widths[1] - 1.0;
+        let end = SRC.len() - 2;
+        assert_eq!(hit(&t, SRC, 0.0, &rows, x1, mid(2)), Some(end));
+        let start = SRC.rfind("22").unwrap();
+        assert_eq!(hit(&t, SRC, 0.0, &rows, t.widths[0] + 1.0, mid(2)), Some(start));
+        // Between the two digits.
+        let w = t.rows[2].cells[1].width();
+        let left = t.widths[0] + t.widths[1] - PAD - w;
+        assert_eq!(hit(&t, SRC, 0.0, &rows, left + w / 2.0 + 0.5, mid(2)), Some(start + 1));
+    }
+
+    #[test]
+    fn click_outside_the_grid_or_on_the_seam_stays_in_the_table() {
+        let r = renderer();
+        let lh = r.line_height();
+        let (t, rows) = grid(&r, SRC);
+        assert_eq!(hit(&t, SRC, 0.0, &rows, -1.0, 5.0), None);
+        assert_eq!(hit(&t, SRC, 0.0, &rows, t.width(), 5.0), None);
+        assert_eq!(hit(&t, SRC, 0.0, &rows, 5.0, -1.0), None);
+        assert_eq!(hit(&t, SRC, 0.0, &rows, 5.0, 3.0 * lh), None);
+        // The seam is 1.5 rows down. Both sides land in a real cell row.
+        let above = hit(&t, SRC, 0.0, &rows, 5.0, 1.5 * lh - 0.5).unwrap();
+        let below = hit(&t, SRC, 0.0, &rows, 5.0, 1.5 * lh + 0.5).unwrap();
+        assert!((0..SRC.find('\n').unwrap()).contains(&above), "{above}");
+        assert!(below >= SRC.rfind('\n').unwrap(), "{below}");
+    }
+
+    #[test]
+    fn hidden_marks_and_escapes_do_not_shift_the_caret() {
+        let r = renderer();
+        let lh = r.line_height();
+        let text = "| **ab** | x\\|y |\n|---|---|\n| | |";
+        let (t, rows) = grid(&r, text);
+        let y = lh / 2.0;
+        // Past the text of "**ab**": the end of the cell, after the closing marks.
+        assert_eq!(hit(&t, text, 0.0, &rows, t.widths[0] - 1.0, y), Some(text.find(" |").unwrap()));
+        // Between a and b of "ab": after the opening marks and one letter.
+        let a = t.rows[0].cells[0].advances[0];
+        assert_eq!(hit(&t, text, 0.0, &rows, PAD + a + 0.5, y), Some(5));
+        // The cell with an escaped pipe maps to its raw text.
+        let cell = text.find("x\\|y").unwrap();
+        let x = t.widths[0] + t.widths[1] - 1.0;
+        assert_eq!(hit(&t, text, 0.0, &rows, x, y), Some(cell + 4));
+        // The "y" sits after the hidden backslash.
+        let xw = t.rows[0].cells[1].advances[0];
+        assert_eq!(hit(&t, text, 0.0, &rows, t.widths[0] + PAD + xw + 0.5 + t.rows[0].cells[1].advances[1] + 0.0, y), Some(cell + 3));
+    }
+
+    #[test]
+    fn click_on_a_row_short_of_cells_goes_to_the_end_of_its_last_cell() {
+        let r = renderer();
+        let lh = r.line_height();
+        let text = "| a | b |\n|---|---|\n| z |";
+        let (t, rows) = grid(&r, text);
+        assert_eq!(hit(&t, text, 0.0, &rows, t.widths[0] + 5.0, 2.0 * lh + 5.0), Some(text.len() - 2));
     }
 
     #[test]
