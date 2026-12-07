@@ -29,14 +29,89 @@ pub enum CaretKey {
     PageDown,
 }
 
-/// The largest column a caret may take on a row.
-fn max_col(row: &ShapedLine) -> usize {
+/// The largest logical position a caret may take on a row.
+fn max_pos(row: &ShapedLine) -> usize {
     if row.wrapped { row.glyphs.len().saturating_sub(1) } else { row.glyphs.len() }
 }
 
-/// Distance from the left edge of the row to the caret at `col`.
+/// True when the row holds a right-to-left glyph, so glyph order and text order differ.
+fn mixed(row: &ShapedLine) -> bool {
+    row.rtl.iter().any(|r| *r)
+}
+
+/// The glyph indices in text order. On a row with right-to-left glyphs the glyphs are in
+/// drawing order, so this sorts them by the byte each starts at. A caret `col` is a glyph
+/// index, or the glyph count for the spot after the last one in text order.
+fn text_order(row: &ShapedLine) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..row.glyphs.len()).collect();
+    if mixed(row) {
+        order.sort_by_key(|i| row.starts[*i]);
+    }
+    order
+}
+
+/// The column at logical position `pos` (0 is before the first glyph in text order).
+fn col_of(row: &ShapedLine, order: &[usize], pos: usize) -> usize {
+    order.get(pos).copied().unwrap_or(row.glyphs.len())
+}
+
+/// The logical position of `col`.
+fn pos_of(row: &ShapedLine, order: &[usize], col: usize) -> usize {
+    if col >= row.glyphs.len() { row.glyphs.len() } else { order.iter().position(|c| *c == col).unwrap_or(col) }
+}
+
+/// The last column a caret may take on a row, in text order.
+fn max_col(row: &ShapedLine) -> usize {
+    col_of(row, &text_order(row), max_pos(row))
+}
+
+/// Distance from the left edge of the row to the caret at `col`. Before a right-to-left
+/// glyph the caret sits at its right edge, and after the last glyph in text order it sits at
+/// that glyph's far side.
 pub fn caret_x(row: &ShapedLine, col: usize) -> f32 {
-    row.advances[..col.min(row.advances.len())].iter().sum()
+    if !mixed(row) {
+        return row.advances[..col.min(row.advances.len())].iter().sum();
+    }
+    let n = row.glyphs.len();
+    let glyph = if col < n { col } else { text_order(row).last().copied().unwrap_or(0) };
+    if glyph >= n {
+        return 0.0;
+    }
+    let left: f32 = row.advances[..glyph].iter().sum();
+    let right = left + row.advances[glyph];
+    // `col < n` is the spot before the glyph in text order, the other is the spot after it.
+    if (col < n) == row.rtl[glyph] { right } else { left }
+}
+
+/// The column of the caret spot that sits at text offset `at` on `row`: the first glyph in
+/// text order that starts at or after it, or the glyph count past the last.
+pub fn col_for_offset(row: &ShapedLine, at: u32) -> usize {
+    if !mixed(row) {
+        return row.starts.partition_point(|s| *s < at);
+    }
+    let order = text_order(row);
+    order.iter().copied().find(|i| row.starts[*i] >= at).unwrap_or(row.glyphs.len())
+}
+
+/// Pixel spans (left, right) of the glyphs that start inside `from..to`, neighbours merged.
+/// On a row with right-to-left glyphs one selection can cover several separate spans.
+pub fn glyph_spans(row: &ShapedLine, from: usize, to: usize) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    let mut left = 0.0;
+    let mut last_hit = false;
+    for (i, adv) in row.advances.iter().enumerate() {
+        let s = row.starts[i] as usize;
+        let hit = s >= from && s < to;
+        if hit {
+            match out.last_mut() {
+                Some(span) if last_hit => span.1 = left + adv,
+                _ => out.push((left, left + adv)),
+            }
+        }
+        last_hit = hit;
+        left += adv;
+    }
+    out
 }
 
 /// Top-left corner of the caret. `tops` is the top of each row plus the last row's bottom.
@@ -55,6 +130,9 @@ pub fn row_at(tops: &[f32], y: f32) -> usize {
 
 /// The column on `row` whose edge is nearest to `x`.
 fn col_at(row: &ShapedLine, x: f32) -> usize {
+    if mixed(row) {
+        return col_at_mixed(row, x);
+    }
     let mut left = 0.0;
     for (i, adv) in row.advances.iter().enumerate().take(max_col(row)) {
         if x < left + adv / 2.0 {
@@ -63,6 +141,28 @@ fn col_at(row: &ShapedLine, x: f32) -> usize {
         left += adv;
     }
     max_col(row)
+}
+
+/// `col_at` for a row with right-to-left glyphs: find the glyph under `x`, then take the
+/// caret spot on the nearer edge. A glyph's left edge is before it when it reads left to
+/// right and after it when it reads right to left.
+fn col_at_mixed(row: &ShapedLine, x: f32) -> usize {
+    let n = row.glyphs.len();
+    if n == 0 {
+        return 0;
+    }
+    let (mut i, mut left) = (0, 0.0);
+    while i + 1 < n && x >= left + row.advances[i] {
+        left += row.advances[i];
+        i += 1;
+    }
+    let near_left = x < left + row.advances[i] / 2.0;
+    let order = text_order(row);
+    if near_left != row.rtl[i] {
+        i
+    } else {
+        col_of(row, &order, (pos_of(row, &order, i) + 1).min(max_pos(row)))
+    }
 }
 
 /// Maps a click at (`x`, `y`) in the text area, measured from its top-left
@@ -103,23 +203,27 @@ impl CaretState {
         match key {
             CaretKey::Left => {
                 self.goal_x = None;
-                if col > 0 {
-                    self.caret.col = col - 1;
+                let order = text_order(&rows[row]);
+                let pos = pos_of(&rows[row], &order, col);
+                if pos > 0 {
+                    self.caret.col = col_of(&rows[row], &order, pos - 1);
                 } else if row > 0 {
                     self.caret = Caret { row: row - 1, col: max_col(&rows[row - 1]) };
                 }
             }
             CaretKey::Right => {
                 self.goal_x = None;
-                if col < max_col(&rows[row]) {
-                    self.caret.col = col + 1;
+                let order = text_order(&rows[row]);
+                let pos = pos_of(&rows[row], &order, col);
+                if pos < max_pos(&rows[row]) {
+                    self.caret.col = col_of(&rows[row], &order, pos + 1);
                 } else if row + 1 < rows.len() {
                     self.caret = Caret { row: row + 1, col: 0 };
                 }
             }
             CaretKey::Home => {
                 self.goal_x = None;
-                self.caret.col = 0;
+                self.caret.col = col_of(&rows[row], &text_order(&rows[row]), 0);
             }
             CaretKey::End => {
                 self.goal_x = None;
@@ -127,7 +231,7 @@ impl CaretState {
             }
             CaretKey::DocStart => {
                 self.goal_x = None;
-                self.caret = Caret::default();
+                self.caret = Caret { row: 0, col: col_of(&rows[0], &text_order(&rows[0]), 0) };
             }
             CaretKey::DocEnd => {
                 self.goal_x = None;
@@ -306,6 +410,84 @@ mod tests {
         assert_eq!(s.caret, Caret { row: 5, col: 3 });
         s.press(&rows, CaretKey::PageUp, 100);
         assert_eq!(s.caret, Caret { row: 0, col: 3 });
+    }
+
+    /// "ab" then three right-to-left letters then "cd", in drawing order, each glyph 10 wide.
+    /// Text offsets: a0 b1, letters 2 3 4 (drawn 4 3 2), c5 d6, end 7.
+    fn mixed_row() -> ShapedLine {
+        let mut r = row(7, false);
+        r.starts = vec![0, 1, 4, 3, 2, 5, 6];
+        r.rtl = vec![false, false, true, true, true, false, false];
+        r.end = 7;
+        r
+    }
+
+    #[test]
+    fn the_caret_draws_at_the_right_edge_before_a_right_to_left_glyph() {
+        let r = mixed_row();
+        // Columns in text order: offsets 0 1 2 3 4 5 6 7.
+        let cols = [0, 1, 4, 3, 2, 5, 6, 7];
+        let xs: Vec<f32> = cols.iter().map(|c| caret_x(&r, *c)).collect();
+        assert_eq!(xs, [0.0, 10.0, 50.0, 40.0, 30.0, 50.0, 60.0, 70.0]);
+        for (off, col) in cols.iter().enumerate() {
+            assert_eq!(col_for_offset(&r, off as u32), *col);
+        }
+    }
+
+    #[test]
+    fn arrow_keys_step_through_text_order_across_a_right_to_left_run() {
+        let rows = [mixed_row()];
+        let mut s = CaretState::at(Caret { row: 0, col: 0 });
+        let mut seen = vec![rows[0].starts.get(s.caret.col).copied().unwrap_or(7)];
+        for _ in 0..7 {
+            s.press(&rows, CaretKey::Right, 1);
+            seen.push(rows[0].starts.get(s.caret.col).copied().unwrap_or(7));
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6, 7]);
+        s.press(&rows, CaretKey::Right, 1);
+        assert_eq!(s.caret.col, 7);
+        for want in (0..7).rev() {
+            s.press(&rows, CaretKey::Left, 1);
+            assert_eq!(rows[0].starts.get(s.caret.col).copied().unwrap_or(7), want);
+        }
+        s.press(&rows, CaretKey::End, 1);
+        assert_eq!(s.caret.col, 7);
+        s.press(&rows, CaretKey::Home, 1);
+        assert_eq!(s.caret.col, 0);
+    }
+
+    #[test]
+    fn a_click_in_a_right_to_left_glyph_takes_the_nearer_edge() {
+        let rows = [mixed_row()];
+        let tops = uniform(&rows);
+        let off = |x: f32| {
+            let c = hit_test(&rows, &tops, x, 5.0);
+            rows[0].starts.get(c.col).copied().unwrap_or(7)
+        };
+        // The glyph drawn at 40..50 starts at offset 2: its right edge is before it, its left edge after it.
+        assert_eq!(off(48.0), 2);
+        assert_eq!(off(42.0), 3);
+        // Latin glyphs still pick their left edge on the left half.
+        assert_eq!(off(3.0), 0);
+        assert_eq!(off(57.0), 6);
+        assert_eq!(off(-20.0), 0);
+        assert_eq!(off(900.0), 7);
+        // The caret x of every offset clicks back to that offset, bar the shared junctions.
+        for o in [0u32, 1, 3, 4, 6, 7] {
+            let x = caret_x(&rows[0], col_for_offset(&rows[0], o));
+            assert_eq!(off(x), o, "offset {o}");
+        }
+    }
+
+    #[test]
+    fn a_selection_across_a_direction_change_covers_the_right_glyphs() {
+        let r = mixed_row();
+        // Offsets 1..4 are b, then the first two letters in text order, drawn at 20..40 and 30..40.
+        assert_eq!(glyph_spans(&r, 1, 4), [(10.0, 20.0), (30.0, 50.0)]);
+        // Offsets 3..6 are two letters and c: one span from the letters into the Latin glyph.
+        assert_eq!(glyph_spans(&r, 3, 6), [(20.0, 40.0), (50.0, 60.0)]);
+        assert_eq!(glyph_spans(&r, 0, 7), [(0.0, 70.0)]);
+        assert!(glyph_spans(&r, 7, 9).is_empty());
     }
 
     #[test]

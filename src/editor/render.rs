@@ -185,6 +185,9 @@ pub struct ShapedLine {
     /// Per glyph: the UTF-16 code unit offset in the note of the text it starts at.
     /// Same length as `starts`; an astral character counts 2 here and 4 bytes there.
     pub units: Vec<u32>,
+    /// Per glyph: true when it belongs to a right-to-left piece, so the caret sits at its right
+    /// edge before it. Empty on a row with none, which keeps `starts` in ascending order.
+    pub rtl: Vec<bool>,
     /// Byte offset one past the row's last character, or the line's start when the row is empty.
     pub end: u32,
     /// The row's height in pixels. 0 means the body line height.
@@ -228,6 +231,7 @@ impl ShapedLine {
             wrapped: false,
             starts: self.starts[a..b].to_vec(),
             units: self.units[a..b].to_vec(),
+            rtl: if self.rtl.iter().any(|r| *r) { self.rtl[a..b].to_vec() } else { Vec::new() },
             end: if b < self.starts.len() { self.starts[b] } else { self.end },
             height: self.height,
             scale: self.scale,
@@ -253,13 +257,17 @@ impl ShapedLine {
             blank: pick(&old.blank, pieces, &order),
             starts: pick(&old.starts, pieces, &order),
             units: pick(&old.units, pieces, &order),
+            rtl: pick(&old.rtl, pieces, &order),
             ..old
         };
     }
 
     /// The byte offset where the row's text begins.
     pub fn first(&self) -> u32 {
-        self.starts.first().copied().unwrap_or(self.end)
+        if self.rtl.is_empty() {
+            return self.starts.first().copied().unwrap_or(self.end);
+        }
+        self.starts.iter().copied().min().unwrap_or(self.end)
     }
 
     /// Splits the line into rows no wider than `width`. A row breaks after the
@@ -692,6 +700,10 @@ impl Renderer {
             out.blank.extend(blank);
             out.starts.extend(starts);
             out.units.extend(units);
+            if rtl || !out.rtl.is_empty() {
+                out.rtl.resize(out.glyphs.len() - n, false);
+                out.rtl.extend(std::iter::repeat_n(rtl, n));
+            }
             return Ok(());
         }
     }
