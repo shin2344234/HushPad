@@ -32,32 +32,79 @@ The first run shows the recovery key once. Write it down. After that, Windows He
 
 Paste a screenshot or drop an image file to add a picture. Right-click a tab to export the note or give it its own password. Settings has the lock timer, lock on Windows lock or sleep, hiding from screenshots, start at sign-in, the shortcut, and erasing the vault after too many wrong recovery keys.
 
-## How notes are stored
-
-Everything is in `%APPDATA%\Hushpad`. Each note and image is its own encrypted file, and file names reveal nothing about the contents. `vault.json` holds settings and the sealed vault keys, but no note text.
-
-A random 256-bit vault key encrypts every file with XChaCha20-Poly1305. Windows Hello unlocks one copy of that key through a TPM-backed signature. The recovery key, run through Argon2id at 256 MiB, unlocks another copy. A note with its own password gets its own key. The recovery key can open those notes too.
-
-Hushpad warns you if a note file, or the whole folder, is replaced with an older copy. Wrong recovery keys and note passwords wait longer after each miss, up to 5 minutes, and restarting doesn't reset the wait. Each save writes a temp file and then swaps it in, so a crash never leaves a half-written note.
-
-## Security limits
+## Security
 
 Nobody outside the project has reviewed Hushpad's code or encryption. Don't put notes in it that you can't afford to expose.
 
-Hushpad protects notes at rest. Someone who copies the vault folder sees only ciphertext. Locking wipes the keys and the note text from memory.
+### Files on disk
 
-It does not protect against these:
+Everything is in `%APPDATA%\Hushpad`:
 
-- Malware running as you while Hushpad is unlocked. It can read the window, the memory and your keys. Lock Hushpad when you step away.
-- The page file and hibernation file, which can hold memory Windows swapped out. BitLocker covers them.
-- Crash dumps. Hushpad keeps the editor's text out of them, but the clipboard and some layout data can still end up in one. Don't share a dump.
-- Phone cameras, and capture tools with driver access. Screenshot hiding blocks Snipping Tool, screen recorders, Teams and Discord.
-- Third-party clipboard managers. Hushpad keeps copied text out of Windows clipboard history and clears it after 30 seconds.
-- Offline guessing. The erase setting only stops guessing inside Hushpad. A copied vault can be attacked elsewhere. The recovery key is too long to guess, but a short note password is not.
-- Anyone who knows your Windows Hello PIN. Any program running as you can also ask Hello for the key, so decline a Hello prompt you didn't expect.
-- Exported files, which are not encrypted.
+- `vault.json` holds the format version, the sealed copies of the vault key, the settings and the failed-unlock counter. It holds no note text.
+- `index.nm` is the encrypted note list: tab order, each note's version number, which images each note uses, and which notes have a password.
+- `notes\<id>.nm` is one encrypted note, and `images\<id>.nm` is one encrypted image. Titles come from inside the note, so file names reveal nothing.
 
-While a save is failing, Hushpad won't auto-lock, because locking would lose the unsaved edits.
+### Encryption
+
+- A random 256-bit vault key encrypts every file with XChaCha20-Poly1305, with a new random nonce on every write.
+- Each file's id is bound in as associated data. A note file copied over another one fails to decrypt instead of opening as the wrong note.
+- The vault key is never written to disk in the clear. Each unlock method seals its own copy of it.
+- Images use the key of the note they belong to.
+
+### Unlocking
+
+- Windows Hello signs a fixed challenge with a key held in this PC's TPM. The SHA-256 of that signature is the key that opens the Hello copy of the vault key. KeePassXC uses the same scheme.
+- The recovery key is a 24-word BIP-39 phrase holding 256 bits. Argon2id at 256 MiB and 3 passes stretches it before it opens its copy of the vault key.
+- A note with its own password has its own random key, which the vault key does not wrap. Argon2id at 256 MiB and 3 passes turns the password into the key for one copy. The other copy is sealed to an X25519 escrow key that only the recovery key opens, so the 24 words open every note.
+
+### Tamper and rollback checks
+
+- A tag keyed from the vault key covers the format version, the settings, the escrow public key and the note list version in `vault.json`. If any of them is edited outside Hushpad, it refuses to open the vault.
+- Each note carries a version number, and the encrypted note list records the newest one. Swapping in an older copy of a note file brings up a warning.
+- The highest note list version this PC has opened is also kept in the registry under `HKCU\Software\Hushpad`. Restoring an older copy of the whole folder brings up a warning too.
+
+### Guessing limits
+
+- After a wrong recovery key or note password, the next try waits 1 second, then 2, 4 and so on, up to 5 minutes.
+- The counts are saved to disk, so restarting Hushpad doesn't reset them.
+- The recovery key's counter is sealed with a key from the Windows Hello copy, so editing `vault.json` doesn't reset it either. That's why the recovery screen asks for Windows Hello first.
+- An optional setting erases the vault after a chosen number of wrong recovery keys in a row.
+- If Windows Hello isn't available, the recovery key still works, but the third wrong one erases the vault.
+
+### Locking and memory
+
+- Hushpad locks after a set idle time, from 30 seconds to never. The default is 5 minutes. With any timer set, it also locks when Windows locks or sleeps.
+- Locking drops the vault key and every note key from memory, overwrites the editor text, and destroys the editor.
+- The editor is Hushpad's own control. It keeps note text in buffers that are overwritten before they're freed or resized, and it draws through DirectWrite without keeping a copy.
+- `tools\memscan.ps1` searches Hushpad's memory after it locks. It found no copy of typed note text, other notes, a typed recovery phrase or a note password, including notes that mix Latin, Hebrew and Arabic.
+- The recovery key and note password fields are standard Windows password fields, which keep their text scrambled.
+- The memory that holds the editor's text is excluded from Windows Error Reporting crash dumps.
+- If a save fails, Hushpad holds off locking until a save works, because locking would lose the unsaved edits. Ctrl+L asks first, with Stay open as the default.
+
+### Screen and clipboard
+
+- The window is hidden from screenshots, screen recordings and screen sharing by default (`WDA_EXCLUDEFROMCAPTURE`). Snipping Tool, screen recorders, Teams and Discord honor it.
+- Copied text is marked so Windows keeps it out of clipboard history, cloud clipboard and clipboard monitors. Hushpad clears the clipboard 30 seconds later.
+
+### Saving
+
+- Saves run half a second after typing stops.
+- Each save writes a temp file and then replaces the old file with it. A crash leaves either the old version or the new one, never half of each.
+
+### What Hushpad can't protect against
+
+- Malware running as you while Hushpad is unlocked. It can read the window, the memory and your keystrokes. Lock Hushpad when you step away.
+- The page file and hibernation file, where Windows can write process memory. BitLocker on the system drive covers both.
+- Crash dumps beyond the editor's text. The clipboard, DirectWrite's layout data and a password field's scrambled text can still land in one. Delete dumps in `%LOCALAPPDATA%\CrashDumps` and never share one.
+- The find box, library search box and library names, which the memory scan doesn't cover.
+- A phone camera, or capture tools with driver access.
+- Third-party clipboard managers that ignore the Windows clipboard flags.
+- Offline guessing. The erase setting only stops guessing inside Hushpad, and someone with a copy of the vault can keep guessing on their own machine. The recovery key's 256 bits make that hopeless. A short note password is the weak point, and Argon2id only slows it down.
+- Anyone who can sign in to Windows with your Hello PIN.
+- Other programs asking Windows Hello. The Hello key belongs to your Windows account, so a program running as you can ask for it, even while Hushpad is closed. You still have to approve the Hello prompt, so decline one you didn't expect.
+- Exported notes. They're plain markdown files, and the export dialog says so before it writes anything.
+
+The Hello key lives in this PC's TPM. On a new PC, or after a Hello PIN reset, unlock once with the recovery key, and Hushpad sets Hello up again.
 
 ## Build
 
