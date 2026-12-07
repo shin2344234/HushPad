@@ -370,3 +370,6 @@ Nothing needed cleaning. The task ran only `cargo build`, `cargo build --release
 
 ## HP-76 (2026-12-06)
 - tools/checks.ps1 started debug Hushpad instances and stopped each by its PID. None is running. Results lines went to docs/check-results.md. Nothing else to clean.
+
+## HP-63 (2026-12-06)
+- memscan.ps1 started the debug Hushpad on the sample vault and stopped it by PID at the end. None is running. Nothing else to clean. Scratch output stayed in the session scratchpad.
